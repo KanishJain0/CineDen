@@ -2,6 +2,7 @@ import {
   BULK_HIGH_WATER,
   BULK_LOW_WATER,
   CHUNK_SIZE,
+  ICE_SERVERS,
   PROTOCOL_VERSION,
   type CompanionStat,
   type CtrlMessage,
@@ -131,7 +132,7 @@ export function createHost(pair: Pair, video: HTMLVideoElement, onStatus: (statu
 
   async function openPeer() {
     teardownPeer()
-    pc = new RTCPeerConnection()
+    pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
     ctrl = pc.createDataChannel('ctrl', { ordered: true })
     bulk = pc.createDataChannel('bulk', { ordered: true })
     bulk.bufferedAmountLowThreshold = BULK_LOW_WATER
