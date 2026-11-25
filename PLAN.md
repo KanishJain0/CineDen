@@ -929,7 +929,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Need | Status | Notes |
 |---|---|---|
 | Node 24, npm 11, git | present | 24.19.0, 11.17.0, 2.56.0 on the build machine |
-| Go toolchain | present | Go 1.27.4 (`C:\Program Files\Go\bin`, not on `PATH` by default; Git Bash needs `export PATH="$PATH:/c/Program Files/Go/bin"`). Built and ran the companion app for both spikes |
+| Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | missing | only for creating test files and remux checks; never shipped. Not needed yet: no test file required a remux |
 | Public GitHub repo `cineden` | to create | Releases and the update check require it to be public; no remote configured yet |
 | Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
