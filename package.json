@@ -1,0 +1,17 @@
+{
+  "name": "cineden",
+  "private": true,
+  "version": "0.0.0-m0",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @cineden/web",
+    "build": "npm run build --workspace @cineden/web",
+    "preview": "npm run preview --workspace @cineden/web",
+    "typecheck": "npm run typecheck --workspace @cineden/web",
+    "companion": "cd companion && go build -o bin/cineden-companion.exe ."
+  }
+}
