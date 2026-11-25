@@ -335,6 +335,12 @@ host never re-seeks a paused viewer.
    bytes, ordered, reliable). Separate channels stop a large burst of media data delaying a
    pause command.
 
+The ICE servers in step 4 are **required, not a nicety**. A secure page hides its host candidates
+behind mDNS names, and where those names do not resolve, a connection created with no ICE servers
+never leaves `new` — even between two tabs of one browser on one machine (§28.8). Every
+`RTCPeerConnection` is created with `ICE_SERVERS` from `packages/protocol`; TURN is added on top
+when the room service supplies credentials.
+
 ### 10.2 Data channel configuration
 
 - Ordered, reliable. `ordered:true`, no `maxRetransmits`.
@@ -1031,3 +1037,44 @@ files that lack `co64`; a modern encoder's output needs neither the warning nor 
 
 ffmpeg is not shipped and never called by the product. It exists on the build machine only to
 create test files.
+
+### 28.8 §10.1 / §10.5 / §22.1 — the data channel and Service Worker path past 4 GiB
+
+Spike 2 ran against `big-1080p-4gb.mp4` (5,707,866,905 bytes, §28.7) with the companion app
+serving it from loopback: one host tab and one viewer tab on the deployed preview origin, no room
+service, no TURN.
+
+**A finding before any number.** A `RTCPeerConnection` created with no ICE servers did not connect
+on this machine. Signaling completed normally — join → offer → answer → ICE in about **6 ms** —
+but every candidate was an mDNS `host` candidate, no candidate pair was ever nominated, and the
+data channel closed without opening. Two peer connections inside a *single* tab timed out the same
+way, in a fresh tab as well, so the cause is mDNS resolution on this machine and not the two-tab
+harness. With `stun.cloudflare.com:3478` and `stun:stun.l.google.com:19302` (§10.1) ICE completes
+on `srflx` and the session connects. That is why §10.1 now says the ICE servers are required.
+
+| Measurement | Result |
+|---|---|
+| File as reported to the viewer | **5,707,866,905 bytes**, `video/mp4` |
+| Playback from 0 | 12 ranges, 98 MB received, heap **17.7 MB** |
+| Steady window at 1,063 s (≈5.1 GB) | 7.67 s advanced, **0 resyncs**, 30.3 MB, heap **17.6 MB** |
+| Host seek → 1,000 s (≈4.86 GB) | host landed 1,001.5 s, viewer followed, 8 resyncs, drift peak **1,359 ms** |
+| Host seek → 1,150 s (≈5.56 GB) | host landed 1,151.7 s, viewer followed, 1 more resync |
+| Same-instant sample at 1,169 s | viewer **0.90 s behind**, reported drift **878 ms** |
+| Pause at 1,177 s | viewer paused, **0.000 s** of movement, one pause event, no seek |
+| Forced `play()` while the host was paused | paused again after **0.06 s** |
+| Resume | 2.98 s in 2.6 s, drift **648 ms** |
+| Session totals | **95 ranges**, **746 MB received** (766 MB sent), heap peak **27.7 MB** |
+| Console | no errors |
+
+What this does and does not prove:
+
+- The byte path works past 4 GiB. The viewer played from offsets above 5.6 GB through the data
+  channel and the Service Worker's 8 MiB windows — average **7.9 MB per range** — with heap an
+  order of magnitude below RULE D6's 200 MB ceiling.
+- Byte-exactness past 4 GiB is §28.7's result, not this one: playing at 1,187 s only implies those
+  offsets were served correctly.
+- Drift stayed between **0.45 s and 0.9 s**, not the 200 ms of RULE A2. The spike has no §12.2
+  clock sync and no §12.4 rate correction, only the hard seek past 1 s, which is why resyncs settle
+  near 9 (§28.3). This run proves the transport, not the sync engine.
+- Post-seek readings overshoot for 2–4 s before settling, so only same-instant samples are quoted
+  here. The same caution applies to any two-tab drift figure (§28.4).

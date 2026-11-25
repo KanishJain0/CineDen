@@ -20,6 +20,19 @@ export const BULK_LOW_WATER = 512 * 1024
 export const MAX_CONCURRENT_RANGES = 4
 
 /**
+ * STUN servers for every peer connection (PLAN §10.1).
+ *
+ * They are not optional in practice: a browser hides host candidates behind
+ * mDNS names, and where mDNS does not resolve — this build machine, 2026-11-25 —
+ * a connection with no ICE servers never leaves `new`. Server-reflexive
+ * candidates gathered through STUN connect where host candidates alone cannot.
+ */
+export const ICE_SERVERS: { urls: string }[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.l.google.com:19302' },
+]
+
+/**
  * Largest slice the Service Worker will answer in one response.
  *
  * A media element asks for `bytes=N-` (open ended) and drains whatever it is
@@ -31,6 +44,7 @@ export const MAX_CONCURRENT_RANGES = 4
  */
 export const MEDIA_WINDOW = 8 * 1024 * 1024
 
+/** Same-origin media URL so the Service Worker can intercept it (PLAN §10.5, RULES D10). */
 /** Same-origin media URL so the Service Worker can intercept it (PLAN §10.5, RULES D10). */
 export function mediaUrl(id: string): string {
   return `/media/${id}`

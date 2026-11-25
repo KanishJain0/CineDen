@@ -1,4 +1,4 @@
-import { MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
+import { ICE_SERVERS, MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
 import { unpackFrame } from './framing'
 import { describe } from './loopback'
 import { heapBytes } from './meter'
@@ -237,7 +237,7 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
       openSwRange((event.data as { range?: string | null }).range ?? null, port)
     })
 
-    pc = new RTCPeerConnection()
+    pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
     // The host creates both channels; a viewer that created its own 'ctrl' would
     // talk on a different channel id and never hear the host.
     const bindCtrl = (channel: RTCDataChannel) => {
