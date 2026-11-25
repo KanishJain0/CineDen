@@ -1,0 +1,37 @@
+/**
+ * Single source of truth for the product name (PLAN §26.1, RULES D15).
+ * Never hardcode "CineDen" in a component.
+ */
+export const APP_NAME = 'CineDen'
+
+/** Bumped when a message shape changes in a way that is not additive (PLAN §9.1). */
+export const PROTOCOL_VERSION = 1
+
+/** Data channel chunk size (PLAN §10.2, RULES D9). */
+export const CHUNK_SIZE = 16 * 1024
+
+/** Never send while bufferedAmount is above this (PLAN §10.2). */
+export const BULK_HIGH_WATER = 1024 * 1024
+
+/** Resume sending at this bufferedAmount (PLAN §10.2). */
+export const BULK_LOW_WATER = 512 * 1024
+
+/** Max concurrent range requests in flight (PLAN §10.2). */
+export const MAX_CONCURRENT_RANGES = 4
+
+/**
+ * Largest slice the Service Worker will answer in one response.
+ *
+ * A media element asks for `bytes=N-` (open ended) and drains whatever it is
+ * given as fast as it can, so answering with the whole file buffers it all in
+ * the tab — measured at 432 MB for a 1.03 GB file, against RULES D6's 200 MB
+ * ceiling. Answering a bounded window is a legal partial response (RFC 9110
+ * §14.2 permits a server to return fewer bytes than requested) and the element
+ * simply asks for the next window.
+ */
+export const MEDIA_WINDOW = 8 * 1024 * 1024
+
+/** Same-origin media URL so the Service Worker can intercept it (PLAN §10.5, RULES D10). */
+export function mediaUrl(id: string): string {
+  return `/media/${id}`
+}

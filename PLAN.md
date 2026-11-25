@@ -1,0 +1,1004 @@
+# Project plan — authoritative specification
+
+**Product name:** **CineDen** (decided — see §26.1)
+**Status:** FROZEN. This document is the build contract. Nothing in it changes except by
+explicit instruction from the owner, or when a genuine blocker/bug is found mid-build.
+**Companion document:** `RULES.md` holds the invariants. If a design decision here ever
+conflicts with `RULES.md`, the rules win and the build stops until the conflict is resolved.
+
+---
+
+## 0. How to use this document
+
+- Sections are numbered so they can be cited: "per §10.4, use 16 KiB chunks".
+- Every behaviour that a user can observe is specified, including exact copy strings (§20).
+- Anything genuinely undecided is listed in §26 rather than left ambiguous inline.
+- No implementation may add a feature that is absent here. Additions are agreed first, then
+  written here, then built.
+- The product name is **CineDen**, read from one exported constant (§26.1). No component
+  hardcodes the name, and it is always written as one word with a capital C and D.
+
+---
+
+## 1. What the product is
+
+A person shares a movie file from their own computer. One or two friends join with a link and
+watch it in sync at the original quality, talking over voice and typing in chat. Nothing is
+uploaded to storage, nothing is saved, and the room ceases to exist when the movie ends.
+
+One sentence: **two or three people watch the same file, at the same second, at full quality,
+without anyone's copy ever leaving their machine.**
+
+### 1.1 Who it is for
+
+Two people who own a movie file and live in different places. They are not pirates in the
+product's framing; they are people who already have a file and want to share the experience,
+not the file. Notably: the viewer never obtains the file (§10.5), which is a deliberate
+property, not an accident.
+
+### 1.2 What it is not
+
+Not a streaming service, not a file-sharing tool, not a media library, not a social network,
+not a synchronised "watch party" that streams from our servers. We never hold content.
+
+---
+
+## 2. Glossary
+
+| Term | Meaning |
+|---|---|
+| **Host** | The person whose computer holds the file. Also the playback authority. |
+| **Viewer** | A person watching streamed bytes. |
+| **Room** | A temporary session with a 6-character code and up to 3 members. |
+| **Companion app** | The small local binary that serves byte ranges of the host's file. |
+| **Chunk** | A 16 KiB slice of file data sent over the data channel. |
+| **Drift** | Difference between a viewer's playhead and the host's playhead. |
+| **Relay** | A TURN server forwarding traffic when a direct connection fails. |
+| **Remux** | Repackaging a container without touching the encoded audio/video streams. |
+
+---
+
+## 3. Architecture
+
+Three pieces. Each has exactly one job.
+
+```
+┌──────────────────────────┐        ┌───────────────────────────┐
+│  WEBSITE (React + Vite)  │◀──WS──▶│  ROOM SERVICE             │
+│  all UI, sync, chat,     │        │  Cloudflare Worker +      │
+│  voice, camera, WebRTC   │        │  Durable Object (signaling│
+│                          │        │  presence, capacity)      │
+│  + Service Worker that   │        └───────────────────────────┘
+│    answers Range requests│
+└───────────┬──────────────┘
+            │ WebRTC data channel (original bytes, one way)
+            ▼
+┌──────────────────────────┐        ┌───────────────────────────┐
+│  VIEWER'S BROWSER        │        │  COMPANION APP (Go)       │
+│  <video> fed by the      │        │  127.0.0.1 only, token,   │
+│  Service Worker          │        │  byte ranges, no other    │
+└──────────────────────────┘        │  responsibility           │
+                                    └───────────────────────────┘
+```
+
+### 3.1 Why a website and not a desktop app for everything
+
+Electron would be ~150MB, need signing, and still re-implement video playback. A website
+auto-updates for free and is where all logic lives. The only thing a browser cannot do is read
+an arbitrary file from disk by path — that single missing capability is the entire reason the
+companion app exists (§6).
+
+### 3.2 Why no server-side storage
+
+Hosting the file would mean paying for bandwidth or storage, which violates §1 of the rules
+and would also make us a distributor of the content. Peer-to-peer removes both problems.
+
+### 3.3 The rule that keeps updates free
+
+**All logic lives in the website. The companion app stays dumb.** Anything the companion app
+learns is something users must install. Anything the website learns ships itself (§21).
+
+---
+
+## 4. Non-negotiable behaviours
+
+Summarised from `RULES.md`, repeated here because they define the architecture:
+
+1. Original quality — bytes pass through untouched; no transcoding ever (§11).
+2. Sync — no viewer more than 1 second from the host; target ≤200ms (§12).
+3. Free — no paid service, no card, no trial that becomes paid (§24).
+4. Nothing stored — no accounts, no names persisted, no history, no content, no analytics.
+5. At most 3 people in a room (§17).
+6. Rooms are temporary; every room ends (§15).
+
+---
+
+## 5. Components and repository layout
+
+```
+apps/web/            React + Vite site. All UI and client logic.
+  src/ui/            components (see §16)
+  src/sync/          drift measurement and correction (§12)
+  src/transport/     WebRTC, data channel, range protocol (§10)
+  src/sw.ts          Service Worker serving /media/<id> (§10.5)
+  src/state/         room store, no persistence to localStorage for personal data
+workers/room/        Worker + Room Durable Object (§9)
+packages/protocol/   shared message types, protocol version constant
+companion/           Go binary (§6)
+```
+
+Shared protocol types are imported by both the site and the worker so a mismatch cannot
+compile. Single source of truth for message shapes and the protocol version.
+
+---
+
+## 6. Companion app
+
+### 6.1 Scope
+
+It does exactly four things:
+
+1. Let the user choose one file.
+2. Report that file's name, size and a guessed MIME type.
+3. Answer HTTP Range requests for that file, byte-exact.
+4. Check for its own updates.
+
+It does not decode, transform, transcode, cache, index, or display media. It has no UI beyond
+a tray/status item and an error dialog.
+
+### 6.2 Lifecycle
+
+1. User launches the app (double-click, or drag-and-drop a file onto it, or a path argument).
+2. If no file was given, it opens a native file picker (Windows `IFileOpenDialog`; macOS is
+   deferred with the platform). *Implementation risk: spike this in the first half-day;
+   fallback is drag-and-drop only.*
+3. It binds `127.0.0.1` on an ephemeral port and mints a 128-bit session token.
+4. It opens the default browser at `https://<site>/#pair=<port>.<token>`.
+5. The site calls `/health` to confirm, then holds the port and token in memory only.
+6. On room end or app exit, the token is destroyed and the port closed.
+
+### 6.3 HTTP surface
+
+| Endpoint | Purpose | Notes |
+|---|---|---|
+| `GET /health` | `{ok, version, protocol, platform}` | No token required; no file information. |
+| `GET /s/<token>/stat` | `{name, size, mime}` | 403 on wrong token. |
+| `GET /s/<token>/file` | The bytes; `Range` honoured | 206 with `Content-Range`; 416 when unsatisfiable. |
+
+Required headers on data responses:
+
+```
+Access-Control-Allow-Origin: https://<site-origin>
+Access-Control-Allow-Headers: range
+Access-Control-Expose-Headers: content-range, content-length, accept-ranges
+Accept-Ranges: bytes
+```
+
+The preflight for private network access must be answered:
+
+```
+Access-Control-Allow-Private-Network: true
+```
+
+### 6.4 Security rules
+
+- Bind loopback only. Never `0.0.0.0`, never a LAN address.
+- Token is 128 bits from a CSPRNG, compared in constant time, valid for one session only.
+- Only the single chosen file is reachable. No directory listing, no path parameter, no
+  traversal surface — the path is never taken from the request.
+- Origin allowlist contains the production site origin and the dev origin. Any other origin
+  gets 403, including `null`.
+- No request logging that contains file names, paths, or tokens.
+- The token appears in the URL fragment (`#`), which is never sent to servers or logged.
+
+### 6.5 Size and shape
+
+Single static binary, ~10–15 MB, no runtime dependencies, no installer required for the app
+itself (an optional installer exists for the update flow, §21). Must run without admin rights.
+
+---
+
+## 7. Website routes and states
+
+| Route | State | What is on screen |
+|---|---|---|
+| `/` | `idle` | One action: create a room. Second action: join with a code. |
+| `/` + `#pair=` | `paired` | Confirms the companion app connected; then the create flow. |
+| `/r/:code` | `naming` | Name prompt (if not already named in this tab). |
+| `/r/:code` | `lobby` | Room code, invite link, member list, file status, "Start". |
+| `/r/:code` | `watching` | Player (§17.3). |
+| `/r/:code` | `ended` | "Room closed." One link: back to start. |
+| any | `error` | Specific error from §20. |
+
+Host additionally has `choosing-file` between `paired` and `lobby`. A viewer who arrives
+mid-movie joins already positioned at the host's playhead.
+
+---
+
+## 8. Room service
+
+### 8.1 Durable Object responsibilities
+
+- Own the room's member list and enforce capacity (§17) atomically.
+- Relay signaling (SDP, ICE) between peers.
+- Relay chat and typing events to other members.
+- Track presence via heartbeats; clean up via alarm.
+- Never store content, never store a durable transcript.
+
+### 8.2 State shape (memory)
+
+```ts
+type Member = { id: string; name: string; role: 'host'|'viewer';
+                joinedAt: number; lastSeen: number; typingUntil: number|null };
+type Room = { code: string; protocolVersion: number; createdAt: number;
+              capacity: 3; members: Member[] };
+```
+
+`name` exists only in this in-memory object and in peers' tabs. It is never written to
+`state.storage`, never sent to any analytics sink, and never included in an error report.
+
+### 8.3 Persistence exception
+
+Durable Object alarms require a stored timestamp, so the only thing ever written to storage is
+`{ alarmAt: number }`. No names, no chat, no member list. A Durable Object restart ends the
+session, which is acceptable: rooms are temporary by design.
+
+### 8.4 Presence and cleanup
+
+- Client sends `heartbeat` every 10s.
+- A member with no heartbeat for 40s is removed and announced.
+- Alarm scheduled at `now + 60s` on every activity; on fire, if no members remain, delete the
+  room. If members remain but all are stale, remove them and reschedule once.
+- Host departure ends the room immediately (§15.4).
+
+### 8.5 Rate limits
+
+Per connection: 10 chat messages per 10s, 1 typing event per 2s, 20 signaling messages per 10s.
+Exceeding a limit drops the message silently (no error UI for spam).
+
+---
+
+## 9. Protocol
+
+### 9.1 Versioning
+
+One integer, `PROTOCOL_VERSION`, in `packages/protocol`. Bumped when a message shape changes
+in a way that is not additive. Two peers with different versions must not connect (§21.4).
+
+### 9.2 Client → room service
+
+```jsonc
+{ "t":"join",      "name":"Alex", "protocol":1 }
+{ "t":"heartbeat" }
+{ "t":"signal",    "to":"<memberId>", "data":{ /* SDP or ICE */ } }
+{ "t":"chat",      "text":"what did he say", "atMedia":812.4 }
+{ "t":"typing" }
+{ "t":"leave" }
+```
+
+### 9.3 Room service → client
+
+```jsonc
+{ "t":"welcome",   "you":"<id>", "code":"K7M2QF", "members":[...], "protocol":1 }
+{ "t":"joined",    "member":{...} }
+{ "t":"left",      "id":"<id>", "name":"Sam" }
+{ "t":"signal",    "from":"<id>", "data":{...} }
+{ "t":"chat",      "from":"<id>", "name":"Alex", "text":"...", "atMedia":812.4, "sentAt":0 }
+{ "t":"typing",    "from":"<id>", "name":"Alex", "until":0 }
+{ "t":"full" }
+{ "t":"ended",     "reason":"host-left" }
+```
+
+### 9.4 Peer → peer, over the data channel
+
+```jsonc
+{ "t":"hello",     "protocol":1, "role":"viewer" }
+{ "t":"clockReq",  "id":1, "t1":1712345678901 }
+{ "t":"clockRes",  "id":1, "t1":1712345678901, "t2":1712345678906 }
+{ "t":"sync",      "position":812.44, "playing":true, "rate":1, "sentAt":1712345678910 }
+{ "t":"play",      "position":812.44, "sentAt":1712345678910 }
+{ "t":"pause",     "position":818.90, "sentAt":1712345679411 }
+{ "t":"buffer",    "buffering":false, "ahead":6.2 }
+{ "t":"rangeReq",  "id":17, "start":0, "end":65535 }
+{ "t":"rangeCancel","id":17 }
+{ "t":"rangeEnd",  "id":17, "ok":true }
+{ "t":"rangeErr",  "id":17, "reason":"eof" }
+```
+
+Bytes never travel as JSON (§28.2). `bulk` carries `[uint32 little-endian request id][payload,
+≤ 16 KiB]` frames of raw bytes; `ctrl` carries the JSON above. Both channels are ordered and
+reliable. There is no `rangeRes`: a range is a stream of bulk frames, terminated by exactly one
+`rangeEnd` or `rangeErr` on `ctrl`. A range the viewer no longer needs ends silently: it sends
+`rangeCancel{id}`, the host stops sending that id's frames and no terminator follows (a seek
+cancels every range for the old position).
+
+`play` and `pause` are events, not samples (§12.6). The host sends one from each of the video
+element's own `play` and `pause` handlers, carrying the position at that moment and a `sentAt`,
+so the viewer starts and stops when the host does and needs no debounce on its side. `sync`
+remains the 500 ms heartbeat of §12.3 and carries `playing` only so that a viewer which missed an
+event reconciles on the next beat; it is never the source of a transport decision, and a paused
+host never re-seeks a paused viewer.
+
+---
+
+## 10. Transport
+
+### 10.1 Connection setup
+
+1. Both peers join the room and exchange `hello`.
+2. Host creates one `RTCPeerConnection` per viewer (host↔viewer only; viewers never connect
+   to each other).
+3. Signaling (offer/answer/ICE) goes through the room service.
+4. ICE servers: `stun.cloudflare.com:3478`, `stun:stun.l.google.com:19302`, plus TURN
+   credentials obtained from the room service when the site is configured with one.
+5. Two data channels per pair: `ctrl` (JSON control, ordered, reliable) and `bulk` (file
+   bytes, ordered, reliable). Separate channels stop a large burst of media data delaying a
+   pause command.
+
+### 10.2 Data channel configuration
+
+- Ordered, reliable. `ordered:true`, no `maxRetransmits`.
+- Chunk size 16 KiB (well under Chrome's 256 KiB message cap, and small enough to keep
+  latency low).
+- Backpressure: never send when `bulk.bufferedAmount > 1 MiB`; resume at `bufferedAmountLowThreshold = 512 KiB`.
+- Max 4 concurrent range requests in flight, so control traffic is never starved.
+
+### 10.3 Direct vs relayed
+
+- Prefer direct. A relay is used only when ICE selects a relayed candidate pair.
+- Detect with `getStats()`: find the selected candidate pair and check the candidate types.
+- Relayed sessions are announced in the UI (§20) and are subject to the byte cap (§10.4).
+
+### 10.4 Relay byte cap
+
+- Counter maintained from `getStats()` byte totals, in the page, per session.
+- Hard cap: **6 GB of relayed traffic per session** (ingress + egress counted by the provider,
+  so this is roughly 3 GB of movie).
+- At 80% of the cap, warn once. At 100%, playback pauses and the reason is shown (§20).
+- The pre-flight check (§13) reports the relay's remaining allowance when relayed, and refuses
+  to start a file whose bitrate would exceed it within 30 minutes.
+- Optional monthly counter in the companion app's config with a warning at 16 GB.
+
+### 10.5 Service Worker range serving
+
+The viewer's `<video>` requests `/media/<id>` (same origin as the site, so the Service Worker
+can intercept). The Service Worker:
+
+1. Receives `fetch(event.request)` with a `Range` header.
+2. Sends `{id, start, end}` to the page over a `MessageChannel`.
+3. The page forwards `rangeReq` to the host over the data channel.
+4. The host fetches the same range from the companion app, streams chunks back.
+5. The Service Worker builds a `ReadableStream` from arriving chunks and returns
+   `206` with `Content-Range`, `Content-Length`, `Content-Type`, `Accept-Ranges: bytes`.
+
+Rules:
+- Serve at most **8 MiB per response** (`MEDIA_WINDOW`), even when the element asks for
+  `bytes=N-`. A partial response that ends early is legal and the element asks for the next
+  window by itself (§28.1). Without the cap the tab buffers the whole file: measured at **432 MB**
+  for a 1.03 GB file, against RULE D6's 200 MB ceiling.
+- Never buffer more than the served window; never load the file.
+- Timeout a range request at 15s → `503` so the media element can retry.
+- On `seek`, cancel in-flight requests for the old position immediately.
+- The viewer's disk is never touched; nothing is written anywhere.
+
+Browser support for this pattern: Chrome/Edge/Firefox desktop are the v1 targets. Safari's
+Service Worker media streaming is unreliable, so Safari and macOS are out of scope for v1 (§25).
+
+### 10.6 Throughput reality
+
+The data channel sustains roughly 30–50 Mbps on good connections and 5–20 Mbps on typical
+home uploads. This is a hard ceiling independent of connection quality and is why §13 exists.
+
+---
+
+## 11. Media handling
+
+### 11.1 The rule
+
+**Bytes are passed through untouched.** The file on the host's disk is byte-identical to the
+bytes the viewer's decoder receives. No transcoding, no re-muxing during playback, no
+"optimisation". This is the entire quality promise.
+
+### 11.2 What plays without intervention
+
+| Container | Video | Audio | Chrome/Edge | Firefox |
+|---|---|---|---|---|
+| MP4 | H.264 | AAC | yes | yes |
+| MP4 | H.265 | AAC | often (platform) | no |
+| WebM | VP9/AV1 | Opus | yes | yes |
+| MKV | H.264/HEVC | AAC/AC3/EAC3 | usually | recent versions |
+| MKV | VP9/AV1 | Opus | yes | yes |
+| MOV | H.264 | AAC | yes | partial |
+
+### 11.3 When it does not play
+
+Show a specific message (§20.2) naming the codec if it can be identified from the container
+header. Never silently degrade. The host may remux offline with `-c copy` (§11.4); the app does
+not do this for them in v1.
+
+### 11.4 The 4 GB MP4 problem
+
+Non-fragmented MP4 with 32-bit sample offsets is valid only below 4 GiB. Above that the file
+must use 64-bit offsets (`co64`) or be fragmented. Modern encoders write `co64` automatically;
+older ones do not. Detect an invalid file by the media element failing with no data, and show
+the remux guidance. Fixing it loses nothing: `ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4`.
+
+### 11.5 Seeking
+
+The media element requests the moov/index region and then ranges near the target. The host
+answers whatever is asked; no keyframe logic is needed on our side. Seek latency is bounded by
+disk seek plus round trip, typically <300ms on an SSD and <1s on a spinning disk for large files.
+
+---
+
+## 12. Sync engine
+
+### 12.1 Authority
+
+The host is the only authority. Viewers measure and correct themselves. The host never adapts
+its own playback to a viewer except by pausing for buffering (§12.5).
+
+### 12.2 Clock synchronisation
+
+NTP-style over the `ctrl` channel:
+
+1. Viewer sends `clockReq{t1 = localNow}`.
+2. Host replies `clockRes{t1, t2 = hostNow}`.
+3. Viewer records `t3 = localNow` on receipt and computes
+   `rtt = t3 - t1`, `offset = (t2 - t1) - rtt/2`.
+4. Repeat 5 times at 500ms intervals; keep the sample with the lowest RTT.
+5. Refresh every 20s. Accept a sample only if RTT is within 2× the best known.
+
+`offset` converts viewer time to host time with a few milliseconds of error.
+
+### 12.3 Drift measurement
+
+Host broadcasts `sync{position, playing, rate, sentAt}` every 500ms and immediately after any
+state change. This message measures and reconciles; the transport itself travels as `play` and
+`pause` events (§9.4, §12.6). Viewer computes:
+
+```
+expected = position + (playing ? (nowLocal - sentAt - oneWayDelay) * rate : 0)
+drift    = expected - viewer.video.currentTime
+```
+
+Positive drift means the viewer is behind.
+
+`oneWayDelay` is not a refinement, it is required (§28.3): without §12.2's clock sync the
+estimator puts the expectation ahead of the host by the sync delivery delay — 0.6 s measured on
+loopback, where delay is negligible, against a 200 ms target. Drift is not measured before the
+clock sync exists.
+
+### 12.4 Correction bands
+
+| |drift| | Action | Notes |
+|---|---|---|
+| < 100ms | none | imperceptible |
+| 100–300ms | `playbackRate` 1.02–1.03 | settles in seconds |
+| 300ms–1s | `playbackRate` 1.05–1.08 | settles in ≤10s |
+| > 1s | hard seek to expected position | instant |
+
+Additional rules:
+- `preservesPitch` stays true; rate nudges are inaudible and always preferable to a jump.
+- Never exceed ±8% rate; never hold a non-1.0 rate for longer than 15s without re-evaluating.
+- After a hard seek, reset the rate to 1.0 and the drift counters.
+- If soft correction has run for 5s and drift is not shrinking, escalate to a hard seek.
+- While paused, drift is applied as a seek on resume, not as a rate change.
+
+### 12.5 Buffering protection
+
+- Viewer reports `buffer{buffering, ahead}` every 500ms.
+- If any viewer is buffering, the host pauses within ~100ms and shows "waiting for Sam".
+- Host resumes when every viewer reports `ahead >= 3s`.
+- This prevents the viewer from missing content, which is worse than a pause.
+- Distinguish *buffering* (no data) from *drift* (data flowing, positions differ). Only the
+  first pauses the host.
+
+### 12.6 Events the host broadcasts
+
+`play`, `pause`, `seek`, `rate`, `ended` — each with the new position and a `sentAt` timestamp.
+Viewers apply immediately; a seek forces a hard resync. An event is a decision, not a sample:
+there is no viewer-side debounce, because the message only exists when the host's element
+actually changed state. M0 implements `play` and `pause` (§9.4); the rest are §12.4/§12.5 work.
+
+### 12.7 Edge cases
+
+| Case | Behaviour |
+|---|---|
+| Viewer tab hidden | Throttled timers → hard resync on `visibilitychange`. |
+| Viewer joins late | Host sends current position; viewer seeks there before playing. |
+| Viewer reconnects | New peer connection; resync from host's position; no room restart. |
+| Host pauses to wait | All viewers pause; each shows who is being waited for. |
+| Movie ends | Viewer's `ended` is ignored; host's `ended` closes the room (§15). |
+| Peer silent 10s | Show "connection interrupted" and attempt ICE restart. |
+| Both buffers empty | Pause and show the slow-connection message (§20). |
+
+---
+
+## 13. Pre-flight bandwidth check
+
+Run before playback starts, every time.
+
+1. Push 3 seconds of random data through the `bulk` channel and measure goodput.
+2. `requiredUpload = movieBitrate × viewerCount` for the host; `requiredDownload` is the same
+   number for the viewer.
+3. Subtract reservations: camera ≈ 2.0 Mbps if enabled, voice ≈ 0.06 Mbps per voice stream.
+4. `movieBitrate` is measured from the actual file: `size × 8 / duration` if duration is
+   known, otherwise estimated from the file's average and re-checked after 20s of playback.
+5. Verdict thresholds relative to available headroom:
+   - ≥ 1.5× required → "Plays smoothly."
+   - 1.0–1.5× → "Will play, may stutter at busy moments."
+   - < 1.0× → "Needs about X Mbps; this connection gives Y. It will keep buffering." with the
+     option to start anyway (the host's choice) or cancel.
+6. When relayed, compare against the remaining relay allowance (§10.4) instead, and warn past
+   30 minutes of playback beyond it.
+7. Report the split in plain numbers while the camera is on:
+   `movie 14 Mbps · camera 2 Mbps · 4 Mbps headroom`.
+
+---
+
+## 14. Voice and camera
+
+### 14.1 Voice
+
+- One Opus audio track per peer is not needed: voice is a separate peer connection carrying
+  only audio, or an additional transceiver on the existing connection. Simplest: a second
+  `RTCPeerConnection` per pair dedicated to voice, so media audio is completely independent of
+  the file transport.
+- ~24–32 kbps mono with DTX.
+- **Push-to-talk is the default.** Holding `V` (configurable) opens the mic; releasing closes
+  it. This eliminates echo and feedback as the default experience.
+- An open-mic toggle exists, with a visible warning that headphones are effectively required.
+- Constraints: `echoCancellation:true, noiseSuppression:true, autoGainControl:true`.
+- Device selection for input; output uses the system device.
+
+### 14.2 Mixing
+
+- Movie audio and voice audio are separate elements with **separate volume sliders**.
+- Optional "duck the movie while someone talks": movie gain drops 6 dB with a 200ms ramp while
+  any remote voice is speaking, restored 400ms after silence. Off by default.
+- A master mute and per-person mute.
+
+### 14.3 Camera
+
+- Off by default. When on: 640×360 or 1280×720 depending on measured headroom, 15 fps,
+  `contentHint` not set, bandwidth capped at 1.5–2 Mbps.
+- The camera tile is a small picture-in-picture, draggable, never covering the movie's
+  subtitles area by default.
+- If the pre-flight headroom is below 1.3× the movie requirement, the camera toggle is disabled
+  with the reason shown.
+- Turning the camera on re-runs the headroom calculation and shows the new split.
+
+---
+
+## 15. Rooms, names, capacity
+
+### 15.1 Names
+
+- Asked every time a room is created or joined. 1–24 characters, trimmed, stripped of control
+  characters. Empty is refused with a nudge.
+- Held only in memory: the room's state object and the peers' tabs.
+- Never persisted, never logged, never sent to analytics, never included in error reports.
+- Discarded on leave and at room end, along with the chat.
+- Duplicate names: the second speaker renders as "Alex (2)".
+
+### 15.2 Codes
+
+- 6 characters from an unambiguous alphabet (`23456789ABCDEFGHJKMNPQRSTUVWXYZ`).
+- Shown in monospace, selectable, click-to-copy. Also available as a link and a QR code.
+
+### 15.3 Capacity
+
+- 3 members total including the host.
+- Enforced atomically by the Durable Object on `join`; a 4th receives `full` and the UI shows
+  the room-full message. No waiting list, no queue, no overflow behaviour.
+- A slot frees when a member leaves or is timed out (§8.4).
+
+### 15.4 Ending
+
+The room ends when: the host explicitly leaves, the host's movie ends, or every member has left.
+On end: peers close, the Service Worker stops serving, the room object is deleted, the
+companion app's token is destroyed. Nothing is written.
+
+---
+
+## 16. Chat and presence
+
+- Sidebar with timestamped messages. Clicking a timestamp seeks the movie there.
+- Messages are in-memory only, capped at 500 per room, oldest dropped.
+- **Typing indicator:** `typing` sent at most once per 3s while the input contains unsent text;
+  displays "Alex is typing…"; auto-expires 4s after the last event or immediately on send or
+  clear. Never stored in history. Never shown for a delete-only edit.
+- Join/leave notices appear in the message stream, in a muted style.
+- Chat is plain text, no markdown, no links auto-expanded, no images, no reactions.
+- Max message 500 characters.
+
+---
+
+## 17. UI specification
+
+Reference design rules live in `RULES.md` §F. This section specifies screens and behaviour.
+
+### 17.1 Design principles
+
+Dark, quiet, cinematic. The movie is the brightest thing on screen. Nothing glows, nothing
+floats, nothing is decorated for its own sake. If an element does not help someone start
+watching, keep watching, or know what is happening, it is removed.
+
+### 17.2 Tokens
+
+```
+--bg          #0B0B0D   page background
+--surface     #131317   panels, transport bar
+--surface-2   #1B1B20   hover, selected
+--line         #26262D  1px hairline borders (replaces shadows)
+--text        #EDEDEF
+--text-dim    #8B8B93
+--accent      #E9B44C   the single accent: warm amber
+--danger      #E5674F
+--ok          #6FBF8B
+
+type: UI  — one neutral grotesk, 14/16px body, 13px labels
+      hero — room code in a mono, 40–56px, letter-spaced
+      scale — 12 / 13 / 15 / 17 / 21 / 28 / 40
+      max two families in the whole product
+radius: 6px controls, 10px panels, 2px hairlines
+motion: 140–200ms, ease-out, opacity/transform only
+```
+
+### 17.3 Player layout
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ K7M2QF  ·  Alex hosting          Sam ●  ● you     [mic] [cam]│  top bar, 48px
+├───────────────────────────────────────────┬──────────────────┤
+│                                           │  chat            │
+│              video stage                  │  ─────────       │
+│            (16:9, letterboxed)            │  Alex  12:40     │
+│                                           │  "wait what"     │
+│                                           │                  │
+│                                           │  Sam is typing…  │
+├───────────────────────────────────────────┴──────────────────┤
+│ ▶  ──────────●──────  12:40 / 1:52:03     ⛶   🔊  [resync]   │  transport, 56px
+└──────────────────────────────────────────────────────────────┘
+        ▲ timeline shows a small marker for each remote viewer
+```
+
+- Sidebar is 320px, collapsible, remembered per tab in memory only.
+- Transport bar hides after 3s of no pointer movement during playback.
+- `⛶` fullscreen, `🔊` volume popover with two sliders (movie / voice).
+- The remote-position marker is a 2px line with the person's initial.
+- A camera tile, when enabled, is 160×90, bottom-right of the stage, draggable, snappable.
+
+### 17.4 Screen-by-screen
+
+**Landing.** CineDen top-left, one line of explanation, the room code input as the primary
+element, "Create a room" as the single primary button. No hero image, no feature grid.
+
+**Name prompt.** One field, autofocused, "What should we call you?" and "Continue". Enter submits.
+
+**File chooser (host).** "Choose the file you're showing." Shows file name, size, and the
+detected duration and bitrate once known. Warns if the file is over 4 GB or has an unusual codec
+before the room opens.
+
+**Lobby.** Room code as the hero element, copy-link and QR, member list with roles and voice
+status, file summary, and "Start" disabled until at least one viewer is ready.
+
+**Watching.** §17.3.
+
+**Ended.** "Room closed." One button back to the landing screen. No upsell, no summary stats.
+
+### 17.5 Keyboard
+
+`Space` play/pause · `←/→` ±5s · `Shift+←/→` ±30s · `F` fullscreen · `M` mute movie ·
+`V` push-to-talk · `C` toggle chat · `Esc` leave fullscreen, then close panels.
+
+### 17.6 Accessibility
+
+- Visible focus rings (2px accent, 2px offset) on every interactive element.
+- All controls reachable by keyboard; the transport bar is a proper labelled toolbar.
+- Contrast ≥ 4.5:1 for text.
+- `prefers-reduced-motion` disables all non-essential animation.
+- The typing indicator is announced politely; new chat messages are not announced while
+  playback is active (it would interrupt), only a badge count.
+- Live region for buffering and sync notices.
+
+### 17.7 Wake lock
+
+While playing, hold a screen wake lock. Release on pause, on room end, and on tab hide.
+
+---
+
+## 18. Limits and known constraints
+
+| Constraint | Value | Consequence |
+|---|---|---|
+| Members per room | 3 total | Host uploads the movie once per viewer |
+| Host upload | 1× bitrate per viewer | 2 viewers need 2× |
+| Data channel | ~30–50 Mbps ceiling | High-bitrate 4K remuxes stutter regardless of network |
+| Relay allowance | 20 GB/mo, metered both ways | ≈3 GB of relayed movie per session at our cap |
+| MP4 without `co64` | 4 GiB | Invalid above it; needs an offline remux |
+| Safari | out of scope v1 | MKV and SW media streaming unreliable |
+| Unsigned binaries | — | OS "unknown developer" prompts |
+
+---
+
+## 19. Privacy
+
+- No analytics, no telemetry, no third-party scripts, no fonts fetched from third-party CDNs.
+- No cookies beyond what the session needs (none for identity).
+- No IP-based logging on our side beyond Cloudflare's default request logs, which contain no
+  names and no file names.
+- The site's only outbound call besides the room service is the companion app check on loopback
+  and the GitHub version check made by the app itself.
+- Chat and names never reach a server (they pass through the Durable Object in memory only).
+- Host and viewer see each other's IP addresses as a consequence of peer-to-peer; this is
+  disclosed in the lobby.
+
+---
+
+## 20. Error states and exact copy
+
+Tone: plain, specific, never cute. No exclamation marks. No "Oops".
+
+### 20.1 Connection and room
+
+| Code | Copy |
+|---|---|
+| `room-full` | "This room is full. It holds three people." |
+| `room-missing` | "That room has ended. Rooms close when the movie does." |
+| `host-left` | "Alex closed the room." |
+| `app-missing` | "The companion app isn't running. Open it, then try again." |
+| `app-outdated` | "Your companion app is out of date. Update it to continue." |
+| `protocol-mismatch` | "One of you needs to refresh the page." |
+| `peer-timeout` | "Connection interrupted. Trying to reconnect." |
+| `peer-gone` | "Sam's connection dropped." |
+| `no-network` | "You're offline." |
+
+### 20.2 Media
+
+| Code | Copy |
+|---|---|
+| `codec-unsupported` | "This browser can't play {codec}. Try Chrome or Edge, or convert the file." |
+| `mp4-4gb` | "This MP4 was made with an older format and breaks above 4 GB. Repackaging it fixes it without losing quality." |
+| `file-missing` | "That file moved or was renamed. Choose it again." |
+| `file-unreadable` | "Couldn't read that file. Check permissions." |
+| `too-slow` | "This needs about {need} Mbps. The connection is giving {have}. Playback will keep stopping." |
+| `relay-cap` | "Relay limit reached for this session. Playback stops here rather than running up a bill." |
+| `buffering-long` | "Waiting for Sam's connection." |
+
+### 20.3 Browser
+
+| Code | Copy |
+|---|---|
+| `no-webrtc` | "This browser can't make the connection this needs. Use Chrome, Edge or Firefox." |
+| `no-sw` | "This browser blocks a feature the player needs. Use Chrome, Edge or Firefox." |
+| `safari` | "Safari isn't supported yet." |
+
+---
+
+## 21. Updates and versioning
+
+### 21.1 Website
+
+Deployed by the owner. Users receive it on next load. No user action, no version shown except
+in a footer.
+
+### 21.2 Companion app
+
+1. On launch, `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` (no auth, no
+   identifier). Compare against its own version.
+2. If newer, a tray notification and a line in the site's lobby: "Update available".
+3. One click: download the installer to a temp directory, verify the published SHA-256, launch
+   it, exit. The installer replaces the binary and can relaunch it.
+4. Per-user install, no elevation.
+5. Manual fallback: the releases page, linked from the site's help text.
+6. The version check happens on launch only, never during a session, and can be disabled in the
+   app's config.
+
+### 21.3 Mid-session rule
+
+Never interrupt a session. If the site has a newer build, show a discreet "New version ready"
+notice that applies after the room ends. The page never reloads itself during playback.
+
+### 21.4 Compatibility contract
+
+- The site declares `MIN_APP_PROTOCOL` and `PROTOCOL_VERSION`.
+- A companion app below the minimum triggers `app-outdated` with an update link.
+- Room protocol stays backward compatible for one release, so a deploy never breaks a session
+  that started before it.
+- Peers compare protocol versions in `hello`; a mismatch ends that pair with
+  `protocol-mismatch`.
+
+---
+
+## 22. Testing
+
+### 22.1 Spike acceptance (must pass before anything else is built)
+
+| Spike | Pass condition |
+|---|---|
+| Local range server | An HTTPS page on the real site reads byte ranges from `127.0.0.1` for a 4 GB+ file; playback starts in <2s and seeking works, with no CORS or PNA errors. |
+| Bytes-to-video | A data channel feeds `<video>` through the Service Worker; a 20-minute 1080p file plays with working scrubbing, bounded memory (<200 MB), and no audio drift. |
+
+If either fails, stop and report before building further.
+
+### 22.2 Manual matrix (before v1 is called done)
+
+Browsers: Chrome, Edge, Firefox (latest) on Windows 11. macOS is out of scope for v1 (§25).
+Files: MP4/H.264/AAC (small and >4 GB), MKV/H.264, WebM/VP9, MP4/HEVC.
+Networks: same LAN, home broadband, mobile hotspot, and **forced relay** (block UDP so TURN is
+required).
+Sessions: 2 people, 3 people, 4th refused, viewer joins late, viewer tab hidden 60s, viewer
+disconnects and reconnects, host seeks rapidly, movie ends.
+Quality: host's file hash equals what the viewer's decoder received (sample the first, middle
+and last 1 MB).
+
+### 22.3 Definition of done for a feature
+
+Runs on the matrix above where applicable, has no console errors, and every new user-visible
+string is listed in §20 or §17.
+
+### 22.4 Single-machine harness
+
+Most of the product must be verifiable on one computer, because the second machine is only
+occasionally available. Design the tests that way.
+
+- **Two windows, one machine:** a normal window and an incognito window join the same room as
+  separate members, sharing one companion app. Covers capacity, chat, typing, presence,
+  per-viewer sync, drift correction, and most error states.
+- **Loopback WebRTC** needs no network, so signaling, ICE, and the range protocol are testable
+  offline.
+- **Both windows stay visible.** A hidden tab freezes its timers and pauses its media, so a host
+  tab behind the viewer tab stops reporting and "drift" measures the pause instead (§28.4). Put
+  the two windows side by side, or drive both headlessly; discard drift figures taken with a tab
+  hidden.
+- **Fake-clock drift test:** a debug page drives the sync engine at 10× speed against a
+  synthetic clock, exercising every correction band (100 ms, 300 ms, 1 s, hard seek) in seconds.
+- **Only these need the second machine:** real broadband throughput, forced-relay behaviour,
+  hotspot and jitter recovery, and a genuine third person. Batch them into one session; no
+  change may depend on them being available.
+
+---
+
+## 23. Milestones
+
+**M0 — spikes (half a day each).** §22.1. Go/no-go on the whole architecture.
+
+**M1 — usable over a tunnel.** Room create/join, names, chat with typing indicator, companion
+app, sync engine, player UI. One file, two people, real movie.
+
+**M2 — direct connection.** Data channel + Service Worker range serving, relay fallback with
+cap, reconnect, voice with push-to-talk.
+
+**M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
+installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass.
+
+---
+
+## 24. Cost model
+
+| Item | Cost |
+|---|---|
+| Site hosting, Workers, Durable Objects | 0 within free tier |
+| STUN | 0 |
+| TURN | 0 within 20 GB/mo, hard-capped so it cannot bill |
+| Distribution | 0 (GitHub Releases) |
+| Code signing | **not purchased** — the only real cost, accepted as a documented wart |
+
+---
+
+## 25. Out of scope for v1
+
+Accounts, friend lists, history, recommendations, playlists, reactions, avatars, themes,
+recordings, screen sharing, embedded subtitle tracks, external subtitles, 4+ viewers, mobile
+apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broadcast links.
+
+---
+
+## 26. Decisions record
+
+### Decided
+
+1. **Name — CineDen.** Written as one word, capital C and D, never "Cine Den" with a space. The
+   site reads it from one exported constant (`APP_NAME` in `packages/protocol`) so it is never
+   hardcoded in a component; the constant holds `"CineDen"`. The informal nickname "the Den"
+   may appear in copy, never as a wordmark.
+2. **Capacity — 3 people total** (host + 2 viewers). Confirmed. §15.3 stands as written; at full
+   occupancy the host's upload requirement is 2× the movie's bitrate.
+3. **Platforms — Windows only for v1**, for the companion app and the tested browser set
+   (§22.2). macOS is out of scope, not "supported but untested" (§25), and is revisited only
+   after v1.
+4. **Test setup — one machine at a time is the norm.** The second machine exists but is only
+   occasionally available, so §22.4 defines the harness that makes verification
+   single-machine by default.
+5. **Toolchain** — npm workspaces, TypeScript strict, Vite, Vitest, Go for the companion app,
+   one public GitHub repository.
+
+### Remaining
+
+6. **Companion app file picker.** Native dialog versus drag-and-drop only — resolved by the M0
+   spike, not a design choice.
+7. **QR code in the lobby.** Included by default; remove if it crowds the layout.
+8. **Setup prerequisites.** Tracked in §27; none of them changes the design.
+
+---
+
+## 27. Setup prerequisites
+
+| Need | Status | Notes |
+|---|---|---|
+| Node 24, npm 11, git | present | verified on the build machine |
+| Go toolchain | **missing** | required before the companion app spike |
+| ffmpeg | **missing** | only for creating test files and remux checks; never shipped |
+| Public GitHub repo `cineden` | to create | Releases and the update check require it to be public |
+| Cloudflare account | to confirm | free plan; verify the Durable Object allowance before M1 rather than assuming |
+| TURN account | M2 | Metered Open Relay, free signup, email only, no card |
+| Sample media | to choose | one small MP4 for fast iteration, one 20 GB+ 1080p file for the real test |
+| Second machine | occasional | only for the four checks listed in §22.4 |
+
+---
+
+## 28. Amendments from M0 (2026-11-25)
+
+Both spikes in §22.1 passed, and running them changed six things in this document. Each entry
+names the section it amends and the measurement behind it. Owner-approved on this date; the
+naming rule in §26.1 and everything in `RULES.md` are untouched.
+
+### 28.1 §10.5 — the Service Worker serves windows, not open-ended ranges
+
+A media element asks for `bytes=N-`, meaning "everything from here on". Answering that literally
+buffered the whole file in the viewer's tab: **432 MB of JS heap and 421 MB received for a
+1.03 GB file**, against RULE D6's 200 MB ceiling.
+
+The Service Worker now answers at most `MEDIA_WINDOW` (8 MiB) per response, carrying a correct
+`Content-Range` for the bytes it actually sent. Ending a partial response early is legal and the
+element asks for the next window on its own. Measured afterwards: **23 MB at playback start,
+3–19 MB during steady playback**, and seeks still work (a host seek to 3600 s was followed by the
+viewer to 3609.8 s).
+
+### 28.2 §9.4 — bytes never travel as JSON, and `rangeRes` does not exist
+
+The old `rangeRes` frame implied a JSON message carrying binary data "in multiple frames". M0
+built the simpler shape: `bulk` carries `[uint32 little-endian request id][payload ≤ 16 KiB]`
+frames of raw bytes, and `ctrl` carries `rangeReq` / `rangeEnd` / `rangeErr` only. A range is a
+stream of bulk frames terminated by one control message. 16 KiB chunks (D9) are unchanged; data
+traffic stays off the control channel; the Service Worker never parses JSON for bytes.
+
+### 28.3 §12.3 — `oneWayDelay` is mandatory
+
+Measuring drift without the §12.2 clock sync put the viewer's expectation ahead of the host by
+the sync delivery delay — about **0.6 s** on loopback, where the delay is microscopic. On a real
+connection that error alone is larger than the whole 200 ms target of RULE A2. Drift is not
+measured before §12.2 exists; its samples supply `oneWayDelay`.
+
+### 28.4 §22.4 — both windows have to stay visible
+
+A hidden tab in Chromium freezes its timers and pauses its media. With the host tab behind the
+viewer tab, the host stopped reporting position and "drift" measured that pause: the playheads
+separated by 10 s while the computed drift stayed at 317 ms. That is a property of the harness,
+not the transport, but it makes a two-tab drift test meaningless.
+
+The single-machine harness runs its two windows side by side, both visible, or drives both
+headlessly. Drift figures taken with a tab hidden are discarded.
+
+### 28.5 §7 — a wrong cross-reference
+
+The route table pointed at "§16.3" for the player. Player layout is §17.3; §16 is chat and
+presence. Corrected in place.
+
+### 28.6 §6.3 / §17.4 — loopback access from a public origin
+
+Two facts, measured against the deployed HTTPS origin:
+
+- A `fetch` and a `<video src>` to `http://127.0.0.1:<port>` from an `https://` page **work**,
+  because loopback is a potentially trustworthy origin. Chromium still logs a *mixed content*
+  warning naming the loopback media element. That warning is expected and harmless: a clean
+  console is not a requirement, and nobody should "fix" it by proxying media.
+- No Local Network Access permission prompt appeared in the tested build. If a browser ships one
+  enabled, loopback access waits on a user gesture, and the lobby gains exactly one explicit
+  action — "Connect to the companion app" — before `app-missing` can be decided. Nothing else in
+  the flow changes.
+
+Also recorded: the companion app's origin allowlist must include the **deployed preview origin**,
+not only the production and dev origins, because spikes run against a preview URL.

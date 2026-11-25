@@ -1,0 +1,8 @@
+node_modules/
+apps/web/dist/
+companion/bin/
+*.exe
+Test Files/
+.PLAN.md.before-amendments
+*.log
+.freebuff/
