@@ -423,6 +423,10 @@ must use 64-bit offsets (`co64`) or be fragmented. Modern encoders write `co64` 
 older ones do not. Detect an invalid file by the media element failing with no data, and show
 the remux guidance. Fixing it loses nothing: `ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4`.
 
+Verified in §28.7 on a 5.32 GiB file that ffmpeg had written with `co64`: it plays and seeks past
+byte 4 GiB without trouble. The warning above is for the files that lack `co64`, not for size
+itself.
+
 ### 11.5 Seeking
 
 The media element requests the moov/index region and then ranges near the target. The host
@@ -930,11 +934,11 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 |---|---|---|
 | Node 24, npm 11, git | present | 24.19.0, 11.17.0, 2.56.0 on the build machine |
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
-| ffmpeg | missing | only for creating test files and remux checks; never shipped. Not needed yet: no test file required a remux |
+| ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | to create | Releases and the update check require it to be public; no remote configured yet |
 | Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
-| Sample media | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback. No file above 4 GiB and none above 20 GB is on the machine, so §11.4's `co64`/`mp4-4gb` path is still unverified |
+| Sample media | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). Still no 20 GB file, so throughput at that size is untested |
 | Second machine | occasional | only for the four checks listed in §22.4 |
 
 ---
@@ -1002,3 +1006,28 @@ Two facts, measured against the deployed HTTPS origin:
 
 Also recorded: the companion app's origin allowlist must include the **deployed preview origin**,
 not only the production and dev origins, because spikes run against a preview URL.
+
+### 28.7 §11.4 / §27 — a file over 4 GiB with `co64` plays, and ffmpeg is present
+
+§11.4 was the last media claim with no evidence behind it, because no file that large was on the
+machine. ffmpeg 9.1 (winget, full build) generated one: `big-1080p-4gb.mp4`, 20 minutes of
+1080p30 H.264/AAC — **5,707,866,905 bytes (5.32 GiB)**, 38 Mbps.
+
+The container is non-fragmented MP4 with `ftyp`, `moov` at offset 36 (`-movflags +faststart`) and
+**`co64`** in both sample tables, no `stco`. Spike 1 ran against the deployed HTTPS origin with
+the companion app serving the file from disk:
+
+| Check | Result |
+|---|---|
+| Witness ranges, SHA-256 from disk vs the bytes the page received | **3/3 match**, at 0, 2,853,933,452 and 5,706,818,329 |
+| Unsatisfiable range | **416** with `bytes */5707866905` |
+| First frame / `canplay` | **152 ms / 152 ms** |
+| Seek to 300 s / 600 s / 900 s | landed exactly, **469 / 418 / 415 ms** |
+| Console errors | none |
+
+The 900 s seek reads past byte 4,294,967,296, so the 32-bit boundary is crossed both in the
+headless range check and in the media element's own index lookups. §11.4 stands as written for
+files that lack `co64`; a modern encoder's output needs neither the warning nor the remux.
+
+ffmpeg is not shipped and never called by the product. It exists on the build machine only to
+create test files.
