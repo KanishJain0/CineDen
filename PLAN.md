@@ -928,13 +928,13 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 
 | Need | Status | Notes |
 |---|---|---|
-| Node 24, npm 11, git | present | verified on the build machine |
-| Go toolchain | **missing** | required before the companion app spike |
-| ffmpeg | **missing** | only for creating test files and remux checks; never shipped |
-| Public GitHub repo `cineden` | to create | Releases and the update check require it to be public |
-| Cloudflare account | to confirm | free plan; verify the Durable Object allowance before M1 rather than assuming |
-| TURN account | M2 | Metered Open Relay, free signup, email only, no card |
-| Sample media | to choose | one small MP4 for fast iteration, one 20 GB+ 1080p file for the real test |
+| Node 24, npm 11, git | present | 24.19.0, 11.17.0, 2.56.0 on the build machine |
+| Go toolchain | present | Go 1.27.4 (`C:\Program Files\Go\bin`, not on `PATH` by default; Git Bash needs `export PATH="$PATH:/c/Program Files/Go/bin"`). Built and ran the companion app for both spikes |
+| ffmpeg | missing | only for creating test files and remux checks; never shipped. Not needed yet: no test file required a remux |
+| Public GitHub repo `cineden` | to create | Releases and the update check require it to be public; no remote configured yet |
+| Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
+| TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
+| Sample media | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback. No file above 4 GiB and none above 20 GB is on the machine, so §11.4's `co64`/`mp4-4gb` path is still unverified |
 | Second machine | occasional | only for the four checks listed in §22.4 |
 
 ---
