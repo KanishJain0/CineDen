@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { VIEWER_CAPACITY } from '@cineden/protocol'
 import { openRoom, type ChatMessage, type EndReason, type Member, type RoomFile, type Role } from './bus'
 
 export type RoomPhase = 'waiting' | 'started' | 'ended' | 'full'
@@ -26,7 +27,7 @@ export function useRoom({ code, me, role, file }: Options) {
 
   const bus = useRef<ReturnType<typeof openRoom> | null>(null)
   const known = useRef(new Map<string, Member>())
-  /** Seats handed to viewers: PLAN §15.3's three people means two of them. */
+  /** Seats handed to viewers, from the same constant the transport enforces. */
   const accepted = useRef(new Set<string>())
   const lastTyping = useRef(0)
   const fileRef = useRef(file)
@@ -54,7 +55,7 @@ export function useRoom({ code, me, role, file }: Options) {
           if (
             role === 'host' &&
             event.role === 'viewer' &&
-            accepted.current.size >= 2 &&
+            accepted.current.size >= VIEWER_CAPACITY &&
             !accepted.current.has(event.id)
           ) {
             post({ t: 'full', id: event.id })

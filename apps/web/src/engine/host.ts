@@ -11,6 +11,7 @@ import {
   CHUNK_SIZE,
   ICE_SERVERS,
   PROTOCOL_VERSION,
+  VIEWER_CAPACITY,
   type CompanionStat,
   type CtrlMessage,
 } from '@cineden/protocol'
@@ -24,7 +25,6 @@ export type HostStatus = {
   state: string
   rangesServed: number
   bytesSent: number
-  viewers: number
   lastError: string | null
   /** The companion answered /stat and the element has a source: playback can start. */
   ready: boolean
@@ -47,9 +47,6 @@ type Peer = {
   closed: boolean
 }
 
-/** PLAN §15.3: three people in the room, so two viewer connections. */
-const VIEWER_CAPACITY = 2
-
 export function createHost(
   pair: Pair,
   video: HTMLVideoElement,
@@ -61,7 +58,6 @@ export function createHost(
     state: 'waiting for a viewer tab',
     rangesServed: 0,
     bytesSent: 0,
-    viewers: 0,
     lastError: null,
     ready: false,
   }
@@ -204,7 +200,6 @@ export function createHost(
     peers.set(id, peer)
 
     ctrl.onopen = () => {
-      status.viewers = peers.size
       status.state = peers.size === 1 ? '1 viewer connected' : `${peers.size} viewers connected`
       publish()
       sendCtrl(peer, { t: 'hello', protocol: PROTOCOL_VERSION, role: 'host' })
@@ -255,7 +250,6 @@ export function createHost(
     } catch {
       // Closing an already-closed channel throws; the peer is gone either way.
     }
-    status.viewers = peers.size
     status.state = peers.size === 0 ? 'waiting for a viewer tab' : `${peers.size} viewer${peers.size === 1 ? '' : 's'} connected`
     if (peers.size === 0) stopSync()
     publish()
@@ -331,7 +325,6 @@ export function createHost(
       video.removeAttribute('src')
       video.load()
       status.state = 'stopped'
-      status.viewers = 0
       publish()
     },
   }
