@@ -1213,6 +1213,15 @@ What is real, and what is not:
   ceiling is now **5 s**, and a closing `bulk` channel rejects the range immediately instead of
   waiting out that clock. 1 MiB in 5 s is ~1.7 Mbit/s, below what this movie needs to play at all,
   so the shorter limit cannot cut off a connection that was working.
+  Both halves were then exercised against a live `bulk` channel, timestamping every rejection: with
+  the counter held above the water mark, five ranges in a row were abandoned at **5000, 5001, 5017,
+  5016 and 5005 ms**, and closing the peer 4 ms into a sixth wait rejected it with "viewer
+  disconnected" **10 ms** later, with no timer fire at all. The honest version — a link that
+  genuinely stalls — is not obtainable on one machine: the receiver's browser accepts the whole
+  1 MiB into its own queue immediately, so a page reading one message every 250 ms still drains
+  `bufferedAmount` to 0 within ~1.1 s. Under that real slow consumer the longest wait was **4.7 s**,
+  and Startup produced **36** waits at ~1.05 MiB that every one ended on `bufferedamountlow` with
+  **no** timer firing — the half that matters in normal operation: the ceiling is not trigger-happy.
 - §12.5's "resume when every viewer has 3 s ahead" cannot be the only way out: pausing the host
   also pauses the viewer, and a stopped element does not keep fetching — measured at 2.5 s ahead,
   held forever. The host therefore also resumes after **3 s of patience** once no viewer reports
