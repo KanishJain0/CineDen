@@ -24,6 +24,8 @@ export type ViewerStatus = {
   clockRttMs: number
   /** Where the host's playhead is now, for the remote marker on the timeline. */
   hostPosition: number
+  /** §12.5: seconds of media buffered ahead of the playhead, as last reported. */
+  ahead: number
   /** The last 40 samples, oldest first: 20 s at the 500 ms heartbeat. */
   driftSamples: number[]
   heapStart: number | null
@@ -36,7 +38,7 @@ type ActiveRange = {
   port: MessagePort
 }
 
-export type Viewer = { stop(): void; startPlayback(): Promise<void>; pausePlayback(): void }
+export type Viewer = { stop(): void; startPlayback(at?: number): Promise<void>; pausePlayback(): void }
 
 /** Same URL in dev and in the build: dev serves it through the vite.config plugin. */
 const SW_URL = '/sw.js'
@@ -53,6 +55,12 @@ const DRIFT_HARD = 1
 const MAX_NUDGE = 0.08
 /** §12.4: a nudge that has not closed the gap in 5 s gets a seek instead. */
 const NUDGE_SETTLE_MS = 5000
+/** §12.5: `buffer{buffering, ahead}` every 500 ms. */
+const BUFFER_REPORT_MS = 500
+/** A join that has not opened a channel in this long is tried again. */
+const JOIN_RETRY_MS = 4000
+/** A dropped host is retried quickly: a restarted host must not strand a viewer. */
+const RECONNECT_MS = 1500
 
 /**
  * Browsers ask for more than they need (`bytes=0-` means "all of it"). Every
@@ -80,7 +88,12 @@ function parseRangeHeader(header: string | null, size: number): { start: number;
   return windowed(start, requestedEnd)
 }
 
-export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerStatus) => void, room: string | null = null): Viewer {
+export function createViewer(
+  video: HTMLVideoElement,
+  onStatus: (status: ViewerStatus) => void,
+  room: string | null = null,
+  name = '',
+): Viewer {
   const status: ViewerStatus = {
     state: 'starting',
     size: 0,
@@ -97,6 +110,7 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     clockOffsetMs: 0,
     clockRttMs: 0,
     hostPosition: 0,
+    ahead: 0,
     driftSamples: [],
     // Captured when playback starts: a reused renderer can report a gigabyte of
     // leftover heap at mount, which says nothing about this session.
@@ -113,6 +127,9 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
   let ctrl: RTCDataChannel | null = null
   let nextRangeId = 1
   let started = false
+  let stopped = false
+  let retryTimer: number | null = null
+  let bufferTimer: number | null = null
   /** The host's last reported transport state; `null` until it says anything. */
   let hostPlaying: boolean | null = null
   const active = new Map<number, ActiveRange>()
@@ -123,13 +140,14 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
       void (async () => {
         try {
           // Two viewers share one channel, so an offer for the other one is not
-          // ours to answer.
-          if (message.t === 'offer' && pc && message.to === peerId) {
+          // ours to answer. A second offer on a connection that already holds
+          // one is a retry, not new state.
+          if (message.t === 'offer' && pc && message.to === peerId && pc.signalingState === 'stable') {
             await pc.setRemoteDescription({ type: 'offer', sdp: message.sdp })
             const answer = await pc.createAnswer()
             await pc.setLocalDescription(answer)
             signal.send({ t: 'answer', from: peerId, sdp: answer.sdp ?? '' })
-          } else if (message.t === 'ice' && pc && message.from === HOST_ID) {
+          } else if (message.t === 'ice' && pc && message.from === HOST_ID && pc.remoteDescription) {
             await pc.addIceCandidate(message.candidate)
           }
         } catch (error) {
@@ -345,6 +363,179 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     publish()
   }
 
+  /**
+   * PLAN §12.6: a seek is a decision, so it lands at once as a hard resync. It
+   * does not change the transport state: a seek while the host is paused leaves
+   * the viewer paused at the new spot.
+   */
+  function applySeek(position: number, sentAt: number) {
+    const playing = hostPlaying === true
+    const expected = playing ? position + (localNow() + clock.offsetMs() - sentAt) / 1000 : position
+    if (!started) {
+      status.position = position
+      publish()
+      return
+    }
+    video.currentTime = Math.max(0, expected)
+    setRate(1)
+    nudge = null
+    status.resyncs += 1
+    status.position = video.currentTime
+    status.hostPosition = Math.max(0, position)
+    if (playing && video.paused) void video.play().catch(() => undefined)
+    publish()
+  }
+
+  /** How much media sits between the playhead and the end of its buffered run. */
+  function bufferedAhead(): number {
+    const ranges = video.buffered
+    const t = video.currentTime
+    for (let i = 0; i < ranges.length; i += 1) {
+      if (t >= ranges.start(i) - 0.5 && t <= ranges.end(i)) return Math.max(0, ranges.end(i) - t)
+    }
+    return 0
+  }
+
+  /**
+   * PLAN §12.5: `buffering` is a dry element, not drift. It is reported whether
+   * the element is running or not: the host's own pause stops this element, and
+   * a stopped element that never says it is dry again would keep everyone paused.
+   */
+  function reportBuffer() {
+    if (!ctrl || ctrl.readyState !== 'open') return
+    const ahead = bufferedAhead()
+    status.ahead = ahead
+    const dry = !video.ended && Boolean(video.src) && video.readyState < 3
+    sendCtrl({ t: 'buffer', buffering: dry, ahead: Number(ahead.toFixed(2)) })
+  }
+
+  /** One peer connection per attempt; a restarted host gets a fresh one. */
+  function openConnection() {
+    if (stopped) return
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer)
+      retryTimer = null
+    }
+
+    const previous = pc
+    pc = null
+    ctrl = null
+    if (previous) {
+      previous.onconnectionstatechange = null
+      previous.ondatachannel = null
+      previous.close()
+    }
+
+    const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    pc = connection
+    status.state = 'waiting for the host'
+    publish()
+
+    const bindCtrl = (channel: RTCDataChannel) => {
+      ctrl = channel
+      channel.onopen = () => {
+        if (retryTimer !== null) {
+          window.clearTimeout(retryTimer)
+          retryTimer = null
+        }
+        status.state = 'connected to host'
+        sendCtrl({ t: 'hello', protocol: PROTOCOL_VERSION, role: 'viewer', name })
+        // Nothing can be measured against the host's clock until this completes.
+        clock.start()
+        reportBuffer()
+        publish()
+      }
+      channel.onclose = () => {
+        clock.stop()
+        status.state = 'host disconnected'
+        publish()
+        scheduleReconnect()
+      }
+      channel.onmessage = (event: MessageEvent<string>) => {
+        let message: CtrlMessage
+        try {
+          message = JSON.parse(event.data) as CtrlMessage
+        } catch {
+          return
+        }
+        if (message.t === 'stat') {
+          status.size = message.size
+          status.mime = message.mime
+          if (!video.src) video.src = mediaUrl(`spike-${Date.now()}`)
+          publish()
+        } else if (message.t === 'sync') {
+          applySync(message)
+        } else if (message.t === 'clockRes') {
+          clock.accept(message)
+        } else if (message.t === 'play') {
+          applyPlay(message.position, message.sentAt)
+        } else if (message.t === 'pause') {
+          applyPause()
+        } else if (message.t === 'seek') {
+          applySeek(message.position, message.sentAt)
+        } else if (message.t === 'rangeEnd') {
+          const range = active.get(message.id)
+          if (!range) return
+          closeRange(range)
+          status.ranges += 1
+          publish()
+        } else if (message.t === 'rangeErr') {
+          const range = active.get(message.id)
+          if (range) closeRange(range, message.reason)
+          status.lastError = message.reason
+          publish()
+        }
+      }
+    }
+
+    connection.onicecandidate = (event) => {
+      if (event.candidate && pc === connection) {
+        signal.send({ t: 'ice', from: peerId, candidate: event.candidate.toJSON() })
+      }
+    }
+    connection.ondatachannel = (event) => {
+      if (pc !== connection) return
+      const channel = event.channel
+      if (channel.label === 'ctrl') {
+        bindCtrl(channel)
+        return
+      }
+      if (channel.label !== 'bulk') return
+      const bulk = channel
+      bulk.binaryType = 'arraybuffer'
+      bulk.onmessage = (message: MessageEvent<ArrayBuffer>) => {
+        const { id, payload } = unpackFrame(message.data)
+        const range = active.get(id)
+        if (!range) return
+        status.bytesReceived += payload.byteLength
+        // The 4-byte frame header is stripped here, so one copy is unavoidable;
+        // it is then handed to the Service Worker by transfer, without another.
+        const chunk = payload.slice().buffer
+        range.port.postMessage({ t: 'chunk', data: chunk }, [chunk])
+      }
+    }
+    connection.onconnectionstatechange = () => {
+      if (pc !== connection) return
+      if (connection.connectionState === 'failed' || connection.connectionState === 'closed') scheduleReconnect()
+    }
+
+    // The host answers a join with an offer. If neither arrives, the host was
+    // already serving another viewer for this seat, so ask again.
+    signal.send({ t: 'join', id: peerId })
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null
+      if (pc === connection && (!ctrl || ctrl.readyState !== 'open')) openConnection()
+    }, JOIN_RETRY_MS)
+  }
+
+  function scheduleReconnect() {
+    if (stopped || retryTimer !== null) return
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null
+      openConnection()
+    }, RECONNECT_MS)
+  }
+
   async function connect() {
     const registration = await navigator.serviceWorker.register(SW_URL, { type: 'module', scope: '/' })
     await navigator.serviceWorker.ready
@@ -373,83 +564,15 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
       openSwRange((event.data as { range?: string | null }).range ?? null, port)
     })
 
-    pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
-    // The host creates both channels; a viewer that created its own 'ctrl' would
-    // talk on a different channel id and never hear the host.
-    const bindCtrl = (channel: RTCDataChannel) => {
-      ctrl = channel
-      channel.onopen = () => {
-      status.state = 'connected to host'
-      sendCtrl({ t: 'hello', protocol: PROTOCOL_VERSION, role: 'viewer' })
-      // Nothing can be measured against the host's clock until this completes.
-      clock.start()
-      publish()
-    }
-    channel.onclose = () => {
-      clock.stop()
-      status.state = 'host disconnected'
-      publish()
-    }
-    channel.onmessage = (event: MessageEvent<string>) => {
-      let message: CtrlMessage
-      try {
-        message = JSON.parse(event.data) as CtrlMessage
-      } catch {
-        return
-      }
-      if (message.t === 'stat') {
-        status.size = message.size
-        status.mime = message.mime
-        if (!video.src) video.src = mediaUrl(`spike-${Date.now()}`)
-        publish()
-      } else if (message.t === 'sync') {
-        applySync(message)
-      } else if (message.t === 'clockRes') {
-        clock.accept(message)
-      } else if (message.t === 'play') {
-        applyPlay(message.position, message.sentAt)
-      } else if (message.t === 'pause') {
-        applyPause()
-      } else if (message.t === 'rangeEnd') {
-        const range = active.get(message.id)
-        if (!range) return
-        closeRange(range)
-        status.ranges += 1
-        publish()
-      } else if (message.t === 'rangeErr') {
-        const range = active.get(message.id)
-        if (range) closeRange(range, message.reason)
-        status.lastError = message.reason
-        publish()
-      }
-    }
-    }
-    pc.onicecandidate = (event) => {
-      if (event.candidate) signal.send({ t: 'ice', from: peerId, candidate: event.candidate.toJSON() })
-    }
-    pc.ondatachannel = (event) => {
-      const channel = event.channel
-      if (channel.label === 'ctrl') {
-        bindCtrl(channel)
-        return
-      }
-      if (channel.label !== 'bulk') return
-      const bulk = channel
-      bulk.binaryType = 'arraybuffer'
-      bulk.onmessage = (message: MessageEvent<ArrayBuffer>) => {
-        const { id, payload } = unpackFrame(message.data)
-        const range = active.get(id)
-        if (!range) return
-        status.bytesReceived += payload.byteLength
-        // The 4-byte frame header is stripped here, so one copy is unavoidable;
-        // it is then handed to the Service Worker by transfer, without another.
-        const chunk = payload.slice().buffer
-        range.port.postMessage({ t: 'chunk', data: chunk }, [chunk])
-      }
-    }
+    // A stall and a resume are exactly the moments the host needs to know about,
+    // so they are reported at once as well as on the heartbeat.
+    video.addEventListener('waiting', reportBuffer)
+    video.addEventListener('playing', reportBuffer)
+    video.addEventListener('pause', reportBuffer)
+    bufferTimer = window.setInterval(reportBuffer, BUFFER_REPORT_MS)
 
     video.muted = true
-    signal.send({ t: 'join', id: peerId })
+    openConnection()
   }
 
   void connect().catch((error) => {
@@ -459,9 +582,10 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
   })
 
   return {
-    async startPlayback() {
+    async startPlayback(_at = 0) {
       // Manual fallback if the browser refuses the host's play event. Marking the
-      // viewer started lets the heartbeat pull it to the host's position.
+      // viewer started lets the heartbeat pull it to the host's position. The
+      // position is the host's to choose, so `_at` is ignored here.
       video.muted = true
       if (!started) beginSession()
       await video.play()
@@ -472,6 +596,11 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
       publish()
     },
     stop() {
+      stopped = true
+      if (retryTimer !== null) window.clearTimeout(retryTimer)
+      if (bufferTimer !== null) window.clearInterval(bufferTimer)
+      retryTimer = null
+      bufferTimer = null
       clock.stop()
       signal.close()
       ctrl?.close()

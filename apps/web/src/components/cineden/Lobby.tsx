@@ -11,6 +11,8 @@ import type { SessionFile } from '@/lib/session'
 type Props = {
   code: string
   me: string
+  /** This tab's room id, so a guest can tell itself from the other guest. */
+  meId: string
   isHost: boolean
   hostName: string
   members: Member[]
@@ -19,15 +21,19 @@ type Props = {
   onLeave: () => void
 }
 
-export function Lobby({ code, me, isHost, hostName, members, file, onStart, onLeave }: Props) {
+export function Lobby({ code, me, meId, isHost, hostName, members, file, onStart, onLeave }: Props) {
   const viewers = members.filter((member) => member.role === 'viewer')
   const guestJoined = viewers.length > 0
+  // Everyone but this tab, host included: a guest must see the third person
+  // too, not just the host and itself.
+  const others = viewers.filter((member) => member.id !== meId)
 
   const couch = isHost
-    ? [{ name: me, role: 'Host', you: true }, ...viewers.map((member) => ({ name: member.name, role: '', you: false }))]
+    ? [{ name: me, role: 'Host', you: true }, ...others.map((member) => ({ name: member.name, role: '', you: false }))]
     : [
-        { name: hostName || 'Host', role: 'Host', you: false },
+        { name: hostName || 'the host', role: 'Host', you: false },
         { name: me, role: '', you: true },
+        ...others.map((member) => ({ name: member.name, role: '', you: false })),
       ]
 
   return (

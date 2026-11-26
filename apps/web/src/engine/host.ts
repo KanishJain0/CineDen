@@ -25,6 +25,8 @@ export type HostStatus = {
   state: string
   rangesServed: number
   bytesSent: number
+  /** Who the movie is paused for (§12.5), or null when nobody is waiting. */
+  waitingFor: string | null
   lastError: string | null
   /** The companion answered /stat and the element has a source: playback can start. */
   ready: boolean
@@ -32,7 +34,8 @@ export type HostStatus = {
 
 export type Host = {
   stop(): void
-  startPlayback(): Promise<void>
+  /** `at` resumes a room that was already running, for a host that reloaded. */
+  startPlayback(at?: number): Promise<void>
   pausePlayback(): void
 }
 
@@ -45,7 +48,24 @@ type Peer = {
   cancelled: Set<number>
   /** Set when the viewer is gone, so an in-flight fetch stops reading the disk. */
   closed: boolean
+  /** From the viewer's `hello`, for "waiting for Sam" (§12.5). */
+  name: string
+  /** Last buffer report: whether it was dry, how much it had ahead, and when. */
+  buffering: boolean
+  ahead: number
+  bufferAt: number
 }
+
+/** §12.5: the host resumes once every viewer has this much buffered again. */
+const BUFFER_RESUME_AHEAD = 3
+/**
+ * §12.5's 3 s cannot be the only way out: pausing the host also pauses the
+ * viewer, and a stopped element does not keep fetching. Once nobody is dry any
+ * more, this much patience is enough runway to start again.
+ */
+const BUFFER_PATIENCE_MS = 3000
+/** A report older than this is not evidence: a suspended tab stops sending. */
+const BUFFER_FRESH_MS = 2500
 
 export function createHost(
   pair: Pair,
@@ -58,6 +78,7 @@ export function createHost(
     state: 'waiting for a viewer tab',
     rangesServed: 0,
     bytesSent: 0,
+    waitingFor: null,
     lastError: null,
     ready: false,
   }
@@ -70,6 +91,10 @@ export function createHost(
   let intentionalPause = false
   /** True between the browser pausing a hidden host and the host undoing it. */
   let undoingBrowserPause = false
+  /** Set while the pause in effect exists only because a viewer ran dry (§12.5). */
+  let waitingForBuffering = false
+  /** When that wait began, for the §12.5 patience fallback. */
+  let bufferPausedAt = 0
   let syncTimer: number | null = null
 
   const sendCtrl = (peer: Peer, message: CtrlMessage) => {
@@ -163,6 +188,62 @@ export function createHost(
     broadcast({ t: state, position: video.currentTime, sentAt: localNow() })
   }
 
+  /**
+   * PLAN §12.5: one dry viewer is enough. The host is the only authority, and
+   * waiting is the one thing it does for a guest, because a viewer that skips
+   * content has lost the movie rather than fallen behind on it.
+   */
+  function refreshWaitingFor() {
+    const now = localNow()
+    let waiting: Peer | null = null
+    for (const peer of peers.values()) {
+      if (peer.bufferAt > 0 && now - peer.bufferAt < BUFFER_FRESH_MS && peer.buffering) {
+        waiting = peer
+        break
+      }
+    }
+    if (waiting) {
+      const name = waiting.name || 'a viewer'
+      if (!video.paused && !stopping) {
+        waitingForBuffering = true
+        bufferPausedAt = now
+        // A hidden host tab would otherwise undo this as if the browser had
+        // paused it, and every viewer would resume while one was still dry.
+        intentionalPause = true
+        video.pause()
+      }
+      status.waitingFor = name
+      status.state = `waiting for ${name}`
+      publish()
+      return
+    }
+
+    if (!waitingForBuffering) {
+      status.waitingFor = null
+      publish()
+      return
+    }
+    // Resume when every viewer that is still reporting is playable again and
+    // has a runway. A silent peer is not waited on: its tab stopped sending,
+    // not its data.
+    const soon = now - bufferPausedAt > BUFFER_PATIENCE_MS
+    const ready = [...peers.values()].every((peer) => {
+      if (peer.bufferAt === 0 || now - peer.bufferAt >= BUFFER_FRESH_MS) return true
+      if (peer.buffering) return false
+      return peer.ahead >= BUFFER_RESUME_AHEAD || soon
+    })
+    if (!ready) {
+      status.waitingFor = status.waitingFor ?? 'a viewer'
+      publish()
+      return
+    }
+    waitingForBuffering = false
+    status.waitingFor = null
+    status.state = `${peers.size} viewer${peers.size === 1 ? '' : 's'} connected`
+    publish()
+    void video.play().catch(() => undefined)
+  }
+
   video.addEventListener('play', () => {
     // A hidden tab is resumed by the browser when the host undoes a pause it
     // never took. That is not a transport decision, and broadcasting it would
@@ -173,6 +254,13 @@ export function createHost(
     }
     emitTransport('play')
   })
+  // §12.6: a host seek is a decision. Viewers apply it at once instead of
+  // drifting into a correction over the next second.
+  video.addEventListener('seeked', () => {
+    if (stopping || !video.src) return
+    broadcast({ t: 'seek', position: video.currentTime, sentAt: localNow() })
+  })
+
   video.addEventListener('pause', () => {
     if (stopping || video.ended || !video.src) return
     // A pause while the tab is hidden is the browser's, not the host's: undo it
@@ -196,7 +284,18 @@ export function createHost(
     bulk.bufferedAmountLowThreshold = BULK_LOW_WATER
     bulk.binaryType = 'arraybuffer'
 
-    const peer: Peer = { id, pc, ctrl, bulk, cancelled: new Set(), closed: false }
+    const peer: Peer = {
+      id,
+      pc,
+      ctrl,
+      bulk,
+      cancelled: new Set(),
+      closed: false,
+      name: '',
+      buffering: false,
+      ahead: 0,
+      bufferAt: 0,
+    }
     peers.set(id, peer)
 
     ctrl.onopen = () => {
@@ -221,6 +320,15 @@ export function createHost(
       // §12.2 step 2: answer at once, so the round trip measures the path and
       // not the host's event loop.
       else if (message.t === 'clockReq') sendCtrl(peer, { t: 'clockRes', t1: message.t1, t2: localNow() })
+      else if (message.t === 'hello') {
+        peer.name = (message.name ?? '').slice(0, 24)
+        refreshWaitingFor()
+      } else if (message.t === 'buffer') {
+        peer.buffering = message.buffering
+        peer.ahead = message.ahead
+        peer.bufferAt = localNow()
+        refreshWaitingFor()
+      }
     }
 
     pc.onicecandidate = (event) => {
@@ -253,6 +361,8 @@ export function createHost(
     status.state = peers.size === 0 ? 'waiting for a viewer tab' : `${peers.size} viewer${peers.size === 1 ? '' : 's'} connected`
     if (peers.size === 0) stopSync()
     publish()
+    // A viewer that leaves while dry must not keep the movie paused.
+    if (peers.size > 0) refreshWaitingFor()
   }
 
   function startSync() {
@@ -302,12 +412,20 @@ export function createHost(
   })()
 
   return {
-    async startPlayback() {
+    async startPlayback(at = 0) {
       // Muting is the player's business, not the engine's: the host hears the
       // movie, and the viewer starts muted only because autoplay requires it.
+      waitingForBuffering = false
+      status.waitingFor = null
+      publish()
+      if (at > 0 && Math.abs(video.currentTime - at) > 0.5) video.currentTime = at
       await video.play()
     },
     pausePlayback() {
+      // The host chose to stop; the buffer wait no longer owns the pause.
+      waitingForBuffering = false
+      status.waitingFor = null
+      publish()
       // Already stopped: `video.pause()` would fire nothing, leaving the flag
       // set for the next browser pause to be mistaken for a host pause.
       if (video.paused) {

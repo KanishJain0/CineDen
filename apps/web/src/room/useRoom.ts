@@ -5,14 +5,25 @@ import { openRoom, type ChatMessage, type EndReason, type Member, type RoomFile,
 export type RoomPhase = 'waiting' | 'started' | 'ended' | 'full'
 
 const HEARTBEAT_MS = 4000
-const STALE_MS = 12_000
+/**
+ * How long a member may go quiet before its seat is cleared. It has to outlast
+ * a backgrounded tab: Chromium throttles a hidden tab's timers to once a minute
+ * after a few minutes, and clearing a seat it is still sitting on empties the
+ * sofa for someone who never left.
+ */
+const STALE_MS = 90_000
+/**
+ * A host that leaves closes the room, but a host that reloads comes back: give
+ * it a moment to reappear before the room ends for everyone.
+ */
+const HOST_GONE_GRACE_MS = 4000
 const CHAT_LIMIT = 500
 
 type Options = { code: string; me: string; role: Role; file: RoomFile | null }
 
 /**
- * Presence, chat and start/end signalling for one room. Members are pruned when
- * their heartbeat stops, so a closed tab leaves the sofa within 12s (PLAN §8.4).
+ * Presence, chat, notices and start/end signalling for one room. Members are
+ * pruned when their heartbeat stops, so a closed tab leaves the sofa (PLAN §8.4).
  */
 export function useRoom({ code, me, role, file }: Options) {
   const [id] = useState(() => crypto.randomUUID())
@@ -24,6 +35,8 @@ export function useRoom({ code, me, role, file }: Options) {
   const [typing, setTyping] = useState<{ name: string; until: number } | null>(null)
   /** The file the host announced, so a viewer's lobby can name the movie. */
   const [hostFile, setHostFile] = useState<RoomFile | null>(null)
+  /** Where a reloaded host has to put its playhead to rejoin the running movie. */
+  const [resumeAt, setResumeAt] = useState(0)
 
   const bus = useRef<ReturnType<typeof openRoom> | null>(null)
   const known = useRef(new Map<string, Member>())
@@ -32,8 +45,18 @@ export function useRoom({ code, me, role, file }: Options) {
   const lastTyping = useRef(0)
   const fileRef = useRef(file)
   fileRef.current = file
+  /** Read by the bus handler, which must not close over a stale `phase`. */
+  const phaseRef = useRef<RoomPhase>('waiting')
+  const hostGone = useRef<number | null>(null)
+  /** The viewer's playhead, handed to a host that reloads mid-movie. */
+  const position = useRef(0)
 
   const flush = useCallback(() => setMembers([...known.current.values()]), [])
+
+  const setPhaseNow = useCallback((next: RoomPhase) => {
+    phaseRef.current = next
+    setPhase(next)
+  }, [])
 
   useEffect(() => {
     if (!me) return
@@ -46,18 +69,38 @@ export function useRoom({ code, me, role, file }: Options) {
     const post = room.post
     post({ t: 'hello', id, name: me, role, file: role === 'host' ? fileRef.current : null })
 
+    const hostIsBack = () => {
+      if (hostGone.current === null) return
+      window.clearTimeout(hostGone.current)
+      hostGone.current = null
+    }
+
+    /**
+     * A reloaded host returns with a new id. The old one never said goodbye (its
+     * pagehide is not a departure), so drop it instead of seating a ghost.
+     */
+    const dropOtherHosts = (keepId: string) => {
+      for (const [key, member] of known.current) {
+        if (member.role === 'host' && key !== keepId) known.current.delete(key)
+      }
+    }
+
     const off = room.on((event) => {
       switch (event.t) {
         case 'hello': {
-          if (event.role === 'host') setHostFile(event.file)
+          if (event.role === 'host') {
+            setHostFile(event.file)
+            hostIsBack()
+            dropOtherHosts(event.id)
+            // A host that reloads comes back waiting, while the room is still
+            // mid-movie. Tell it where we are so it picks the movie up.
+            if (role === 'viewer' && phaseRef.current === 'started') {
+              post({ t: 'handoff', id, position: Number(position.current.toFixed(2)) })
+            }
+          }
           // Over capacity: answer before the guest exists anywhere, or the sofa
           // would announce someone it is about to turn away.
-          if (
-            role === 'host' &&
-            event.role === 'viewer' &&
-            accepted.current.size >= VIEWER_CAPACITY &&
-            !accepted.current.has(event.id)
-          ) {
+          if (role === 'host' && event.role === 'viewer' && accepted.current.size >= VIEWER_CAPACITY && !accepted.current.has(event.id)) {
             post({ t: 'full', id: event.id })
             return
           }
@@ -66,7 +109,12 @@ export function useRoom({ code, me, role, file }: Options) {
           flush()
           if (!isNew) return
           post({ t: 'here', id, name: me, role })
-          if (role === 'host' && event.role === 'viewer') accepted.current.add(event.id)
+          if (role === 'host' && event.role === 'viewer') {
+            accepted.current.add(event.id)
+            // A seat that arrives mid-movie joins it, not the couch: without
+            // this a reconnecting viewer waits for a start that already happened.
+            if (phaseRef.current === 'started') post({ t: 'start', id, to: event.id })
+          }
           push({ id: `${event.id}-join-${Date.now()}`, from: '', at: 0, text: `${event.name} joined.`, notice: true })
           return
         }
@@ -77,6 +125,10 @@ export function useRoom({ code, me, role, file }: Options) {
           if (role === 'host') post({ t: 'here', id, name: me, role })
           return
         case 'here':
+          if (event.role === 'host') {
+            hostIsBack()
+            dropOtherHosts(event.id)
+          }
           known.current.set(event.id, { id: event.id, name: event.name, role: event.role, seen: Date.now() })
           flush()
           return
@@ -86,25 +138,40 @@ export function useRoom({ code, me, role, file }: Options) {
           flush()
           accepted.current.delete(event.id)
           if (event.role === 'host' && role !== 'host') {
-            setEndReason('host-left')
             setDepartedHost(event.name)
-            setPhase('ended')
+            if (hostGone.current === null) {
+              hostGone.current = window.setTimeout(() => {
+                hostGone.current = null
+                setEndReason('host-left')
+                setPhaseNow('ended')
+              }, HOST_GONE_GRACE_MS)
+            }
             return
           }
           if (leaving) push({ id: `${event.id}-leave-${Date.now()}`, from: '', at: 0, text: `${event.name} left.`, notice: true })
           return
         }
         case 'full':
-          if (event.id === id) setPhase('full')
+          if (event.id === id) setPhaseNow('full')
           return
         case 'start':
-          if (role !== 'host') setPhase('started')
+          if (role !== 'host' && (!event.to || event.to === id)) setPhaseNow('started')
+          return
+        case 'handoff':
+          // Only a host that is still on the couch takes it: a movie already
+          // running is the host's decision, not something a viewer yanks.
+          if (role !== 'host' || phaseRef.current !== 'waiting') return
+          setResumeAt(Math.max(0, event.position))
+          setPhaseNow('started')
           return
         case 'ended':
           if (role === 'host') return
           setEndReason(event.reason)
           setDepartedHost(event.host)
-          setPhase('ended')
+          setPhaseNow('ended')
+          return
+        case 'notice':
+          push({ id: `${event.id}-notice-${Date.now()}`, from: '', at: 0, text: event.text, notice: true })
           return
         case 'chat':
           setMsgs((prev) =>
@@ -120,8 +187,15 @@ export function useRoom({ code, me, role, file }: Options) {
       }
     })
 
-    const timer = window.setInterval(() => {
+    // A viewer the host turned away is not in the room: it must stop announcing
+    // itself, or the host would seat it again on the next heartbeat.
+    const announce = () => {
+      if (phaseRef.current === 'full') return
       post({ t: 'hello', id, name: me, role, file: role === 'host' ? fileRef.current : null })
+    }
+
+    const timer = window.setInterval(() => {
+      announce()
       const now = Date.now()
       let changed = false
       for (const [key, member] of known.current) {
@@ -136,36 +210,82 @@ export function useRoom({ code, me, role, file }: Options) {
       setTyping((current) => (current && current.until < now ? null : current))
     }, HEARTBEAT_MS)
 
+    // A backgrounded tab is not a departed one, but a tab that comes back has
+    // been throttled, so it says hello at once instead of waiting a minute.
+    const onVisible = () => {
+      if (!document.hidden) announce()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    // A reload or a closed tab leaves through `pagehide`, without the unmount
+    // that means "this person left". Viewers say goodbye there so the sofa
+    // clears; the host does not, because a host that reloads returns and must
+    // not disband its own room on the way.
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (role !== 'viewer') return
+      // A page held for the back/forward cache has not left; it will announce
+      // itself again from `pageshow`. Anything else is a real unload, and the
+      // seat has to be given back or the room reads full for the next attempt.
+      if (event.persisted) return
+      post({ t: 'bye', id, name: me, role })
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) announce()
+    }
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
+
     return () => {
       window.clearInterval(timer)
+      if (hostGone.current !== null) {
+        window.clearTimeout(hostGone.current)
+        hostGone.current = null
+      }
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
       off()
       post({ t: 'bye', id, name: me, role })
       room.close()
       bus.current = null
     }
-  }, [code, me, role, id, flush])
+  }, [code, me, role, id, flush, setPhaseNow])
 
   const start = useCallback(() => {
     bus.current?.post({ t: 'start', id })
-    setPhase((current) => (current === 'waiting' ? 'started' : current))
-  }, [id])
+    setPhaseNow(phaseRef.current === 'waiting' ? 'started' : phaseRef.current)
+  }, [id, setPhaseNow])
 
   const end = useCallback(
     (reason: Exclude<EndReason, 'left'>) => {
       bus.current?.post({ t: 'ended', id, reason, host: me })
       setEndReason(reason)
-      setPhase('ended')
+      setPhaseNow('ended')
     },
-    [id, me],
+    [id, me, setPhaseNow],
+  )
+
+  /** The player reports its playhead so a reloaded host can rejoin it. */
+  const reportPosition = useCallback((at: number) => {
+    position.current = at
+  }, [])
+
+  /** A system line in the chat: "Alex paused at 4:12." (§15.4). */
+  const notify = useCallback(
+    (text: string) => {
+      const trimmed = text.trim()
+      if (!trimmed) return
+      setMsgs((prev) => [...prev, { id: `${id}-notice-${Date.now()}`, from: '', at: 0, text: trimmed, notice: true }].slice(-CHAT_LIMIT))
+      bus.current?.post({ t: 'notice', id, text: trimmed })
+    },
+    [id],
   )
 
   const sendChat = useCallback(
     (text: string, at: number) => {
       const trimmed = text.trim()
       if (!trimmed) return
-      setMsgs((prev) =>
-        [...prev, { id: `${id}-${Date.now()}`, from: me, at, text: trimmed }].slice(-CHAT_LIMIT),
-      )
+      setMsgs((prev) => [...prev, { id: `${id}-${Date.now()}`, from: me, at, text: trimmed }].slice(-CHAT_LIMIT))
       bus.current?.post({ t: 'chat', id, from: me, at, text: trimmed, sentAt: Date.now() })
     },
     [id, me],
@@ -184,5 +304,21 @@ export function useRoom({ code, me, role, file }: Options) {
     return members.find((member) => member.role === 'host')?.name ?? departedHost
   }, [members, role, me, departedHost])
 
-  return { id, members, phase, endReason, hostName, hostFile, msgs, typing, start, end, sendChat, sendTyping }
+  return {
+    id,
+    members,
+    phase,
+    endReason,
+    hostName,
+    hostFile,
+    resumeAt,
+    msgs,
+    typing,
+    start,
+    end,
+    notify,
+    reportPosition,
+    sendChat,
+    sendTyping,
+  }
 }

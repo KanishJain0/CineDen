@@ -9,7 +9,8 @@
  */
 
 export type CtrlMessage =
-  | { t: 'hello'; protocol: number; role: 'host' | 'viewer' }
+  /** `name` lets the host name the viewer it is waiting for (PLAN §12.5). */
+  | { t: 'hello'; protocol: number; role: 'host' | 'viewer'; name?: string }
   | { t: 'stat'; size: number; mime: string }
   | { t: 'rangeReq'; id: number; start: number; end: number }
   | { t: 'rangeCancel'; id: number }
@@ -19,6 +20,12 @@ export type CtrlMessage =
   // (PLAN §12.6). A viewer applies these; it does not infer them from `sync`.
   | { t: 'play'; position: number; sentAt: number }
   | { t: 'pause'; position: number; sentAt: number }
+  // A host seek is a decision, not a sample (PLAN §12.6): viewers hard-resync
+  // on it instead of waiting for the next heartbeat to notice.
+  | { t: 'seek'; position: number; sentAt: number }
+  // §12.5: what the viewer has buffered, so the host waits instead of letting
+  // it miss the scene. `buffering` means no data, `ahead` is in seconds.
+  | { t: 'buffer'; buffering: boolean; ahead: number }
   // Clock sync (PLAN §12.2): one round trip, nothing cached on the host.
   | { t: 'clockReq'; t1: number }
   | { t: 'clockRes'; t1: number; t2: number }

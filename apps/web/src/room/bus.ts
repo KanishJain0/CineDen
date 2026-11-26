@@ -23,7 +23,15 @@ export type RoomEvent =
   | { t: 'here'; id: string; name: string; role: Role }
   | { t: 'bye'; id: string; name: string; role: Role }
   | { t: 'full'; id: string }
-  | { t: 'start'; id: string }
+  /** `to` names one viewer: a seat that arrives mid-movie skips the couch. */
+  | { t: 'start'; id: string; to?: string }
+  /** A one-line system message, such as "Alex paused at 4:12." */
+  | { t: 'notice'; id: string; text: string }
+  /**
+   * A viewer hands a reloaded host the position the room had reached, so the
+   * movie continues instead of starting over on the couch.
+   */
+  | { t: 'handoff'; id: string; position: number }
   | { t: 'ended'; id: string; reason: Exclude<EndReason, 'left'>; host: string }
   | { t: 'chat'; id: string; from: string; at: number; text: string; sentAt: number }
   | { t: 'typing'; id: string; from: string; until: number }
