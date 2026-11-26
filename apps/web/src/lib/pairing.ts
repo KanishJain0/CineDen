@@ -1,0 +1,43 @@
+import { readPair, type Pair } from '@/engine/pair'
+import { describe } from '@/engine/loopback'
+
+/**
+ * The companion app opens the site at `/#pair=<port>.<token>…` (PLAN §6.4).
+ * The fragment never reaches a server, and the parsed pair stays in memory for
+ * the tab's lifetime so client-side navigation does not lose it.
+ */
+let cached: Pair | null | undefined
+let failure: string | null = null
+
+function read(): Pair | null {
+  try {
+    cached = readPair(location.hash)
+    failure = null
+  } catch (error) {
+    cached = null
+    failure = describe(error)
+  }
+  return cached
+}
+
+// Read at import time: client-side navigation replaces the URL and can drop the
+// fragment before a page gets around to asking for it.
+read()
+
+export function pairing(): { pair: Pair | null; error: string | null } {
+  if (cached === undefined) read()
+  return { pair: cached ?? null, error: failure }
+}
+
+/**
+ * "Check again" re-reads the fragment, but only while it still carries a pair:
+ * client-side navigation leaves the URL without one, and that must not discard
+ * a pairing the tab already has.
+ */
+export function recheckPairing() {
+  if (location.hash.includes('pair=')) {
+    cached = undefined
+    failure = null
+  }
+  return pairing()
+}

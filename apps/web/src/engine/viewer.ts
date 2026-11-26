@@ -3,7 +3,7 @@ import { createClockSync, localNow } from './clock'
 import { unpackFrame } from './framing'
 import { describe } from './loopback'
 import { heapBytes } from './meter'
-import { openSignal } from './signal'
+import { HOST_ID, openSignal } from './signal'
 
 export type ViewerStatus = {
   state: string
@@ -22,6 +22,8 @@ export type ViewerStatus = {
   /** §12.2: host clock minus this clock, and the best round trip it came from. */
   clockOffsetMs: number
   clockRttMs: number
+  /** Where the host's playhead is now, for the remote marker on the timeline. */
+  hostPosition: number
   /** The last 40 samples, oldest first: 20 s at the 500 ms heartbeat. */
   driftSamples: number[]
   heapStart: number | null
@@ -78,7 +80,7 @@ function parseRangeHeader(header: string | null, size: number): { start: number;
   return windowed(start, requestedEnd)
 }
 
-export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerStatus) => void): Viewer {
+export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerStatus) => void, room: string | null = null): Viewer {
   const status: ViewerStatus = {
     state: 'starting',
     size: 0,
@@ -94,6 +96,7 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     softCorrections: 0,
     clockOffsetMs: 0,
     clockRttMs: 0,
+    hostPosition: 0,
     driftSamples: [],
     // Captured when playback starts: a reused renderer can report a gigabyte of
     // leftover heap at mount, which says nothing about this session.
@@ -113,23 +116,30 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
   /** The host's last reported transport state; `null` until it says anything. */
   let hostPlaying: boolean | null = null
   const active = new Map<number, ActiveRange>()
-  const signal = openSignal('viewer', (message) => {
-    void (async () => {
-      try {
-        if (message.t === 'offer' && pc) {
-          await pc.setRemoteDescription({ type: 'offer', sdp: message.sdp })
-          const answer = await pc.createAnswer()
-          await pc.setLocalDescription(answer)
-          signal.send({ t: 'answer', sdp: answer.sdp ?? '' })
-        } else if (message.t === 'ice' && pc) {
-          await pc.addIceCandidate(message.candidate)
+  /** This tab's seat in the room; the host addresses its offer to exactly this. */
+  const peerId = crypto.randomUUID()
+  const signal = openSignal(
+    (message) => {
+      void (async () => {
+        try {
+          // Two viewers share one channel, so an offer for the other one is not
+          // ours to answer.
+          if (message.t === 'offer' && pc && message.to === peerId) {
+            await pc.setRemoteDescription({ type: 'offer', sdp: message.sdp })
+            const answer = await pc.createAnswer()
+            await pc.setLocalDescription(answer)
+            signal.send({ t: 'answer', from: peerId, sdp: answer.sdp ?? '' })
+          } else if (message.t === 'ice' && pc && message.from === HOST_ID) {
+            await pc.addIceCandidate(message.candidate)
+          }
+        } catch (error) {
+          status.lastError = describe(error)
+          publish()
         }
-      } catch (error) {
-        status.lastError = describe(error)
-        publish()
-      }
-    })()
-  })
+      })()
+    },
+    room,
+  )
 
   const sendCtrl = (message: CtrlMessage) => {
     if (ctrl && ctrl.readyState === 'open') ctrl.send(JSON.stringify(message))
@@ -223,6 +233,7 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     if (video.readyState < 2) return
 
     const drift = expected - video.currentTime
+    status.hostPosition = Math.max(0, expected)
     status.position = video.currentTime
     status.driftNowMs = drift * 1000
     status.driftMaxMs = Math.max(status.driftMaxMs, Math.abs(drift) * 1000)
@@ -414,7 +425,7 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     }
     }
     pc.onicecandidate = (event) => {
-      if (event.candidate) signal.send({ t: 'ice', from: 'viewer', candidate: event.candidate.toJSON() })
+      if (event.candidate) signal.send({ t: 'ice', from: peerId, candidate: event.candidate.toJSON() })
     }
     pc.ondatachannel = (event) => {
       const channel = event.channel
@@ -438,7 +449,7 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     }
 
     video.muted = true
-    signal.send({ t: 'join', role: 'viewer' })
+    signal.send({ t: 'join', id: peerId })
   }
 
   void connect().catch((error) => {

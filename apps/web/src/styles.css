@@ -1,0 +1,188 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@source "../index.html";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "DM Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  /* RULES F2: two families plus the mono the room code requires (PLAN §17.2). */
+  --font-hand: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-ok: var(--ok);
+  --color-velvet: var(--velvet);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-teal: var(--teal);
+  --color-butter: var(--butter);
+  --color-mint: var(--mint);
+  --color-night-accent: var(--night-accent);
+  --color-cinema: var(--cinema);
+  --color-cinema-foreground: var(--cinema-foreground);
+  --color-cinema-muted: var(--cinema-muted);
+  --color-cinema-panel: var(--cinema-panel);
+  --color-cinema-border: var(--cinema-border);
+}
+
+:root {
+  color-scheme: light;
+  --radius: 0.5rem;
+  /* Lavender downtime, cherry-red actions, and forest-green ink. */
+  --background: oklch(0.91 0.034 302);
+  --foreground: oklch(0.25 0.04 158);
+  --card: oklch(0.975 0.008 302);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.53 0.2 27);
+  --primary-foreground: oklch(0.99 0.004 90);
+  --secondary: oklch(0.29 0.045 158);
+  --secondary-foreground: oklch(0.98 0.008 90);
+  --muted: oklch(0.86 0.03 302);
+  --muted-foreground: oklch(0.46 0.025 158);
+  --accent: oklch(0.84 0.045 302);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.53 0.2 27);
+  --destructive-foreground: var(--primary-foreground);
+  --ok: oklch(0.4 0.08 158);
+  --velvet: var(--foreground);
+  --border: oklch(0.76 0.035 302);
+  --input: var(--border);
+  --ring: var(--foreground);
+  --night-accent: oklch(0.83 0.08 302);
+  --cinema: oklch(0.18 0.016 158);
+  --cinema-foreground: oklch(0.97 0.01 90);
+  --cinema-muted: oklch(0.76 0.025 158);
+  --cinema-panel: oklch(0.25 0.024 158);
+  --cinema-border: oklch(0.37 0.03 158);
+  --teal: var(--background);
+  --butter: var(--primary);
+  --mint: var(--foreground);
+}
+
+.night-theme {
+  color-scheme: dark;
+  --background: oklch(0.28 0.043 158);
+  --foreground: var(--cinema-foreground);
+  --muted-foreground: oklch(0.85 0.022 158);
+  --accent: oklch(0.36 0.045 158);
+  --primary: oklch(0.53 0.2 27);
+  --secondary: oklch(0.37 0.035 158);
+  --ok: var(--night-accent);
+}
+
+.cinema-theme {
+  color-scheme: dark;
+  --primary: oklch(0.78 0.12 27);
+  --primary-foreground: var(--cinema);
+  --background: var(--cinema);
+  --foreground: var(--cinema-foreground);
+  --card: var(--cinema-panel);
+  --card-foreground: var(--cinema-foreground);
+  --popover: var(--cinema-panel);
+  --popover-foreground: var(--cinema-foreground);
+  --secondary: var(--cinema-panel);
+  --secondary-foreground: var(--cinema-foreground);
+  --muted: var(--cinema-panel);
+  --muted-foreground: var(--cinema-muted);
+  --accent: var(--cinema-border);
+  --accent-foreground: var(--cinema-foreground);
+  --border: var(--cinema-border);
+  --input: var(--cinema-border);
+  --ring: var(--primary);
+  --mint: var(--cinema-foreground);
+  --ok: oklch(0.82 0.1 175);
+}
+
+@layer base {
+  * { border-color: var(--color-border); }
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    margin: 0;
+    letter-spacing: 0;
+  }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+@utility bg-marquee { background-color: var(--color-background); }
+@utility shadow-glow { box-shadow: none; }
+@utility shadow-screen { box-shadow: none; }
+
+/* The handwritten accents keep their place without a third typeface (RULES F2). */
+.font-hand { font-style: italic; font-weight: 500; letter-spacing: -0.01em; }
+
+.night-cover { height: 550px; }
+.night-copy { padding-top: 24px; }
+.night-title { font-size: 100px; line-height: 1; }
+.couch-seat { border-radius: 36px 36px 8px 8px; border-bottom-width: 8px; }
+@media (max-height: 760px) and (min-width: 641px) {
+  .night-cover { height: 510px; }
+  .night-copy { padding-top: 8px; }
+  .night-title { font-size: 88px; }
+}
+@media (max-width: 640px) {
+  .night-cover { height: 730px; }
+  .night-cover > img { object-position: 72% bottom; height: 280px; top: auto; }
+  .night-copy { padding-top: 10px; }
+  .night-title { font-size: 64px; }
+}
+
+/* Illustrated waiting-room scene: all paint follows the existing palette. */
+.movie-night-scene { position: relative; }
+.night-tv { width: 76%; margin: 0 auto; border-radius: 12px; padding: 10px 10px 8px; position: relative; }
+.night-tv::after { content: ""; position: absolute; width: 32%; height: 10px; left: 34%; bottom: -10px; background: var(--secondary); border-radius: 0 0 5px 5px; }
+.night-tv-screen { min-height: 120px; }
+.night-sofa { display: block; margin-top: 18px; max-height: 210px; overflow: visible; }
+.sofa-outline { stroke: var(--foreground); }
+.sofa-back { fill: var(--night-accent); }
+.sofa-cushion { fill: var(--accent); }
+.sofa-rug { fill: var(--muted); }
+.sofa-pillow, .person-blanket { fill: var(--secondary); }
+.person-shirt { fill: var(--primary); }
+.person-face { fill: var(--card); }
+.person-hair { fill: var(--foreground); }
+.person-limb { stroke: var(--card); }
+.person-socks { stroke: var(--card); }
+.sofa-person { transform-box: fill-box; transform-origin: center bottom; animation: settle-in 200ms ease-out both; }
+.sofa-names { margin-top: -6px; min-height: 64px; }
+@keyframes settle-in {
+  0% { opacity: 0; transform: translateY(-8px) scale(.98); }
+  100% { opacity: 1; transform: none; }
+}
+@media (max-width: 640px) {
+  .night-tv { width: 85%; }
+  .night-tv-screen { min-height: 150px; }
+  .sofa-names { padding-inline: 9%; }
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@utility animate-rise { animation: rise 200ms ease-out both; }
+@utility animate-indeterminate { animation: slide 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

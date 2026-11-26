@@ -646,6 +646,9 @@ Dark, quiet, cinematic. The movie is the brightest thing on screen. Nothing glow
 floats, nothing is decorated for its own sake. If an element does not help someone start
 watching, keep watching, or know what is happening, it is removed.
 
+The visual direction below and the screen descriptions of §17.4 were replaced by the owner's
+design in §28.10. §17.3's structure, §17.5's keys and §17.6's accessibility rules still stand.
+
 ### 17.2 Tokens
 
 ```
@@ -1144,3 +1147,65 @@ What this does and does not prove:
 - The only 1080p movie on the machine is **HEVC Main 10 in Matroska**, which Chromium cannot decode,
   so the run used 480 s of it re-encoded to 8-bit H.264 High plus AAC-LC (1920×1040, 23.976 fps).
   Real content, browser-legible codec; a product path for 10-bit HEVC is not claimed by this result.
+
+### 28.10 §17 — the owner's Lovable design becomes the product UI
+
+The owner supplied `CineDen UI Codebase/` — a Lovable project on TanStack Start — and instructed
+that its design be the product UI. The design is ported into `apps/web` as a client-side Vite app
+with `@tanstack/react-router`; the Lovable SSR/nitro layer is **not** adopted, because §3 keeps the
+site a static React + Vite build with no server of its own.
+
+Ported: the lavender page / cherry action / forest ink palette, the display–sans–mono type scale,
+the cover illustration, the landing hero, the join strip, the two file/companion steps, the lobby
+with its illustrated sofa, the cinema player (top bar, chat, transport), and the ended screen.
+
+Layout now in the tree, replacing §5's `src/ui` and `src/sync`:
+
+```
+apps/web/src/pages/                landing, new, join, room
+apps/web/src/components/cineden/   product components, ported from the design
+apps/web/src/components/ui/        the Radix primitives the design uses
+apps/web/src/room/                 bus.ts (BroadcastChannel) and useRoom
+apps/web/src/engine/               M0 transport and sync modules (was src/spike)
+apps/web/src/sw.ts                 unchanged
+```
+
+Conformances made while porting, each forced by a rule:
+
+| UI as supplied | Change | Rule |
+|---|---|---|
+| Four families (DM Sans, Bricolage Grotesque, Caveat, JetBrains Mono) served from `fonts.googleapis.com` | Self-hosted Fontsource packages; Caveat dropped, `.font-hand` renders the display face in italic | C5 (no remote fonts), F2 (two families plus the room-code mono) |
+| Looping decoration: popcorn sway, tilting TV, 850 ms settle | One 200 ms settle when someone arrives; no looping animation | F6 |
+| Hash-derived "QR", "Use a sample", "Demo: pretend the app is connected", "Plays smoothly · 14 Mbps", a public BigBuckBunny URL, an auto-joining "Sam", a 5 s auto-start | Removed: the file comes from `/stat`, presence from the room bus, playback from the engine | G3, F15, A1, A3 |
+| Lovable error reporting and its script | Not ported | C5, C9 |
+| 2.85 MB cover PNG | 187 KB WebP of the same image | page weight, not D6 |
+
+What is real, and what is not:
+
+- The room code is the hero element, presence is live, both viewers appear on the sofa, chat and
+  typing travel between tabs, and the host's play and pause move every viewer.
+- Measured with host and viewer tabs on this machine, sampling both at the same wall-clock instant
+  over 5 s: the viewer sat **45 ms behind** the host, and a host pause held both at 89.73 s.
+- **The transport carries two viewers** (§10.1, §15.3): each gets its own `RTCPeerConnection`
+  with its own `ctrl` and `bulk` channels, addressed by peer id on the signaling channel. A third
+  arrival is told "This room is full. It holds three people." Nothing is shared between viewer
+  channels, so one viewer's stall or stop cannot delay the other's ranges; the host reads the file
+  once per range per viewer.
+- Measured on one machine, host plus two viewer tabs, every tab sampled against `Date.now()`:
+  **Sam 70 ms** and **Kim 94 ms** behind the host before a pause; **77–92 ms** and **88–96 ms**
+  after resuming. A host pause held the host at 156.508 s and both viewers at 156.426 s and
+  156.427 s with **0.000 s** of movement.
+- **Measurement caveat.** Both viewer tabs were background in that three-tab window, and a
+  backgrounded tab can suspend its media element. On the first run that appeared as a 5–10 s
+  freeze at the first 8 MiB window boundary, which looked like a transport stall. Re-run with a
+  viewer tab focused, media advanced **52.011 s over 52.000 s of wall clock** through the same
+  boundary with **0 paused samples**, so the freeze was tab suspension, not the transport. As
+  §28.4 says, figures taken while a measured tab is suspended are discarded.
+- §12.5's buffering pause is still absent: a viewer that falls behind is corrected by §12.4 and
+  the host is never paused for it.
+- Rooms are found through a `BroadcastChannel` named after the code, so a code works between tabs of
+  one browser only. §8's room service is still to come; the pages never learn the difference.
+- Not in this UI: voice and camera (§14), the pre-flight check (§13), and §15.2's QR code. Their
+  controls were removed rather than left inert; the invite link is shown as text.
+- §17.4 said the landing has no hero image. By the owner's instruction it now has one, with the
+  join strip below it.

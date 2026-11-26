@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { companionBase, readPair } from './spike/pair'
-import { describe, runSpike1, type Spike1Result } from './spike/loopback'
+import { companionBase, readPair } from './engine/pair'
+import { describe, runSpike1, type Spike1Result } from './engine/loopback'
 
 const FRACTIONS = [0.25, 0.5, 0.75]
 
