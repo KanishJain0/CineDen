@@ -96,6 +96,10 @@ function Spike2() {
           <StatusLine label="position" value={`${viewerStatus.position.toFixed(2)} s`} />
           <StatusLine label="drift now" value={`${viewerStatus.driftNowMs.toFixed(0)} ms`} />
           <StatusLine label="drift max" value={`${viewerStatus.driftMaxMs.toFixed(0)} ms`} />
+          <StatusLine label="drift samples" value={viewerStatus.driftSamples.length ? viewerStatus.driftSamples.slice(-20).join(' ') : 'none'} />
+          <StatusLine label="clock offset / rtt" value={`${viewerStatus.clockOffsetMs.toFixed(1)} / ${viewerStatus.clockRttMs.toFixed(1)} ms`} />
+          <StatusLine label="playback rate" value={viewerStatus.rateNow.toFixed(3)} />
+          <StatusLine label="soft corrections" value={String(viewerStatus.softCorrections)} />
           <StatusLine label="resyncs" value={String(viewerStatus.resyncs)} />
           <StatusLine label="pause events from host" value={String(viewerStatus.pauseEvents)} />
           <StatusLine label="js heap start" value={formatBytes(viewerStatus.heapStart)} />

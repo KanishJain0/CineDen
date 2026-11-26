@@ -8,6 +8,7 @@ import {
   type CtrlMessage,
 } from '@cineden/protocol'
 import { companionBase, type Pair } from './pair'
+import { localNow } from './clock'
 import { packFrame } from './framing'
 import { describe } from './loopback'
 import { openSignal } from './signal'
@@ -114,10 +115,22 @@ export function createHost(pair: Pair, video: HTMLVideoElement, onStatus: (statu
 
   /** PLAN §12.6: play and pause travel as events from the element, not as poll samples. */
   const emitTransport = (state: 'play' | 'pause') => {
-    sendCtrl({ t: state, position: video.currentTime, sentAt: Date.now() })
+    sendCtrl({ t: state, position: video.currentTime, sentAt: localNow() })
   }
 
-  video.addEventListener('play', () => emitTransport('play'))
+  /** True between the browser pausing a hidden host and the host undoing it. */
+  let undoingBrowserPause = false
+
+  video.addEventListener('play', () => {
+    // A hidden tab is resumed by the browser when the host undoes a pause it
+    // never took. That is not a transport decision, and broadcasting it would
+    // make every viewer apply a `play` that carries no new position.
+    if (undoingBrowserPause) {
+      undoingBrowserPause = false
+      return
+    }
+    emitTransport('play')
+  })
   video.addEventListener('pause', () => {
     if (stopping || video.ended || !video.src) return
     // A pause while the tab is hidden is the browser's, not the host's: undo it
@@ -127,7 +140,11 @@ export function createHost(pair: Pair, video: HTMLVideoElement, onStatus: (statu
       emitTransport('pause')
       return
     }
-    void video.play().catch(() => emitTransport('pause'))
+    undoingBrowserPause = true
+    void video.play().catch(() => {
+      undoingBrowserPause = false
+      emitTransport('pause')
+    })
   })
 
   async function openPeer() {
@@ -161,6 +178,9 @@ export function createHost(pair: Pair, video: HTMLVideoElement, onStatus: (statu
       }
       if (message.t === 'rangeReq') void serveRange(message.id, message.start, message.end)
       else if (message.t === 'rangeCancel') cancelled.add(message.id)
+      // §12.2 step 2: answer at once, so the round trip measures the path and
+      // not the host's event loop.
+      else if (message.t === 'clockReq') sendCtrl({ t: 'clockRes', t1: message.t1, t2: localNow() })
     }
 
     pc.onicecandidate = (event) => {
@@ -177,7 +197,13 @@ export function createHost(pair: Pair, video: HTMLVideoElement, onStatus: (statu
     syncTimer = window.setInterval(() => {
       if (!ctrl || ctrl.readyState !== 'open') return
       if (video.readyState < 2) return
-      sendCtrl({ t: 'sync', position: video.currentTime, playing: !video.paused, sentAt: Date.now() })
+      sendCtrl({
+        t: 'sync',
+        position: video.currentTime,
+        playing: !video.paused,
+        rate: video.playbackRate,
+        sentAt: localNow(),
+      })
     }, 500)
   }
 

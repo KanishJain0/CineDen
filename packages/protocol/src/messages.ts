@@ -19,8 +19,11 @@ export type CtrlMessage =
   // (PLAN §12.6). A viewer applies these; it does not infer them from `sync`.
   | { t: 'play'; position: number; sentAt: number }
   | { t: 'pause'; position: number; sentAt: number }
-  // Heartbeat: position and playing state for drift measurement only (§12.3).
-  | { t: 'sync'; position: number; playing: boolean; sentAt: number }
+  // Clock sync (PLAN §12.2): one round trip, nothing cached on the host.
+  | { t: 'clockReq'; t1: number }
+  | { t: 'clockRes'; t1: number; t2: number }
+  // Heartbeat: position, transport state and rate for drift measurement only (§12.3).
+  | { t: 'sync'; position: number; playing: boolean; rate: number; sentAt: number }
 
 /** Server and companion responses, kept beside the frames that trigger them. */
 export type CompanionHealth = {
