@@ -16,6 +16,12 @@ export const BULK_HIGH_WATER = 1024 * 1024
 /** Resume sending at this bufferedAmount (PLAN §10.2). */
 export const BULK_LOW_WATER = 512 * 1024
 
+/** PLAN §15.3: three people in a room, one host and two guests. */
+export const ROOM_PEOPLE = 3
+
+/** Viewer connections the host serves: everyone but itself (PLAN §10.1). */
+export const VIEWER_CAPACITY = ROOM_PEOPLE - 1
+
 /** Max concurrent range requests in flight (PLAN §10.2). */
 export const MAX_CONCURRENT_RANGES = 4
 
@@ -44,7 +50,6 @@ export const ICE_SERVERS: { urls: string }[] = [
  */
 export const MEDIA_WINDOW = 8 * 1024 * 1024
 
-/** Same-origin media URL so the Service Worker can intercept it (PLAN §10.5, RULES D10). */
 /** Same-origin media URL so the Service Worker can intercept it (PLAN §10.5, RULES D10). */
 export function mediaUrl(id: string): string {
   return `/media/${id}`
