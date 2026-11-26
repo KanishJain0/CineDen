@@ -520,7 +520,8 @@ Additional rules:
 `play`, `pause`, `seek`, `rate`, `ended` — each with the new position and a `sentAt` timestamp.
 Viewers apply immediately; a seek forces a hard resync. An event is a decision, not a sample:
 there is no viewer-side debounce, because the message only exists when the host's element
-actually changed state. M0 implements `play` and `pause` (§9.4); the rest are §12.4/§12.5 work.
+actually changed state. M0 implements `play`, `pause` and host `seek` (§9.4); viewers report
+`buffer` for §12.5; `rate` and `ended` as events remain §12.4 work.
 
 ### 12.7 Edge cases
 
@@ -1201,8 +1202,44 @@ What is real, and what is not:
   viewer tab focused, media advanced **52.011 s over 52.000 s of wall clock** through the same
   boundary with **0 paused samples**, so the freeze was tab suspension, not the transport. As
   §28.4 says, figures taken while a measured tab is suspended are discarded.
-- §12.5's buffering pause is still absent: a viewer that falls behind is corrected by §12.4 and
-  the host is never paused for it.
+- **§12.5's buffering pause is implemented.** A viewer reports `buffer{buffering, ahead}` every
+  500 ms, and at once on `waiting`, `playing` and `pause`. The first viewer with no data stops the
+  host, which shows who it is holding the movie for. Measured on one machine as the movie started:
+  the host held at **15.51 s for 4.8 s**, showing "Waiting for Sam." and then "Waiting for Kim.",
+  and resumed at 15.68 s once both were playable. A viewer forced 40 s past its buffer paused the
+  host on the next report.
+- §12.5's "resume when every viewer has 3 s ahead" cannot be the only way out: pausing the host
+  also pauses the viewer, and a stopped element does not keep fetching — measured at 2.5 s ahead,
+  held forever. The host therefore also resumes after **3 s of patience** once no viewer reports
+  `buffering`. A viewer that is still dry never counts as ready, however long the wait.
+- **Transport decisions are visible in the chat.** The host posts a system line for the decisions
+  that move everyone: "Alex paused at 4:12.", "Alex skipped forward 5 seconds.", "Alex skipped
+  back 5 seconds.", "Alex jumped to 3:59." Join and leave notices already came from the room bus.
+  The player has ±5 s buttons beside play/pause for the same jumps, and a host seek now travels as
+  its own `seek` event (§12.6) instead of waiting for the next heartbeat to be corrected.
+- **A seat that arrives mid-movie joins the movie.** The host answers a new viewer's `hello` with a
+  targeted `start`, so a reconnecting guest lands in the player at the host's position instead of
+  on the couch waiting for a start that already happened. Measured: a viewer reloaded at 53.9 s
+  went straight to the player, three seats in the header, and stayed within ~100 ms.
+- **Presence outlasts a background tab.** A hidden tab's timers are throttled to once a minute, so
+  a 12 s staleness window emptied the host's sofa while the guests were still sitting there. Seats
+  now go stale at 90 s, a tab announces itself again the moment it becomes visible, and a viewer
+  that unloads says goodbye from `pagehide` instead of waiting to be pruned.
+- **A host that reloads comes back as the host.** The role rides in the fragment (`&host=1`) beside
+  the pairing, so a reload does not turn the host into a guest and disband the room; the file is
+  re-read from `/stat`. Viewers are not sent a goodbye by that reload, and a room-wide `bye` from
+  the host now has a 4 s grace before it ends the room for everyone.
+- **A host that reloads mid-movie rejoins the movie.** The returning host has no room state, so a
+  viewer answers its `hello` with a `handoff` carrying the playhead and the host seeks there before
+  playing. Measured with three tabs at 44 s: the host reloaded, named itself again and resumed at
+  72 s, with both guests back on `connected to host`, `bytesReceived` climbing, and drift at
+  **+117 ms** and **+33 ms** after the §12.4 hard seek. The seconds a guest plays from its own
+  buffer while the host is away are lost to the handoff, which carries the position as of the
+  host's return. Viewers also retry a join that opened nothing and rebuild their peer connection
+  when the host's goes away, so a restarted host engine is picked up without a reload.
+- **Not verified:** the idle-lobby case that started this (seats vanishing after several minutes)
+  was not reproduced over a five-minute hidden-tab window. The 90 s window is chosen to outlast
+  Chromium's one-per-minute throttle, not measured against it.
 - Rooms are found through a `BroadcastChannel` named after the code, so a code works between tabs of
   one browser only. §8's room service is still to come; the pages never learn the difference.
 - Not in this UI: voice and camera (§14), the pre-flight check (§13), and §15.2's QR code. Their

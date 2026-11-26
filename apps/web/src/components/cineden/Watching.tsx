@@ -9,6 +9,8 @@ import {
   Send,
   RefreshCw,
   Film,
+  RotateCcw,
+  RotateCw,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -28,6 +30,12 @@ type Props = {
   code: string
   me: string
   isHost: boolean
+  /** Posts a system line into the room chat, such as "Sam paused at 4:12". */
+  notify: (text: string) => void
+  /** Where the room had got to, for a host that reloaded mid-movie. */
+  startAt: number
+  /** A viewer's playhead, kept so a reloaded host can rejoin the movie. */
+  reportPosition: (at: number) => void
   hostName: string
   members: Member[]
   file: SessionFile | null
@@ -56,6 +64,9 @@ export function Watching({
   code,
   me,
   isHost,
+  notify,
+  startAt,
+  reportPosition,
   hostName,
   members,
   file,
@@ -100,13 +111,13 @@ export function Watching({
         engine.current = null
       }
     }
-    const viewer = createViewer(element, setViewerStatus, code)
+    const viewer = createViewer(element, setViewerStatus, code, me)
     engine.current = viewer
     return () => {
       viewer.stop()
       engine.current = null
     }
-  }, [isHost, code])
+  }, [isHost, code, me])
 
   useEffect(() => {
     const element = video.current
@@ -119,28 +130,46 @@ export function Watching({
   // is in, from the click that created this screen.
   useEffect(() => {
     if (!isHost || !hostStatus?.ready) return
-    void engine.current?.startPlayback().catch(() => undefined)
-  }, [isHost, hostStatus?.ready])
+    void engine.current?.startPlayback(startAt).catch(() => undefined)
+  }, [isHost, hostStatus?.ready, startAt])
+
+  // The room keeps the viewer's last playhead so a host that reloads can pick
+  // the movie up where it was instead of starting again from zero.
+  useEffect(() => {
+    if (isHost) return
+    const timer = window.setInterval(() => {
+      const element = video.current
+      if (element && Number.isFinite(element.currentTime)) reportPosition(element.currentTime)
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [isHost, reportPosition])
 
   const toggle = useCallback(() => {
     if (!isHost) return
     const element = video.current
     if (!element) return
-    if (element.paused) void engine.current?.startPlayback().catch(() => undefined)
-    else engine.current?.pausePlayback()
-  }, [isHost])
+    if (element.paused) {
+      void engine.current?.startPlayback().catch(() => undefined)
+      return
+    }
+    engine.current?.pausePlayback()
+    notify(`${me} paused at ${formatTime(element.currentTime)}.`)
+  }, [isHost, me, notify])
 
+  /** `kind` only decides the wording of the system line, not the seek itself. */
   const seek = useCallback(
-    (target: number) => {
+    (target: number, kind: 'jump' | 'back' | 'forward' = 'jump') => {
       if (!isHost) {
         toast('Only the host can seek.')
         return
       }
       const element = video.current
       if (!element || !Number.isFinite(element.duration)) return
-      element.currentTime = Math.max(0, Math.min(target, element.duration - 0.25))
+      const next = Math.max(0, Math.min(target, element.duration - 0.25))
+      element.currentTime = next
+      notify(kind === 'jump' ? `${me} jumped to ${formatTime(next)}.` : `${me} skipped ${kind} 5 seconds.`)
     },
-    [isHost],
+    [isHost, me, notify],
   )
 
   useEffect(() => {
@@ -198,6 +227,14 @@ export function Watching({
       ? Math.min(100, (viewerStatus.hostPosition / dur) * 100)
       : null
   const other = members.find((member) => member.id !== me && member.role !== (isHost ? 'host' : 'viewer'))?.name ?? hostName
+  // §12.5: the host is the one who has to say who it is holding the movie for.
+  const waitingLine = blocked
+    ? null
+    : isHost && hostStatus?.waitingFor
+      ? `Waiting for ${hostStatus.waitingFor}.`
+      : buffering
+        ? 'Waiting for the connection.'
+        : null
 
   return (
     <div className="cinema-theme flex h-dvh flex-col bg-background text-foreground">
@@ -260,9 +297,9 @@ export function Watching({
               </span>
             )}
 
-            {buffering && !blocked && (
+            {waitingLine && (
               <div className="absolute left-1/2 top-1/2 w-64 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border bg-card text-center text-sm">
-                <p className="px-4 py-3">Waiting for the connection.</p>
+                <p className="px-4 py-3">{waitingLine}</p>
                 <div className="h-0.5 bg-border">
                   <div className="h-full w-1/3 animate-indeterminate bg-primary" />
                 </div>
@@ -288,16 +325,40 @@ export function Watching({
             }`}
           >
             {isHost ? (
-              <Button
-                variant="hero"
-                size="icon"
-                className="rounded-full"
-                onClick={toggle}
-                title="Play / pause"
-                aria-label={playing ? 'Pause' : 'Play'}
-              >
-                {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="quiet"
+                  size="icon"
+                  className="relative"
+                  title="Back 5 seconds"
+                  aria-label="Back 5 seconds"
+                  onClick={() => seek((video.current?.currentTime ?? 0) - 5, 'back')}
+                >
+                  <RotateCcw />
+                  <span className="absolute bottom-1.5 right-1 font-mono text-[9px] leading-none">5</span>
+                </Button>
+                <Button
+                  variant="hero"
+                  size="icon"
+                  className="rounded-full"
+                  onClick={toggle}
+                  title="Play / pause"
+                  aria-label={playing ? 'Pause' : 'Play'}
+                >
+                  {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+                </Button>
+                <Button
+                  variant="quiet"
+                  size="icon"
+                  className="relative"
+                  title="Forward 5 seconds"
+                  aria-label="Forward 5 seconds"
+                  onClick={() => seek((video.current?.currentTime ?? 0) + 5, 'forward')}
+                >
+                  <RotateCw />
+                  <span className="absolute bottom-1.5 right-1 font-mono text-[9px] leading-none">5</span>
+                </Button>
+              </div>
             ) : (
               <span className="flex items-center gap-2 text-xs text-muted-foreground" title="Guests follow the host">
                 <RefreshCw className="size-4" /> Following {hostName || 'the host'}

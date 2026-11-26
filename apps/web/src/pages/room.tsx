@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { CompanionStat } from '@cineden/protocol'
 import { Button } from '@/components/ui/button'
 import { CenteredPage } from '@/components/cineden/Shell'
 import { NameDialog } from '@/components/cineden/NameDialog'
@@ -8,16 +9,25 @@ import { Watching } from '@/components/cineden/Watching'
 import { Ended } from '@/components/cineden/Ended'
 import { session, useSession } from '@/lib/session'
 import { useRoom } from '@/room/useRoom'
+import { pairing } from '@/lib/pairing'
+import { companionBase } from '@/engine/pair'
 
 export function Room() {
   const { code } = useParams({ from: '/room/$code' })
   const navigate = useNavigate()
   const { name } = useSession()
+  // The role travels in the fragment, so a host that reloads comes back as the
+  // host instead of leaving the room with nobody in charge.
+  const hostedHere = useMemo(() => new URLSearchParams(location.hash.replace(/^#/, '')).get('host') === '1', [])
 
   if (!name) {
     return (
       <CenteredPage>
-        <NameDialog open onCancel={() => void navigate({ to: '/' })} onDone={(value) => session.set({ name: value, isHost: false })} />
+        <NameDialog
+          open
+          onCancel={() => void navigate({ to: '/' })}
+          onDone={(value) => session.set({ name: value, isHost: hostedHere })}
+        />
         <p className="text-sm text-muted-foreground">Room {code}</p>
       </CenteredPage>
     )
@@ -32,18 +42,42 @@ function Session({ code }: { code: string }) {
   const [watching, setWatching] = useState(false)
   const [gone, setGone] = useState(false)
 
+  // A reloaded host has no session file: the companion still knows it, so ask
+  // it rather than leaving the lobby without a movie.
+  useEffect(() => {
+    if (!isHost || file) return
+    const { pair } = pairing()
+    if (!pair) return
+    let live = true
+    void fetch(`${companionBase(pair)}/stat`, { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((stat: CompanionStat) => {
+        if (live) session.set({ file: { name: stat.name, size: stat.size, mime: stat.mime } })
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [isHost, file])
+
   useEffect(() => {
     if (room.phase === 'started') setWatching(true)
   }, [room.phase])
 
   // A viewer who opens a code with no host behind it has joined a closed room.
+  // Only while the room is still waiting: "full" and "ended" are answers from a
+  // host that is very much there, and must not be overwritten by silence.
   useEffect(() => {
     if (isHost) return
+    if (room.phase !== 'waiting' || room.hostName) {
+      setGone(false)
+      return
+    }
     const timer = window.setTimeout(() => {
       if (!room.hostName) setGone(true)
-    }, 3000)
+    }, 5000)
     return () => window.clearTimeout(timer)
-  }, [isHost, room.hostName])
+  }, [isHost, room.hostName, room.phase])
 
   const leave = useCallback(() => {
     session.reset()
@@ -74,6 +108,9 @@ function Session({ code }: { code: string }) {
         code={code}
         me={name}
         isHost={isHost}
+        notify={room.notify}
+        startAt={room.resumeAt}
+        reportPosition={room.reportPosition}
         hostName={room.hostName}
         members={room.members}
         file={isHost ? file : room.hostFile}
@@ -91,6 +128,7 @@ function Session({ code }: { code: string }) {
     <Lobby
       code={code}
       me={name}
+      meId={room.id}
       isHost={isHost}
       hostName={room.hostName}
       members={room.members}

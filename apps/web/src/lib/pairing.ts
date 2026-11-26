@@ -8,8 +8,11 @@ import { describe } from '@/engine/loopback'
  */
 let cached: Pair | null | undefined
 let failure: string | null = null
+/** The fragment the tab was launched with, kept because navigation drops it. */
+let fragment = ''
 
 function read(): Pair | null {
+  fragment = location.hash.replace(/^#/, '')
   try {
     cached = readPair(location.hash)
     failure = null
@@ -27,6 +30,14 @@ read()
 export function pairing(): { pair: Pair | null; error: string | null } {
   if (cached === undefined) read()
   return { pair: cached ?? null, error: failure }
+}
+
+/**
+ * The launch fragment, for a page that has to write the pairing into its own
+ * URL: `/new` keeps the pair in memory, but the address bar no longer has it.
+ */
+export function launchFragment() {
+  return fragment
 }
 
 /**

@@ -9,7 +9,7 @@ import { NameDialog } from '@/components/cineden/NameDialog'
 import { formatSize, makeCode, middleTruncate } from '@/lib/format'
 import { session, useSession, type SessionFile } from '@/lib/session'
 import { companionBase } from '@/engine/pair'
-import { pairing, recheckPairing } from '@/lib/pairing'
+import { launchFragment, pairing, recheckPairing } from '@/lib/pairing'
 
 function Step({ n, title, done, locked, children }: { n: number; title: string; done: boolean; locked?: boolean; children: React.ReactNode }) {
   return (
@@ -63,7 +63,12 @@ export function NewRoom() {
   const create = () => {
     if (!file) return
     session.set({ isHost: true, file })
-    void navigate({ to: '/room/$code', params: { code: makeCode() } })
+    // The role rides along in the fragment so a reload returns as the host. The
+    // pairing fragment goes with it: client navigation would otherwise drop it,
+    // and a reloaded host needs it to reach the companion again.
+    const pairHash = launchFragment()
+    const hash = pairHash && !pairHash.includes('host=1') ? `${pairHash}&host=1` : 'host=1'
+    void navigate({ to: '/room/$code', params: { code: makeCode() }, hash })
   }
 
   return (
