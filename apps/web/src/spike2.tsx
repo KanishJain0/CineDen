@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { readPair } from './spike/pair'
-import { createHost, type Host, type HostStatus } from './spike/host'
-import { createViewer, type Viewer, type ViewerStatus } from './spike/viewer'
-import { describe } from './spike/loopback'
-import { formatBytes } from './spike/meter'
+import { readPair } from './engine/pair'
+import { createHost, type Host, type HostStatus } from './engine/host'
+import { createViewer, type Viewer, type ViewerStatus } from './engine/viewer'
+import { describe } from './engine/loopback'
+import { formatBytes } from './engine/meter'
 
 type Role = 'host' | 'viewer'
 

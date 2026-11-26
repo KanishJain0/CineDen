@@ -1,5 +1,7 @@
+import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 
 /**
  * In the build, `src/sw.ts` is emitted as `/sw.js` (see rollupOptions below), so
@@ -32,7 +34,10 @@ function serviceWorkerAtRoot(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), serviceWorkerAtRoot()],
+  plugins: [react(), tailwindcss(), serviceWorkerAtRoot()],
+  resolve: {
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
   build: {
     target: 'es2022',
     rollupOptions: {

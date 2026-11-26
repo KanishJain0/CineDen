@@ -1,0 +1,468 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Play,
+  Pause,
+  Volume2,
+  Maximize,
+  MessageSquare,
+  ChevronRight,
+  Send,
+  RefreshCw,
+  Film,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Slider } from '@/components/ui/slider'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Seat, Wordmark } from './Shell'
+import { LeaveButton } from './LeaveButton'
+import { formatTime } from '@/lib/format'
+import { pairing } from '@/lib/pairing'
+import { createHost, type Host, type HostStatus } from '@/engine/host'
+import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
+import type { ChatMessage, Member } from '@/room/bus'
+import type { SessionFile } from '@/lib/session'
+
+type Props = {
+  code: string
+  me: string
+  isHost: boolean
+  hostName: string
+  members: Member[]
+  file: SessionFile | null
+  msgs: ChatMessage[]
+  typing: { name: string; until: number } | null
+  sendChat: (text: string, at: number) => void
+  sendTyping: () => void
+  onEnd: () => void
+  onMovieEnded: () => void
+}
+
+/**
+ * PLAN §20.2: an unsupported file says so instead of showing a black screen.
+ * Chromium reports the same code for a container it cannot demux and a codec it
+ * cannot decode, so the copy covers both and names the next step.
+ */
+function mediaErrorText(error: MediaError | null) {
+  if (error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+    return "This browser can't play this file's format. Try Chrome or Edge, or repackage it."
+  }
+  if (error?.code === MediaError.MEDIA_ERR_NETWORK) return 'The connection dropped while reading the movie. Leaving and rejoining picks it up again.'
+  return 'The movie could not be read. If the file moved, the host needs to choose it again.'
+}
+
+export function Watching({
+  code,
+  me,
+  isHost,
+  hostName,
+  members,
+  file,
+  msgs,
+  typing,
+  sendChat,
+  sendTyping,
+  onEnd,
+  onMovieEnded,
+}: Props) {
+  const video = useRef<HTMLVideoElement>(null)
+  const engine = useRef<Host | Viewer | null>(null)
+  const chatEnd = useRef<HTMLDivElement>(null)
+  const [playing, setPlaying] = useState(false)
+  const [time, setTime] = useState(0)
+  const [dur, setDur] = useState(0)
+  const [muted, setMuted] = useState(!isHost)
+  const [vol, setVol] = useState(80)
+  const [chatOpen, setChatOpen] = useState(true)
+  const [unread, setUnread] = useState(0)
+  const [draft, setDraft] = useState('')
+  const [hostStatus, setHostStatus] = useState<HostStatus | null>(null)
+  const [viewerStatus, setViewerStatus] = useState<ViewerStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [buffering, setBuffering] = useState(false)
+  const [idle, setIdle] = useState(false)
+  const seen = useRef(msgs.length)
+
+  useEffect(() => {
+    const element = video.current
+    if (!element) return
+    if (isHost) {
+      const { pair } = pairing()
+      if (!pair) {
+        setError("The companion app isn't running. Open it, then try again.")
+        return
+      }
+      const host = createHost(pair, element, setHostStatus, code)
+      engine.current = host
+      return () => {
+        host.stop()
+        engine.current = null
+      }
+    }
+    const viewer = createViewer(element, setViewerStatus, code)
+    engine.current = viewer
+    return () => {
+      viewer.stop()
+      engine.current = null
+    }
+  }, [isHost, code])
+
+  useEffect(() => {
+    const element = video.current
+    if (!element) return
+    element.volume = vol / 100
+    element.muted = muted
+  }, [vol, muted])
+
+  // The host is the authority (RULES A3): playback starts once the file metadata
+  // is in, from the click that created this screen.
+  useEffect(() => {
+    if (!isHost || !hostStatus?.ready) return
+    void engine.current?.startPlayback().catch(() => undefined)
+  }, [isHost, hostStatus?.ready])
+
+  const toggle = useCallback(() => {
+    if (!isHost) return
+    const element = video.current
+    if (!element) return
+    if (element.paused) void engine.current?.startPlayback().catch(() => undefined)
+    else engine.current?.pausePlayback()
+  }, [isHost])
+
+  const seek = useCallback(
+    (target: number) => {
+      if (!isHost) {
+        toast('Only the host can seek.')
+        return
+      }
+      const element = video.current
+      if (!element || !Number.isFinite(element.duration)) return
+      element.currentTime = Math.max(0, Math.min(target, element.duration - 0.25))
+    },
+    [isHost],
+  )
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement).closest('textarea,input')) return
+      const element = video.current
+      if (event.code === 'Space') {
+        event.preventDefault()
+        toggle()
+      } else if (event.key === 'ArrowRight') seek((element?.currentTime ?? 0) + (event.shiftKey ? 30 : 5))
+      else if (event.key === 'ArrowLeft') seek((element?.currentTime ?? 0) - (event.shiftKey ? 30 : 5))
+      else if (event.key === 'm' || event.key === 'M') setMuted((current) => !current)
+      else if (event.key === 'c' || event.key === 'C') setChatOpen((current) => !current)
+      else if (event.key === 'f' || event.key === 'F') void document.documentElement.requestFullscreen?.().catch(() => {})
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [toggle, seek])
+
+  useEffect(() => {
+    if (!playing) return setIdle(false)
+    let timer = window.setTimeout(() => setIdle(true), 3000)
+    const move = () => {
+      setIdle(false)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setIdle(true), 3000)
+    }
+    window.addEventListener('pointermove', move)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pointermove', move)
+    }
+  }, [playing])
+
+  useEffect(() => {
+    const added = msgs.length - seen.current
+    if (added > 0 && !chatOpen) setUnread((current) => current + added)
+    seen.current = msgs.length
+    chatEnd.current?.scrollIntoView({ block: 'end' })
+  }, [msgs, chatOpen])
+
+  const send = () => {
+    const text = draft.trim()
+    if (!text) return
+    sendChat(text, video.current?.currentTime ?? 0)
+    setDraft('')
+  }
+
+  const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
+  const blocked = error ?? (hostUnreachable ? "The companion app isn't running. Open it, then try again." : null)
+
+  const pct = dur ? (time / dur) * 100 : 0
+  const hostPct =
+    !isHost && dur && viewerStatus && viewerStatus.hostPosition > 0
+      ? Math.min(100, (viewerStatus.hostPosition / dur) * 100)
+      : null
+  const other = members.find((member) => member.id !== me && member.role !== (isHost ? 'host' : 'viewer'))?.name ?? hostName
+
+  return (
+    <div className="cinema-theme flex h-dvh flex-col bg-background text-foreground">
+      <header className="flex min-h-16 shrink-0 flex-wrap items-center gap-2 border-b bg-background px-3 py-2 sm:gap-4 sm:px-6">
+        <span className="hidden lg:block">
+          <Wordmark />
+        </span>
+        <Button
+          variant="quiet"
+          size="sm"
+          className="font-mono"
+          title="Copy code"
+          onClick={() => {
+            navigator.clipboard?.writeText(code).catch(() => {})
+            toast('Copied')
+          }}
+        >
+          {code}
+        </Button>
+        <span className="hidden text-xs text-muted-foreground sm:inline">{hostName || me} hosting</span>
+        <div className="ml-auto flex items-center gap-2">
+          {members.slice(0, 3).map((member) => (
+            <span key={member.id} title={member.name}>
+              <Seat name={member.name} size="sm" />
+            </span>
+          ))}
+          <div className="mx-1 h-6 w-px bg-border" />
+          <LeaveButton onLeave={onEnd} />
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <div
+            className={`relative flex min-h-0 flex-1 items-center justify-center bg-background p-2 sm:p-6 ${isHost ? 'cursor-pointer' : ''}`}
+            onClick={isHost ? toggle : undefined}
+          >
+            <video
+              ref={video}
+              playsInline
+              className="h-full max-h-full w-full bg-background object-contain"
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+              onLoadedMetadata={(event) => setDur(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+              onWaiting={() => setBuffering(true)}
+              onPlaying={() => setBuffering(false)}
+              onCanPlay={() => setBuffering(false)}
+              onEnded={() => {
+                if (!isHost) return
+                setPlaying(false)
+                onMovieEnded()
+              }}
+              onError={(event) => setError(mediaErrorText(event.currentTarget.error))}
+            />
+
+            {!playing && !blocked && isHost && (
+              <span className="pointer-events-none absolute grid size-16 place-items-center rounded-full bg-primary text-primary-foreground">
+                <Play className="ml-1 size-7" fill="currentColor" />
+              </span>
+            )}
+
+            {buffering && !blocked && (
+              <div className="absolute left-1/2 top-1/2 w-64 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border bg-card text-center text-sm">
+                <p className="px-4 py-3">Waiting for the connection.</p>
+                <div className="h-0.5 bg-border">
+                  <div className="h-full w-1/3 animate-indeterminate bg-primary" />
+                </div>
+              </div>
+            )}
+
+            {blocked && (
+              <div className="absolute inset-0 grid place-items-center bg-background/90 px-6 text-center">
+                <div className="max-w-sm">
+                  <Film className="mx-auto mb-4 size-8 text-muted-foreground" />
+                  <p className="text-sm">{blocked}</p>
+                  <Button variant="secondary" size="sm" className="mt-5" onClick={onEnd}>
+                    Back to start
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div
+            className={`flex h-20 shrink-0 items-center gap-3 border-t bg-background px-4 transition-opacity duration-200 sm:px-6 ${
+              idle ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            {isHost ? (
+              <Button
+                variant="hero"
+                size="icon"
+                className="rounded-full"
+                onClick={toggle}
+                title="Play / pause"
+                aria-label={playing ? 'Pause' : 'Play'}
+              >
+                {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+              </Button>
+            ) : (
+              <span className="flex items-center gap-2 text-xs text-muted-foreground" title="Guests follow the host">
+                <RefreshCw className="size-4" /> Following {hostName || 'the host'}
+              </span>
+            )}
+            <span className="hidden font-mono text-xs text-muted-foreground sm:inline">
+              {formatTime(time)} / {formatTime(dur)}
+            </span>
+            <span className="font-mono text-xs text-muted-foreground sm:hidden">{formatTime(time)}</span>
+            <div
+              className={`group relative h-6 flex-1 ${isHost ? 'cursor-pointer' : ''}`}
+              onClick={(event) => {
+                if (!isHost) return
+                const rect = event.currentTarget.getBoundingClientRect()
+                seek(((event.clientX - rect.left) / rect.width) * dur)
+              }}
+            >
+              <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-border" />
+              <div className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-butter" style={{ width: `${pct}%` }} />
+              <div
+                className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary opacity-0 transition-opacity group-hover:opacity-100"
+                style={{ left: `${pct}%` }}
+              />
+              {hostPct !== null && (
+                <div className="absolute -top-2 flex -translate-x-1/2 flex-col items-center" style={{ left: `${hostPct}%` }}>
+                  <span className="font-mono text-[9px] text-muted-foreground">{(hostName || 'H').slice(0, 1)}</span>
+                  <span className="h-3 w-0.5 bg-ok" />
+                </div>
+              )}
+            </div>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="quiet" size="icon" aria-label="Volume">
+                  <Volume2 />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="cinema-theme w-60 space-y-4 rounded-lg text-foreground">
+                <div className="space-y-2">
+                  <p className="text-sm">Movie</p>
+                  <Slider
+                    value={[vol]}
+                    onValueChange={([value]) => {
+                      setVol(value ?? 0)
+                      setMuted(false)
+                    }}
+                    max={100}
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={muted} onCheckedChange={(checked) => setMuted(checked === true)} /> Mute movie
+                </label>
+              </PopoverContent>
+            </Popover>
+            <Button
+              variant="quiet"
+              size="icon"
+              aria-label="Fullscreen"
+              onClick={() => void document.documentElement.requestFullscreen?.().catch(() => {})}
+            >
+              <Maximize />
+            </Button>
+          </div>
+        </div>
+
+        {chatOpen ? (
+          <aside className="flex h-[34vh] shrink-0 flex-col border-t bg-card md:h-auto md:w-80 md:border-l md:border-t-0">
+            <div className="flex h-16 shrink-0 items-center justify-between border-b px-5">
+              <span className="flex items-center gap-2 font-display text-base font-semibold">
+                <MessageSquare className="size-4 text-primary" /> Couch chat
+              </span>
+              <Button variant="quiet" size="icon" aria-label="Collapse chat" onClick={() => setChatOpen(false)}>
+                <ChevronRight />
+              </Button>
+            </div>
+            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+              {msgs.length === 0 && <p className="text-sm text-muted-foreground">No messages yet.</p>}
+              {msgs.map((message, index) => {
+                if (message.notice) {
+                  return (
+                    <p key={message.id} className="text-xs text-muted-foreground">
+                      {message.text}
+                    </p>
+                  )
+                }
+                const previous = msgs[index - 1]
+                const grouped =
+                  previous !== undefined &&
+                  !previous.notice &&
+                  previous.from === message.from &&
+                  Math.abs(previous.at - message.at) < 60
+                return (
+                  <div key={message.id} className="animate-rise">
+                    {!grouped && (
+                      <div className="flex items-baseline gap-2">
+                        <span className={`text-sm font-semibold ${message.from === me ? 'text-mint' : ''}`}>{message.from}</span>
+                        <button
+                          className="font-mono text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => seek(message.at)}
+                        >
+                          {formatTime(message.at)}
+                        </button>
+                      </div>
+                    )}
+                    <p className="whitespace-pre-wrap break-words text-sm">{message.text}</p>
+                  </div>
+                )
+              })}
+              <div ref={chatEnd} />
+            </div>
+            <div className="h-6 px-4 text-xs text-muted-foreground">
+              {typing && typing.until > Date.now() ? `${typing.name} is typing...` : ''}
+            </div>
+            <div className="border-t p-3">
+              <div className="flex items-end gap-2">
+                <textarea
+                  rows={1}
+                  maxLength={500}
+                  value={draft}
+                  onChange={(event) => {
+                    setDraft(event.target.value)
+                    if (event.target.value.trim()) sendTyping()
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      send()
+                    }
+                  }}
+                  placeholder="Add your commentary…"
+                  className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none rounded-md border bg-background px-3 py-2.5 text-sm"
+                />
+                <Button variant="hero" size="icon" className="h-10 w-10" aria-label="Send message" disabled={!draft.trim()} onClick={send}>
+                  <Send />
+                </Button>
+              </div>
+              <div className="mt-1 flex justify-between text-[11px] text-muted-foreground">
+                <span />
+                {draft.length >= 460 && <span className="font-mono">{draft.length}/500</span>}
+              </div>
+            </div>
+          </aside>
+        ) : (
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setChatOpen(true)
+              setUnread(0)
+            }}
+            aria-label="Open chat"
+            className="absolute bottom-24 right-4 z-20 flex size-12 items-center justify-center rounded-full border bg-card md:static md:h-auto md:w-10 md:rounded-none md:border-y-0 md:border-r-0"
+          >
+            <MessageSquare className="size-4" />
+            {unread > 0 && (
+              <span className="absolute right-0 top-0 grid size-5 place-items-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground md:static md:ml-1">
+                {unread}
+              </span>
+            )}
+          </Button>
+        )}
+      </div>
+      <p className="sr-only" aria-live="polite">
+        {buffering ? 'Waiting for the connection.' : playing ? 'Playing' : 'Paused'}
+        {file ? ` ${file.name}` : ''}
+        {other ? ` in sync with ${other}` : ''}
+      </p>
+    </div>
+  )
+}
