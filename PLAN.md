@@ -479,6 +479,17 @@ estimator puts the expectation ahead of the host by the sync delivery delay — 
 loopback, where delay is negligible, against a 200 ms target. Drift is not measured before the
 clock sync exists.
 
+Once §12.2 is implemented the offset **subsumes** `oneWayDelay` and the estimator becomes
+
+```
+expected = position + (playing ? (nowLocal + offset - sentAt) * rate : 0)
+```
+
+The offset was solved at the instant its reply arrived, so "the host's clock now" already includes
+the trip the `sync` frame made; subtracting `oneWayDelay` on top would count that trip twice.
+`oneWayDelay` remains the name of the quantity in the pre-sync reading of this section (§28.3), and
+M0 implements the form above (§28.9).
+
 ### 12.4 Correction bands
 
 | |drift| | Action | Notes |
@@ -1078,3 +1089,58 @@ What this does and does not prove:
   near 9 (§28.3). This run proves the transport, not the sync engine.
 - Post-seek readings overshoot for 2–4 s before settling, so only same-instant samples are quoted
   here. The same caution applies to any two-tab drift figure (§28.4).
+
+### 28.9 §12.2 / §12.3 / §12.4 — clock sync and rate correction put drift near 0.1 s
+
+§28.8 left one question open: the viewer trailed by **0.45–0.9 s** because the spike hard-seeked
+past a second and corrected nothing below it. M0 now has §12.2's clock sync and §12.4's bands.
+
+Clock sync is NTP-style on `ctrl` (`clockReq{t1}` → `clockRes{t1,t2}`): five samples 500 ms apart,
+the lowest RTT kept, refreshed every 20 s, later samples refused past 2× the best RTT. Timestamps
+come from `performance.timeOrigin + performance.now()`, because `Date.now()`'s 1 ms quantum is
+wider than the whole loopback round trip. Drift uses the offset form of §12.3, and correction is
+§12.4's table — 1.02–1.03 below 300 ms, up to 1.08 to a second, a seek past that — with
+`preservesPitch`, a ±8% cap, a 5 s no-progress escalation to a seek, and a paused gap settled by a
+seek on resume rather than a rate change.
+
+Spike 2, two tabs on the local dev origin, companion app serving one viewer, no room service and
+no TURN:
+
+| Measurement | Result |
+|---|---|
+| Clock offset / RTT | **−0.05 … −0.75 ms / 0.8–1.1 ms** |
+| Steady drift, 20 s window (viewer visible) | **81–122 ms**, median ~98 ms |
+| Drift max | **307 ms**, join transient only |
+| Hard seeks in ~90 s of playback | **0** |
+| Injected 500 ms lag | closed to ~90 ms in ~5 s at rate ≤1.028, **0 seeks** |
+| Injected 2.0 s lag | **1 seek**, rate reset, 48 ms after |
+| Pause / resume | viewer held at 113.242 s (host 113.284 s), resumed without a click, 87 → 27 ms |
+| Audio | AAC-LC 48 kHz stereo decoded at **24.1 kB/s = 1.005×** nominal |
+| Video | **24.0 fps** presented, **0 dropped frames** over 22.5 s |
+| Independent cross-check | viewer **110 ms** behind by paired clock reads, against **113 ms** reported |
+| Session totals | 6 ranges, 46 MB received, heap 24 MB |
+
+What this does and does not prove:
+
+- RULE A2's 200 ms is met with room: 81–122 ms steady against 450–900 ms before, and the estimator
+  is not self-confirming — paired clock reads taken independently of it agree within 3 ms of the
+  reported drift.
+- The bands do what §12.4 says. A 500 ms lag is closed by rate alone, never by a seek; only a gap
+  past a second is seeked, and the rate returns to 1.0 afterwards.
+- **Two defects the measurement exposed, both fixed.** The host broadcast a `play` event every time
+  the browser paused and resumed its hidden tab, so viewers applied play events carrying no new
+  position; and the viewer stayed paused until the next heartbeat when the browser paused it. Both
+  cost hard seeks — resyncs climbed to 9 and drift sat at 0.45–0.9 s with them, and 0 resyncs in
+  ~90 s without them.
+- The audio question is answered as far as a single machine can answer it. One media clock drives
+  both tracks, so audio and video cannot separate inside the element; the measurable risk was a
+  seek or stall mid-playback, and the window above had neither, with audio decoding at 1.005× of
+  its nominal bitrate and no dropped frames. **Nobody listened to it**: pitch-preserved nudges were
+  never auditioned, and this is a 480 s clip rather than the whole feature.
+- The quoted window had the viewer tab visible and the host tab hidden. A hidden host still loses a
+  few milliseconds to each browser pause; across one 20 s window that appeared as **−133 ms** of
+  negative drift, which the bands corrected without a seek. Figures taken with the *measured* tab
+  hidden are not quoted (§28.4).
+- The only 1080p movie on the machine is **HEVC Main 10 in Matroska**, which Chromium cannot decode,
+  so the run used 480 s of it re-encoded to 8-bit H.264 High plus AAC-LC (1920×1040, 23.976 fps).
+  Real content, browser-legible codec; a product path for 10-bit HEVC is not claimed by this result.

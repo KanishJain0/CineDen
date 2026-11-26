@@ -1,4 +1,5 @@
 import { ICE_SERVERS, MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
+import { createClockSync, localNow } from './clock'
 import { unpackFrame } from './framing'
 import { describe } from './loopback'
 import { heapBytes } from './meter'
@@ -15,6 +16,14 @@ export type ViewerStatus = {
   position: number
   driftNowMs: number
   pauseEvents: number
+  /** §12.4 state: the rate the element is running at, and how often it was nudged. */
+  rateNow: number
+  softCorrections: number
+  /** §12.2: host clock minus this clock, and the best round trip it came from. */
+  clockOffsetMs: number
+  clockRttMs: number
+  /** The last 40 samples, oldest first: 20 s at the 500 ms heartbeat. */
+  driftSamples: number[]
   heapStart: number | null
   heapNow: number | null
   lastError: string | null
@@ -29,6 +38,19 @@ export type Viewer = { stop(): void; startPlayback(): Promise<void>; pausePlayba
 
 /** Same URL in dev and in the build: dev serves it through the vite.config plugin. */
 const SW_URL = '/sw.js'
+
+/**
+ * PLAN §12.4's bands, in seconds. Below the first band nothing moves; the two
+ * soft bands are `playbackRate` nudges; past a second a seek is invisible next
+ * to the gap it closes.
+ */
+const DRIFT_IGNORE = 0.1
+const DRIFT_SOFT = 0.3
+const DRIFT_HARD = 1
+/** §12.4: never exceed ±8% rate. */
+const MAX_NUDGE = 0.08
+/** §12.4: a nudge that has not closed the gap in 5 s gets a seek instead. */
+const NUDGE_SETTLE_MS = 5000
 
 /**
  * Browsers ask for more than they need (`bytes=0-` means "all of it"). Every
@@ -68,6 +90,11 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     position: 0,
     driftNowMs: 0,
     pauseEvents: 0,
+    rateNow: 1,
+    softCorrections: 0,
+    clockOffsetMs: 0,
+    clockRttMs: 0,
+    driftSamples: [],
     // Captured when playback starts: a reused renderer can report a gigabyte of
     // leftover heap at mount, which says nothing about this session.
     heapStart: null,
@@ -108,6 +135,10 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     if (ctrl && ctrl.readyState === 'open') ctrl.send(JSON.stringify(message))
   }
 
+  const clock = createClockSync(sendCtrl)
+  /** A rate nudge in flight: when it started and the gap it had to close. */
+  let nudge: { startedAt: number; drift: number } | null = null
+
   function closeRange(range: ActiveRange, error?: string) {
     if (error) range.port.postMessage({ t: 'error', message: error })
     else range.port.postMessage({ t: 'end' })
@@ -142,21 +173,68 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     }
   }
 
-  /** Heartbeat only (§12.3): it measures, and reconciles transport the events missed. */
+  /** §12.4: nudges stay inaudible (pitch preserved) and inside ±8%. */
+  function setRate(rate: number) {
+    status.rateNow = rate
+    if (video.playbackRate === rate) return
+    video.preservesPitch = true
+    video.playbackRate = rate
+  }
+
+  /**
+   * §12.4's bands as a rate: linear inside each band, so a 120 ms lag is nudged
+   * at 1.02, a 900 ms lag at ~1.08, and the rate is exactly 1.0 once the drift
+   * is small enough to ignore.
+   */
+  function targetRate(drift: number): number {
+    const magnitude = Math.abs(drift)
+    if (magnitude < DRIFT_IGNORE) return 1
+    const nudge =
+      magnitude < DRIFT_SOFT
+        ? 0.02 + ((0.03 - 0.02) * (magnitude - DRIFT_IGNORE)) / (DRIFT_SOFT - DRIFT_IGNORE)
+        : 0.05 + ((0.08 - 0.05) * (Math.min(magnitude, DRIFT_HARD) - DRIFT_SOFT)) / (DRIFT_HARD - DRIFT_SOFT)
+    return drift > 0 ? 1 + Math.min(nudge, MAX_NUDGE) : 1 - Math.min(nudge, MAX_NUDGE)
+  }
+
+  /** A seek is the last band: rate and counters start over afterwards (§12.4). */
+  function hardSeek(expected: number) {
+    video.currentTime = expected
+    setRate(1)
+    nudge = null
+    status.resyncs += 1
+  }
+
+  /**
+   * §12.3: measure against the host's clock, then correct inside the §12.4 band.
+   *
+   * `sentAt` is in the host's clock, so the elapsed time needs the §12.2 offset.
+   * Without it the estimate is off by the clock difference — the 0.6 s §28.3
+   * measured — which is larger than the whole 200 ms target.
+   */
   function applySync(message: Extract<CtrlMessage, { t: 'sync' }>) {
     hostPlaying = message.playing
+    const offsetMs = clock.offsetMs()
+    const elapsed = message.playing ? Math.max(0, (localNow() + offsetMs - message.sentAt) / 1000) : 0
+    const expected = message.position + elapsed * message.rate
+
+    status.clockOffsetMs = offsetMs
+    status.clockRttMs = clock.rttMs()
+
     if (video.readyState < 2) return
-    const elapsed = message.playing ? (Date.now() - message.sentAt) / 1000 : 0
-    const expected = message.position + elapsed
+
     const drift = expected - video.currentTime
     status.position = video.currentTime
     status.driftNowMs = drift * 1000
     status.driftMaxMs = Math.max(status.driftMaxMs, Math.abs(drift) * 1000)
+    status.driftSamples = [...status.driftSamples.slice(-39), Math.round(drift * 1000)]
 
     if (!message.playing) {
       // A paused host means "hold where you are". Seeking a paused viewer at a
       // fixed position re-seeks forever: the playhead is dragged back every
-      // beat and the picture loops instead of stopping.
+      // beat and the picture loops instead of stopping. The gap is settled by a
+      // seek on resume instead (§12.4).
+      setRate(1)
+      nudge = null
       if (!video.paused) video.pause()
       publish()
       return
@@ -164,10 +242,37 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
 
     if (!started) return
     if (video.paused) void video.play().catch(() => undefined)
-    else if (Math.abs(drift) > 1) {
-      // Not the §12 sync engine: the smallest measure that keeps a spike honest.
-      video.currentTime = expected
-      status.resyncs += 1
+
+    // Until a round trip completes this number is the clock difference, not
+    // drift: report it, and leave the element alone until it means something.
+    if (!clock.synced()) {
+      publish()
+      return
+    }
+
+    if (Math.abs(drift) > DRIFT_HARD) {
+      hardSeek(expected)
+      publish()
+      return
+    }
+    // §12.4: a nudge that has not closed the gap in 5 s is not working, and a
+    // seek finishes what the rate change cannot.
+    if (nudge && localNow() - nudge.startedAt > NUDGE_SETTLE_MS && Math.abs(drift) > Math.abs(nudge.drift) - 0.05) {
+      hardSeek(expected)
+      publish()
+      return
+    }
+
+    const rate = targetRate(drift)
+    if (rate === 1) {
+      setRate(1)
+      nudge = null
+    } else {
+      if (!nudge) {
+        nudge = { startedAt: localNow(), drift }
+        status.softCorrections += 1
+      }
+      setRate(rate)
     }
     publish()
   }
@@ -179,6 +284,16 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
     if (hostPlaying === false) video.pause()
   })
 
+  // And nothing may keep it stopped while the host plays. Chromium pauses media
+  // in a hidden tab with no `pause()` call from this side; the host undoes its
+  // own pause the same way. Left to the heartbeat, every browser pause would
+  // leave the viewer up to 500 ms behind before it even noticed.
+  video.addEventListener('pause', () => {
+    if (hostPlaying === true && !video.ended && video.src) {
+      void video.play().catch(() => undefined)
+    }
+  })
+
   /** The heap baseline only means something from the first playback on. */
   function beginSession() {
     started = true
@@ -188,13 +303,21 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
   /** PLAN §12.6: a host play starts and positions the viewer. */
   function applyPlay(position: number, sentAt: number) {
     hostPlaying = true
-    const expected = position + (Date.now() - sentAt) / 1000
+    const expected = position + (localNow() + clock.offsetMs() - sentAt) / 1000
+    const resuming = video.paused || !started
     if (!started) {
       beginSession()
       video.currentTime = expected
-    } else if (Math.abs(expected - video.currentTime) > 1) {
-      video.currentTime = expected
-      status.resyncs += 1
+    } else if (resuming && Math.abs(expected - video.currentTime) > DRIFT_IGNORE) {
+      // §12.4: a gap that accumulated while paused is settled by a seek on
+      // resume, never by a rate change. A `play` while already playing is not a
+      // resume, and the rate band owns that gap: seeking there would turn every
+      // duplicate event into a visible jump.
+      hardSeek(expected)
+    }
+    if (resuming) {
+      setRate(1)
+      nudge = null
     }
     void video.play().catch(() => undefined)
     publish()
@@ -204,6 +327,8 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
   function applyPause() {
     hostPlaying = false
     status.pauseEvents += 1
+    setRate(1)
+    nudge = null
     if (!video.paused) video.pause()
     status.position = video.currentTime
     publish()
@@ -245,9 +370,12 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
       channel.onopen = () => {
       status.state = 'connected to host'
       sendCtrl({ t: 'hello', protocol: PROTOCOL_VERSION, role: 'viewer' })
+      // Nothing can be measured against the host's clock until this completes.
+      clock.start()
       publish()
     }
     channel.onclose = () => {
+      clock.stop()
       status.state = 'host disconnected'
       publish()
     }
@@ -265,6 +393,8 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
         publish()
       } else if (message.t === 'sync') {
         applySync(message)
+      } else if (message.t === 'clockRes') {
+        clock.accept(message)
       } else if (message.t === 'play') {
         applyPlay(message.position, message.sentAt)
       } else if (message.t === 'pause') {
@@ -331,6 +461,7 @@ export function createViewer(video: HTMLVideoElement, onStatus: (status: ViewerS
       publish()
     },
     stop() {
+      clock.stop()
       signal.close()
       ctrl?.close()
       pc?.close()
