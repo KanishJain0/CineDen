@@ -1208,6 +1208,11 @@ What is real, and what is not:
   the host held at **15.51 s for 4.8 s**, showing "Waiting for Sam." and then "Waiting for Kim.",
   and resumed at 15.68 s once both were playable. A viewer forced 40 s past its buffer paused the
   host on the next report.
+- **A dead range stops in five seconds.** The host used to wait up to 15 s for a full bulk buffer
+  to drain, which is how long one range could hold a viewer up after the host had gone away. The
+  ceiling is now **5 s**, and a closing `bulk` channel rejects the range immediately instead of
+  waiting out that clock. 1 MiB in 5 s is ~1.7 Mbit/s, below what this movie needs to play at all,
+  so the shorter limit cannot cut off a connection that was working.
 - §12.5's "resume when every viewer has 3 s ahead" cannot be the only way out: pausing the host
   also pauses the viewer, and a stopped element does not keep fetching — measured at 2.5 s ahead,
   held forever. The host therefore also resumes after **3 s of patience** once no viewer reports

@@ -66,6 +66,12 @@ const BUFFER_RESUME_AHEAD = 3
 const BUFFER_PATIENCE_MS = 3000
 /** A report older than this is not evidence: a suspended tab stops sending. */
 const BUFFER_FRESH_MS = 2500
+/**
+ * How long a full bulk buffer may sit without draining before the range is
+ * abandoned. A host that has gone away never drains at all, so this is the
+ * ceiling on how long one dead range can hold a viewer up.
+ */
+const BULK_DRAIN_MS = 5000
 
 export function createHost(
   pair: Pair,
@@ -132,15 +138,21 @@ export function createHost(
     if (peer.bulk.readyState !== 'open') throw new Error('bulk channel is not open')
     if (peer.bulk.bufferedAmount > BULK_HIGH_WATER) {
       await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => reject(new Error('bulk channel did not drain in 15s')), 15_000)
-        peer.bulk.addEventListener(
-          'bufferedamountlow',
-          () => {
-            window.clearTimeout(timer)
-            resolve()
-          },
-          { once: true },
-        )
+        const channel = peer.bulk
+        const finish = (error?: Error) => {
+          window.clearTimeout(timer)
+          channel.removeEventListener('bufferedamountlow', onLow)
+          channel.removeEventListener('close', onGone)
+          if (error) reject(error)
+          else resolve()
+        }
+        const onLow = () => finish()
+        // A closing channel will never drain: say so now instead of waiting out
+        // the timer, so a viewer is not held for it.
+        const onGone = () => finish(new Error('viewer disconnected'))
+        const timer = window.setTimeout(() => finish(new Error('bulk channel did not drain in 5s')), BULK_DRAIN_MS)
+        channel.addEventListener('bufferedamountlow', onLow, { once: true })
+        channel.addEventListener('close', onGone, { once: true })
       })
     }
     // packFrame copies into its own buffer, so the payload is not copied here.
