@@ -48,19 +48,19 @@ func (o *originList) Set(value string) error {
 }
 
 type companion struct {
-	file         *os.File
-	size         int64
-	name         string
-	mime         string
-	token        string
-	allowed      map[string]bool
+	file    *os.File
+	size    int64
+	name    string
+	mime    string
+	token   string
+	allowed map[string]bool
 }
 
 func main() {
 	var sites originList
 	flag.Var(&sites, "site", "site origin to print a pairing link for (repeatable, e.g. https://cineden.preview.example)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: cineden-companion [-site URL] <file>\n\n"+
+		fmt.Fprintf(os.Stderr, "usage: cineden-companion [-site URL] [file]\n\n"+
 			"With no file, drag the movie into this window (or type its path) and press Enter.\n"+
 			"Flags go before the path.\n\n")
 		flag.PrintDefaults()
@@ -72,10 +72,9 @@ func main() {
 		os.Exit(2)
 	}
 
-	path, err := chosenPath(flag.Arg(0))
-	if err != nil {
-		fail("no file chosen: drag a movie file into this window, or pass its path as an " +
-			"argument (cineden-companion \"D:\\movie.mp4\")")
+	path := chosenPath(flag.Arg(0))
+	if path == "" {
+		fail("no file chosen: drag a movie into this window, or pass its path as an argument")
 	}
 
 	file, err := os.Open(path)
@@ -146,34 +145,31 @@ func main() {
 	}
 }
 
-// chosenPath returns the path to serve: the argument when there is one, otherwise
-// whatever the user dropped into (or typed into) this window.
+// chosenPath returns the file to serve, or "" if none was chosen: the argument
+// when there is one, otherwise the path the user dropped into (or typed into)
+// this window, which is read from stdin.
 //
 // A file dragged into a Windows console window arrives as pasted text, quoted when
-// the path contains spaces, so the whole picker is one read from stdin. That is why
-// there is no native dialog: §6.2's `IFileOpenDialog` is COM vtable work for a
-// single string, it cannot be verified without someone clicking it, and it would
-// pull cgo or x/sys into a single static binary (PLAN §6.5, §28.17).
-func chosenPath(argument string) (string, error) {
-	if argument != "" {
-		return argument, nil
-	}
+// the path has spaces, so the picker is one read from stdin — no native dialog
+// (PLAN §6.2, §28.17). Scanning rather than reading a line keeps a stray paste of
+// a non-path bounded to bufio's 64 KiB token.
+func chosenPath(argument string) string {
+	if argument == "" {
+		fmt.Fprintln(os.Stderr, "Drag the movie file into this window and press Enter, or type its path:")
+		fmt.Fprint(os.Stderr, "> ")
 
-	fmt.Fprintln(os.Stderr, "Drag the movie file into this window and press Enter, or type its path:")
-	fmt.Fprint(os.Stderr, "> ")
-
-	line, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
-	path := strings.TrimSpace(line)
-	if len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"' {
-		path = strings.TrimSpace(path[1 : len(path)-1])
-	}
-	if path == "" {
-		if readErr != nil {
-			return "", readErr
+		input := bufio.NewScanner(os.Stdin)
+		if !input.Scan() {
+			return ""
 		}
-		return "", fmt.Errorf("empty input")
+		argument = input.Text()
 	}
-	return path, nil
+
+	argument = strings.TrimSpace(argument)
+	if len(argument) >= 2 && argument[0] == '"' && argument[len(argument)-1] == '"' {
+		argument = strings.TrimSpace(argument[1 : len(argument)-1])
+	}
+	return argument
 }
 
 func fail(format string, args ...any) {
