@@ -3,14 +3,18 @@
 // Where: a VIEWER tab, before the host reloads. The reload itself is the only manual
 // step; everything else is timestamped here.
 //
-// Watches two things every 250 ms: whether the tab still says it is connected to the
-// host, and how far its playhead sits from where it was before the disconnect. When the
-// connection returns, it records the playhead and the drift at that moment and a few
-// samples after, so the cost of the §12.4 hard seek is visible.
+// Watches every 250 ms whether the tab still says it is connected to the host. When the
+// link goes and comes back it records the away time, the playhead on both sides of it, and
+// five seconds of samples after reconnection — that is the cost of the §12.4 hard seek as
+// this tab sees it.
+//
+// What it does **not** measure: drift against the host. That needs a host playhead too, so
+// run 04-drift.js and 04b-compare-drift.mjs in a separate pass (they cannot share this
+// tab's window.__m0).
 //
 // Figures this produced in M0 (§28.15): with three tabs at 44 s the host reloaded, named
-// itself again and resumed at 72 s; both guests returned to `connected to host`, with
-// drift +117 ms and +33 ms after the hard seek.
+// itself again and resumed at 72 s, and both guests returned to `connected to host`; the
+// +117 ms and +33 ms after the hard seek came from the separate drift pass.
 (() => {
   const m0 = (window.__m0 = window.__m0 || { events: [], recovered: [] });
   const video = () => document.querySelector('video');
@@ -59,7 +63,10 @@
     if (m0.recovered.length) console.table(m0.recovered);
     const down = m0.events.find((e) => e.kind === 'disconnected');
     const up = m0.events.find((e) => e.kind === 'reconnected');
-    if (down && up) console.log(`away for ${((up.at - down.at) / 1000).toFixed(1)} s; playhead went ${down.time} → ${up.time}`);
+    if (down && up) {
+      console.log(`away for ${((up.at - down.at) / 1000).toFixed(1)} s; playhead went ${down.time} → ${up.time}`);
+      console.log('drift against the host is not measured here — use 04-drift.js + 04b-compare-drift.mjs');
+    }
     return m0.events;
   };
 

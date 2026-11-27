@@ -961,10 +961,10 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Node 24, npm 11, git | present | 24.19.0, 11.17.0, 2.56.0 on the build machine |
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
-| Public GitHub repo `cineden` | to create | Releases and the update check require it to be public; no remote configured yet |
+| Public GitHub repo `cineden` | exists, empty | `https://github.com/KanishJain0/CineDen`, public, reachable, no branches, no releases, no tag. Configured as `origin` on this machine; nothing has been pushed. Releases and the companion's update check (§21) need it to stay public |
 | Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
-| Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). Still no 20 GB file, so throughput at that size is untested |
+| Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). `big-1080p-4gb.mp4` has since been regenerated and is not the byte-identical file these runs used (§28.18). Still no 20 GB file, so throughput at that size is untested |
 | Second machine | occasional | only for the four checks listed in §22.4 |
 
 ---
@@ -973,9 +973,10 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 
 Both spikes in §22.1 passed. What they measured, what running the three-seat player then turned
 up, what porting the owner's design forced, and settling §6.2's file picker have changed
-**seventeen** things in this document. Each entry names the section it amends and the measurement
+**eighteen** things in this document. Each entry names the section it amends and the measurement
 behind it: **§28.1–§28.9** come from the two spikes, **§28.10–§28.17** from the product UI, from
-playing a real movie with three people, and from the companion's own build. The ffmpeg recipes for
+playing a real movie with three people, and from the companion's own build, and **§28.18** from
+the evidence itself changing under the log. The ffmpeg recipes for
 the test files and the browser snippets behind each measurement are in `scripts/`
 (`scripts/README.md` says which snippet produces which number), so a clone can rerun them rather
 than take them on trust. Owner-approved on this date; the naming rule in §26.1 and everything in `RULES.md` are
@@ -1338,3 +1339,38 @@ What this costs: a double-clicked executable shows a console prompt rather than 
 file dropped onto the executable arrives as the argument with no picker either way — the console
 shows the pairing link. That is the trade for a picker that is eighteen lines, dependency-free and
 testable without a person in the loop.
+
+### 28.18 §27 / §28.7 — `big-1080p-4gb.mp4` is a fresh encode, not the file those runs read
+
+While the recipes were being moved into `scripts/`, the 10-second smoke test of
+`make-test-files.sh` was run before that script had learned to send smoke output to its own
+filename, and it wrote to the sample's real path. The 5,707,866,905-byte file (§28.7, §28.8,
+§28.14) was replaced. What sits there now is the same recipe encoded again: 1200 s, 1080p30
+H.264 Constrained Baseline, mono AAC 48 kHz, `+faststart` with `co64`, video ≈ 36 Mbit/s (it was
+37.9), so a few percent smaller. Same shape, **different bytes**.
+
+Which entries care:
+
+- **§28.7's three witness offsets are now historical.** `0`, `2,853,933,452` and
+  `5,706,818,329` were positions in the old container, and a re-encode put different frames
+there; the recorded SHA-256 values describe bytes that no longer exist on this machine. The
+*finding* is unaffected — that three ranges hash identically from disk and from the page, that
+one of them sits past 4 GiB, and that the container carries `co64` — because all of that follows
+from the code and the container layout at any size above 4 GiB. Re-running it produces new
+hashes at new offsets, and the header table in §28.7 should be re-taken before that row is quoted
+as a byte-exactness certificate again.
+- **§28.8 is unaffected.** Its 12 and 95 ranges, 746 MB, 0.90 s, 878 ms and 17.7 MB heap depend
+  on the file being past 4 GiB and ~38 Mbit/s, not on which frames encode the bytes.
+- **§28.14's audio rate is unchanged in fact and must be re-derived in principle.** The run
+  divided decoded bytes by the container's 127,964 b/s; a fresh AAC encode has its own nominal
+  rate, so the denominator comes from `ffprobe` on whatever file is played. With the old bytes it
+  was 1.00004× (host) and 1.0006× (viewer).
+- **§28.13's 5000 ms ceiling, §28.15's drift and presence, §28.12's buffering pause and §28.1's
+  memory windows do not depend on these bytes** — they measured the transport, the clock or a heap,
+  and the three-seat and presence runs used the 8-minute file — so they stand as measured.
+- **§28.17's 100,000-byte hash is a different file** — the 0.85 MB clip — and is unaffected.
+
+Recorded rather than tidied away because the whole point of `scripts/` is that these numbers can
+be re-taken: a recipe that writes over an artifact while being tried out is exactly how evidence
+stops matching its log. The script now refuses to overwrite an existing output without
+`CINEDEN_FORCE=1`, and `CINEDEN_SECONDS` smoke tests write `big-<n>s.mp4`.

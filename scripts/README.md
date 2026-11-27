@@ -41,6 +41,9 @@ Results land on `window.__m0` and come back as a console table or CSV.
 Two rules from §28.4 apply to all of them: keep the measured tab **visible**, and prefer
 **same-instant** comparisons over "it looks close".
 
+One snippet per tab at a time — they all keep their state on `window.__m0` — except `03a`/`03b`,
+which are designed to run in two different tabs at once.
+
 ## What reproduces what
 
 | PLAN | Measurement | File | Tab |
@@ -68,9 +71,11 @@ worst offset, in ms, positive meaning the viewer is behind the host.
 
 - **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
   stream shape as `big-1080p-4gb.mp4` (H.264 Constrained Baseline 1920×1080 30 fps ≈ 38 Mbit/s,
-  AAC-LC 48 kHz mono 128 kbit/s, `ftyp` then `moov` at offset 36). At that rate a 1200 s encode
-  projects to ~5.7 GB, within about 1% of the original's 5,707,866,905 bytes; `co64` appears on its
-  own once the file passes 4 GiB.
+  AAC-LC 48 kHz mono 128 kbit/s, `ftyp` then `moov` at offset 36). A full-length encode settles
+  near 36–38 Mbit/s, so the file lands within a few percent of the original's 5,707,866,905 bytes
+  rather than byte-identically — see §28.18; `co64` appears on its own once the file passes 4 GiB.
+- **Known mismatch:** the sample on this machine is now a re-encode, so §28.7's witness offsets
+  and hashes no longer describe it. Re-take them if that row is quoted again (§28.18).
 - **Checked:** the companion's path prompt, its argument route and the drain-ceiling figures are
   re-verified by their own notes in §28.13 and §28.17.
 - **Not checked here:** the snippets were not re-run end to end while this folder was written — a

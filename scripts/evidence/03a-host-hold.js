@@ -5,7 +5,9 @@
 // viewer tab.
 //
 // Logs every pause and play with the playhead and whatever the player is saying
-// ("Waiting for Sam."), then `__m0.report()` prints each hold with its duration.
+// ("Waiting for Sam."), then `__m0.report()` prints each hold with its duration. A hold whose
+// `bannerWhenPaused` is empty is not a buffering hold — the host paused, or the movie ended.
+// Count only the holds that name a viewer.
 //
 // Figures this produced in M0 (§28.12): the host held at 15.51 s for 4.8 s, naming Sam
 // then Kim, and resumed at 15.68 s; a viewer forced 40 s past its buffer paused the host
