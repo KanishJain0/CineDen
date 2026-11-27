@@ -1222,6 +1222,17 @@ What is real, and what is not:
   `bufferedAmount` to 0 within ~1.1 s. Under that real slow consumer the longest wait was **4.7 s**,
   and Startup produced **36** waits at ~1.05 MiB that every one ended on `bufferedamountlow` with
   **no** timer firing — the half that matters in normal operation: the ceiling is not trigger-happy.
+- **The 20-minute file plays end to end with no audio drift.** §22.1's bytes-to-video row asks for a
+  20-minute 1080p file with no audio drift, and only 22.5 s of audio had ever been measured. The
+  5.32 GiB, 1200 s file was played start to finish by a host and a viewer, sampled every 10 s: 120
+  and 119 samples, none paused, both ending on "That's the end." Audio
+  (`webkitAudioDecodedByteCount` against the container's 127,964 b/s = 15,995.5 B/s) ran at
+  **1.00004×** media time on the host — the accumulated audio position moved **0.053 s** across
+  19.8 minutes, every 10 s window between 0.997 and 1.0026 — and **1.0006×** on the viewer, where
+  the entire 0.7 s excess came from one 10 s window at t≈1010 s decoding 1.068×; every other window
+  was nominal. The viewer's audio otherwise sits ~2.5 s of decode-ahead from its playhead, which is
+  buffering, not drift. This bounds the audio *rate*; it is not a lipsync measurement, because the
+  browser exposes no audio clock, only decoded bytes, so a constant A/V offset would be invisible.
 - §12.5's "resume when every viewer has 3 s ahead" cannot be the only way out: pausing the host
   also pauses the viewer, and a stopped element does not keep fetching — measured at 2.5 s ahead,
   held forever. The host therefore also resumes after **3 s of patience** once no viewer reports
