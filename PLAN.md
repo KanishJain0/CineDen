@@ -966,9 +966,12 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 
 ## 28. Amendments from M0 (2026-11-25)
 
-Both spikes in §22.1 passed, and running them changed six things in this document. Each entry
-names the section it amends and the measurement behind it. Owner-approved on this date; the
-naming rule in §26.1 and everything in `RULES.md` are untouched.
+Both spikes in §22.1 passed. What they measured, what running the three-seat player then turned
+up, and what porting the owner's design forced have changed **sixteen** things in this document.
+Each entry names the section it amends and the measurement behind it: **§28.1–§28.9** come from
+the two spikes, **§28.10–§28.16** from the product UI and from playing a real movie with three
+people. Owner-approved on this date; the naming rule in §26.1 and everything in `RULES.md` are
+untouched.
 
 ### 28.1 §10.5 — the Service Worker serves windows, not open-ended ranges
 
@@ -1181,62 +1184,19 @@ Conformances made while porting, each forced by a rule:
 | Lovable error reporting and its script | Not ported | C5, C9 |
 | 2.85 MB cover PNG | 187 KB WebP of the same image | page weight, not D6 |
 
-What is real, and what is not:
+What the port left real, rather than mocked: the room code is the hero element, presence is live,
+both viewers appear on the sofa, chat and typing travel between tabs, and the host's play and pause
+move every viewer.
 
-- The room code is the hero element, presence is live, both viewers appear on the sofa, chat and
-  typing travel between tabs, and the host's play and pause move every viewer.
-- Measured with host and viewer tabs on this machine, sampling both at the same wall-clock instant
-  over 5 s: the viewer sat **45 ms behind** the host, and a host pause held both at 89.73 s.
-- **The transport carries two viewers** (§10.1, §15.3): each gets its own `RTCPeerConnection`
-  with its own `ctrl` and `bulk` channels, addressed by peer id on the signaling channel. A third
-  arrival is told "This room is full. It holds three people." Nothing is shared between viewer
-  channels, so one viewer's stall or stop cannot delay the other's ranges; the host reads the file
-  once per range per viewer.
-- Measured on one machine, host plus two viewer tabs, every tab sampled against `Date.now()`:
-  **Sam 70 ms** and **Kim 94 ms** behind the host before a pause; **77–92 ms** and **88–96 ms**
-  after resuming. A host pause held the host at 156.508 s and both viewers at 156.426 s and
-  156.427 s with **0.000 s** of movement.
-- **Measurement caveat.** Both viewer tabs were background in that three-tab window, and a
-  backgrounded tab can suspend its media element. On the first run that appeared as a 5–10 s
-  freeze at the first 8 MiB window boundary, which looked like a transport stall. Re-run with a
-  viewer tab focused, media advanced **52.011 s over 52.000 s of wall clock** through the same
-  boundary with **0 paused samples**, so the freeze was tab suspension, not the transport. As
-  §28.4 says, figures taken while a measured tab is suspended are discarded.
-- **§12.5's buffering pause is implemented.** A viewer reports `buffer{buffering, ahead}` every
-  500 ms, and at once on `waiting`, `playing` and `pause`. The first viewer with no data stops the
-  host, which shows who it is holding the movie for. Measured on one machine as the movie started:
-  the host held at **15.51 s for 4.8 s**, showing "Waiting for Sam." and then "Waiting for Kim.",
-  and resumed at 15.68 s once both were playable. A viewer forced 40 s past its buffer paused the
-  host on the next report.
-- **A dead range stops in five seconds.** The host used to wait up to 15 s for a full bulk buffer
-  to drain, which is how long one range could hold a viewer up after the host had gone away. The
-  ceiling is now **5 s**, and a closing `bulk` channel rejects the range immediately instead of
-  waiting out that clock. 1 MiB in 5 s is ~1.7 Mbit/s, below what this movie needs to play at all,
-  so the shorter limit cannot cut off a connection that was working.
-  Both halves were then exercised against a live `bulk` channel, timestamping every rejection: with
-  the counter held above the water mark, five ranges in a row were abandoned at **5000, 5001, 5017,
-  5016 and 5005 ms**, and closing the peer 4 ms into a sixth wait rejected it with "viewer
-  disconnected" **10 ms** later, with no timer fire at all. The honest version — a link that
-  genuinely stalls — is not obtainable on one machine: the receiver's browser accepts the whole
-  1 MiB into its own queue immediately, so a page reading one message every 250 ms still drains
-  `bufferedAmount` to 0 within ~1.1 s. Under that real slow consumer the longest wait was **4.7 s**,
-  and Startup produced **36** waits at ~1.05 MiB that every one ended on `bufferedamountlow` with
-  **no** timer firing — the half that matters in normal operation: the ceiling is not trigger-happy.
-- **The 20-minute file plays end to end with no audio drift.** §22.1's bytes-to-video row asks for a
-  20-minute 1080p file with no audio drift, and only 22.5 s of audio had ever been measured. The
-  5.32 GiB, 1200 s file was played start to finish by a host and a viewer, sampled every 10 s: 120
-  and 119 samples, none paused, both ending on "That's the end." Audio
-  (`webkitAudioDecodedByteCount` against the container's 127,964 b/s = 15,995.5 B/s) ran at
-  **1.00004×** media time on the host — the accumulated audio position moved **0.053 s** across
-  19.8 minutes, every 10 s window between 0.997 and 1.0026 — and **1.0006×** on the viewer, where
-  the entire 0.7 s excess came from one 10 s window at t≈1010 s decoding 1.068×; every other window
-  was nominal. The viewer's audio otherwise sits ~2.5 s of decode-ahead from its playhead, which is
-  buffering, not drift. This bounds the audio *rate*; it is not a lipsync measurement, because the
-  browser exposes no audio clock, only decoded bytes, so a constant A/V offset would be invisible.
-- §12.5's "resume when every viewer has 3 s ahead" cannot be the only way out: pausing the host
-  also pauses the viewer, and a stopped element does not keep fetching — measured at 2.5 s ahead,
-  held forever. The host therefore also resumes after **3 s of patience** once no viewer reports
-  `buffering`. A viewer that is still dry never counts as ready, however long the wait.
+Two gaps the port left, recorded so they are not silently missing:
+
+- Not in this UI: voice and camera (§14), the pre-flight check (§13), and §15.2's QR code. Their
+  controls were removed rather than left inert; the invite link is shown as text.
+- §17.4 said the landing has no hero image. By the owner's instruction it now has one, with the
+  join strip below it.
+
+### 28.11 §17.3 / §20 — the player says what the host just did
+
 - **Transport decisions are visible in the chat.** The host posts a system line for the decisions
   that move everyone: "Alex paused at 4:12.", "Alex skipped forward 5 seconds.", "Alex skipped
   back 5 seconds.", "Alex jumped to 3:59." Join and leave notices already came from the room bus.
@@ -1246,6 +1206,71 @@ What is real, and what is not:
   targeted `start`, so a reconnecting guest lands in the player at the host's position instead of
   on the couch waiting for a start that already happened. Measured: a viewer reloaded at 53.9 s
   went straight to the player, three seats in the header, and stayed within ~100 ms.
+
+### 28.12 §12.5 — the movie waits for a viewer that has nothing to play
+
+- **The buffering pause is implemented.** A viewer reports `buffer{buffering, ahead}` every
+  500 ms, and at once on `waiting`, `playing` and `pause`. The first viewer with no data stops the
+  host, which shows who it is holding the movie for. Measured on one machine as the movie started:
+  the host held at **15.51 s for 4.8 s**, showing "Waiting for Sam." and then "Waiting for Kim.",
+  and resumed at 15.68 s once both were playable. A viewer forced 40 s past its buffer paused the
+  host on the next report.
+- **Resumption cannot depend on the viewer alone.** §12.5's "resume when every viewer has 3 s
+  ahead" is not the only way out: pausing the host also pauses the viewer, and a stopped element
+  does not keep fetching — measured at 2.5 s ahead, held forever. The host therefore also resumes
+  after **3 s of patience** once no viewer reports `buffering`. A viewer that is still dry never
+  counts as ready, however long the wait.
+
+### 28.13 §10.5 — a dead range stops in five seconds
+
+The host used to wait up to 15 s for a full bulk buffer to drain, which is how long one range could
+hold a viewer up after the host had gone away. The ceiling is now **5 s**, and a closing `bulk`
+channel rejects the range immediately instead of waiting out that clock. 1 MiB in 5 s is
+~1.7 Mbit/s, below what this movie needs to play at all, so the shorter limit cannot cut off a
+connection that was working.
+
+Both halves were then exercised against a live `bulk` channel, timestamping every rejection: with
+the counter held above the water mark, five ranges in a row were abandoned at **5000, 5001, 5017,
+5016 and 5005 ms**, and closing the peer 4 ms into a sixth wait rejected it with "viewer
+disconnected" **10 ms** later, with no timer fire at all. The honest version — a link that
+genuinely stalls — is not obtainable on one machine: the receiver's browser accepts the whole
+1 MiB into its own queue immediately, so a page reading one message every 250 ms still drains
+`bufferedAmount` to 0 within ~1.1 s. Under that real slow consumer the longest wait was **4.7 s**,
+and startup produced **36** waits at ~1.05 MiB that every one ended on `bufferedamountlow` with
+**no** timer firing — the half that matters in normal operation: the ceiling is not trigger-happy.
+
+### 28.14 §22.1 — the 20-minute file plays end to end
+
+§22.1's bytes-to-video row asks for a 20-minute 1080p file with no audio drift, and only 22.5 s of
+audio had ever been measured. The 5.32 GiB, 1200 s file was played start to finish by a host and a
+viewer, sampled every 10 s: 120 and 119 samples, none paused, both ending on "That's the end."
+Audio (`webkitAudioDecodedByteCount` against the container's 127,964 b/s = 15,995.5 B/s) ran at
+**1.00004×** media time on the host — the accumulated audio position moved **0.053 s** across
+19.8 minutes, every 10 s window between 0.997 and 1.0026 — and **1.0006×** on the viewer, where
+the entire 0.7 s excess came from one 10 s window at t≈1010 s decoding 1.068×; every other window
+was nominal. The viewer's audio otherwise sits ~2.5 s of decode-ahead from its playhead, which is
+buffering, not drift. This bounds the audio *rate*; it is not a lipsync measurement, because the
+browser exposes no audio clock, only decoded bytes, so a constant A/V offset would be invisible.
+
+### 28.15 §7 / §10.1 — three seats, and a host that can come back
+
+- **The transport carries two viewers** (§10.1, §15.3): each gets its own `RTCPeerConnection`
+  with its own `ctrl` and `bulk` channels, addressed by peer id on the signaling channel. A third
+  arrival is told "This room is full. It holds three people." Nothing is shared between viewer
+  channels, so one viewer's stall or stop cannot delay the other's ranges; the host reads the file
+  once per range per viewer.
+- Measured on one machine, host plus two viewer tabs, every tab sampled against `Date.now()`:
+  **Sam 70 ms** and **Kim 94 ms** behind the host before a pause; **77–92 ms** and **88–96 ms**
+  after resuming. A host pause held the host at 156.508 s and both viewers at 156.426 s and
+  156.427 s with **0.000 s** of movement.
+- Measured with host and viewer tabs on this machine, sampling both at the same wall-clock instant
+  over 5 s: the viewer sat **45 ms behind** the host, and a host pause held both at 89.73 s.
+- **Measurement caveat.** Both viewer tabs were background in that three-tab window, and a
+  backgrounded tab can suspend its media element. On the first run that appeared as a 5–10 s
+  freeze at the first 8 MiB window boundary, which looked like a transport stall. Re-run with a
+  viewer tab focused, media advanced **52.011 s over 52.000 s of wall clock** through the same
+  boundary with **0 paused samples**, so the freeze was tab suspension, not the transport. As
+  §28.4 says, figures taken while a measured tab is suspended are discarded.
 - **Presence outlasts a background tab.** A hidden tab's timers are throttled to once a minute, so
   a 12 s staleness window emptied the host's sofa while the guests were still sitting there. Seats
   now go stale at 90 s, a tab announces itself again the moment it becomes visible, and a viewer
@@ -1262,12 +1287,14 @@ What is real, and what is not:
   buffer while the host is away are lost to the handoff, which carries the position as of the
   host's return. Viewers also retry a join that opened nothing and rebuild their peer connection
   when the host's goes away, so a restarted host engine is picked up without a reload.
-- **Not verified:** the idle-lobby case that started this (seats vanishing after several minutes)
-  was not reproduced over a five-minute hidden-tab window. The 90 s window is chosen to outlast
-  Chromium's one-per-minute throttle, not measured against it.
-- Rooms are found through a `BroadcastChannel` named after the code, so a code works between tabs of
-  one browser only. §8's room service is still to come; the pages never learn the difference.
-- Not in this UI: voice and camera (§14), the pre-flight check (§13), and §15.2's QR code. Their
-  controls were removed rather than left inert; the invite link is shown as text.
-- §17.4 said the landing has no hero image. By the owner's instruction it now has one, with the
-  join strip below it.
+- **An idle room keeps its seats.** The case that started this — seats vanishing after several
+  minutes — was left unverified when the 90 s window was chosen. It has since been run: an idle
+  lobby with every room tab hidden behind a fourth tab still showed all three people on the sofa
+  on all three tabs at 0 s, 4 min 16 s and 7 min 50 s, with the host's Start button still enabled.
+  The run crosses Chromium's five-minute intensive-throttling threshold, which is the threshold
+  the 90 s window is sized against.
+
+### 28.16 §8 — the room code is a `BroadcastChannel`, for now
+
+Rooms are found through a `BroadcastChannel` named after the code, so a code works between tabs of
+one browser only. §8's room service is still to come; the pages never learn the difference.
