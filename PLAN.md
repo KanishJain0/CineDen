@@ -1315,8 +1315,9 @@ spike could prove only that it compiles. The fallback became the decision (§26.
 
 The picker is therefore the console Windows already provides: a file dragged into a console window
 is pasted into it as text, quoted when the path has spaces. With no file argument the companion
-prints one prompt on stderr and reads a line from stdin, dropping surrounding quotes; a dropped
-file, a typed path, Explorer's `Copy as path` and a path argument all arrive the same way.
+prints one prompt on stderr and reads a line from stdin, dropping surrounding quotes. The read is
+bounded at 64 KiB, so a paste that is not a path is refused instead of taken into memory; a
+dropped file, a typed path, Explorer's `Copy as path` and a path argument all arrive the same way.
 
 Measured with the built binary, piping a quoted path with spaces in it:
 
@@ -1331,5 +1332,6 @@ Measured with the built binary, piping a quoted path with spaces in it:
   that form).
 
 What this costs: a double-clicked executable shows a console prompt rather than a dialog, and a
-user who drops a file onto the executable still gets the console, not a picker. That is the trade
-for a picker that is twenty lines, dependency-free and testable without a person in the loop.
+file dropped onto the executable arrives as the argument with no picker either way — the console
+shows the pairing link. That is the trade for a picker that is eighteen lines, dependency-free and
+testable without a person in the loop.
