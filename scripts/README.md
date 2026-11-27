@@ -1,0 +1,84 @@
+# M0 evidence, rerunnable
+
+PLAN §28 records what the M0 spikes measured. This folder holds the two things those numbers
+depended on and that the repository did not keep: **the ffmpeg recipes for the test files**, and
+**the browser snippets that took each measurement**. `Test Files/` is gitignored, so a clean clone
+has the recipe, not the 5.3 GiB file; nothing in `apps/web` was touched to produce the numbers, so
+the snippets live here instead of in the product.
+
+Nothing here is shipped. The product never calls ffmpeg, and these snippets are console code.
+
+## From a clean clone
+
+```sh
+npm install                                  # Node 24, npm 11 (PLAN §27)
+npm run companion                            # go build → companion/bin/cineden-companion.exe
+scripts/make-test-files.sh big               # ~25 min, ~5.3 GiB, Test Files/big-1080p-4gb.mp4
+scripts/make-test-files.sh short             # ~1 min, Test Files/avengers-8min.mp4 (needs the source rip)
+npm run dev                                  # http://127.0.0.1:5173
+```
+
+Then, in a second terminal, start the companion on the file it should serve and open the pairing
+link it prints. Flags go before the path:
+
+```sh
+companion/bin/cineden-companion.exe -site http://localhost:5173 "Test Files/big-1080p-4gb.mp4"
+```
+
+With no path argument the companion asks for one; a file dragged into its window pastes in as
+text (§28.17). The host page is `/new`; two more tabs join with the room code.
+
+**The `.mp4`/`.mkv` rips named in §27 are not in the repo.** `big-1080p-4gb.mp4` can be generated
+from nothing; `avengers-8min.mp4` is cut from a movie you must supply (`CINEDEN_SOURCE_MKV`).
+
+## Pasting a snippet
+
+Each file in `evidence/` is a single IIFE with a comment header saying which PLAN entry it serves,
+which tab it goes in and what it printed during M0. Paste the whole file into that tab's DevTools
+console — or drive it with `preview_evaluate` — and the returned value tells you what to call next.
+Results land on `window.__m0` and come back as a console table or CSV.
+
+Two rules from §28.4 apply to all of them: keep the measured tab **visible**, and prefer
+**same-instant** comparisons over "it looks close".
+
+## What reproduces what
+
+| PLAN | Measurement | File | Tab |
+|---|---|---|---|
+| §28.1 | Heap and received bytes with the 8 MiB window cap | `evidence/01-sw-memory.js` | host |
+| §28.13 | Range abandoned at 5000 ms; channel close rejected in ms | `evidence/02-drain-ceiling.js` | host, before connecting |
+| §28.12 | Host holds for a dry viewer, resumes on ready or after 3 s | `evidence/03a-host-hold.js` + `03b-viewer-dry.js` | host + viewer |
+| §28.15 | Drift between tabs at the same instant | `evidence/04-drift.js`, compared with `04b-compare-drift.mjs` | every tab |
+| §28.14 | Audio rate over the 20-minute file | `evidence/05-audio-rate.js` | host, then viewer |
+| §28.15 | Seats survive a hidden tab | `evidence/06-presence.js` | every tab, then hide them |
+| §28.15 | Host reload → handoff and drift after the hard seek | `evidence/07-handoff.js` | viewer |
+
+Drift, end to end:
+
+```sh
+# paste 04-drift.js in the host tab and in each viewer tab, play for a while, then:
+#   __m0.dump()   in each tab, saving the printed CSV
+node scripts/evidence/04b-compare-drift.mjs host.csv sam.csv kim.csv
+```
+
+The comparator drops samples taken while either tab was hidden and reports median, p10–p90 and the
+worst offset, in ms, positive meaning the viewer is behind the host.
+
+## What was and was not checked
+
+- **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
+  stream shape as `big-1080p-4gb.mp4` (H.264 Constrained Baseline 1920×1080 30 fps ≈ 38 Mbit/s,
+  AAC-LC 48 kHz mono 128 kbit/s, `ftyp` then `moov` at offset 36). At that rate a 1200 s encode
+  projects to ~5.7 GB, within about 1% of the original's 5,707,866,905 bytes; `co64` appears on its
+  own once the file passes 4 GiB.
+- **Checked:** the companion's path prompt, its argument route and the drain-ceiling figures are
+  re-verified by their own notes in §28.13 and §28.17.
+- **Not checked here:** the snippets were not re-run end to end while this folder was written — a
+  full pass is ~20 minutes per tab for §28.14, and the three-tab runs need a person driving tabs.
+  They are the harness used for the §28 runs, normalised into files and annotated with the numbers
+  they produced. Treat the table above as a recipe, not as a fresh certificate.
+- **Not reproducible on one machine:** a link that genuinely stalls (§28.13's pinned counter exists
+  precisely because loopback cannot do it), real broadband throughput, relay, hotspot and jitter —
+  those four are §22.4's second-machine checks.
+
+When a run disagrees with §28, the run wins: amend the entry rather than the snippet.
