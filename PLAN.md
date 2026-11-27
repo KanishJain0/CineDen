@@ -143,15 +143,16 @@ It does exactly four things:
 3. Answer HTTP Range requests for that file, byte-exact.
 4. Check for its own updates.
 
-It does not decode, transform, transcode, cache, index, or display media. It has no UI beyond
-a tray/status item and an error dialog.
+It does not decode, transform, transcode, cache, index, or display media. It has no window of its
+own: it prints to the console it was started in, and its only surfaces are that output, a later
+tray/status item and an error dialog.
 
 ### 6.2 Lifecycle
 
 1. User launches the app (double-click, or drag-and-drop a file onto it, or a path argument).
-2. If no file was given, it opens a native file picker (Windows `IFileOpenDialog`; macOS is
-   deferred with the platform). *Implementation risk: spike this in the first half-day;
-   fallback is drag-and-drop only.*
+2. If no file was given, it asks for one in the window it was started from — drag the file into
+   that window, where Windows pastes its path (quoted when it contains spaces), or type it — and
+   waits for Enter. There is no native dialog: §26.6 and §28.17 record the decision.
 3. It binds `127.0.0.1` on an ephemeral port and mints a 128-bit session token.
 4. It opens the default browser at `https://<site>/#pair=<port>.<token>`.
 5. The site calls `/health` to confirm, then holds the port and token in memory only.
@@ -939,11 +940,15 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
    single-machine by default.
 5. **Toolchain** — npm workspaces, TypeScript strict, Vite, Vitest, Go for the companion app,
    one public GitHub repository.
+6. **Companion app file picker — a path, not a native dialog.** Windows' `IFileOpenDialog` is COM
+   vtable code whose whole result is one string, cannot be exercised without a person clicking it,
+   and would pull cgo or `x/sys` into a binary that has to stay a single static build (§6.5). A
+   file dragged into a console window is pasted in as text, so the picker is one read from stdin
+   and costs no dependency (§28.17). Accepted cost: a double-click shows a console prompt, not a
+   dialog, so the first-run instruction has to read clearly in text.
 
 ### Remaining
 
-6. **Companion app file picker.** Native dialog versus drag-and-drop only — resolved by the M0
-   spike, not a design choice.
 7. **QR code in the lobby.** Included by default; remove if it crowds the layout.
 8. **Setup prerequisites.** Tracked in §27; none of them changes the design.
 
@@ -967,10 +972,10 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 ## 28. Amendments from M0 (2026-11-25)
 
 Both spikes in §22.1 passed. What they measured, what running the three-seat player then turned
-up, and what porting the owner's design forced have changed **sixteen** things in this document.
-Each entry names the section it amends and the measurement behind it: **§28.1–§28.9** come from
-the two spikes, **§28.10–§28.16** from the product UI and from playing a real movie with three
-people. Owner-approved on this date; the naming rule in §26.1 and everything in `RULES.md` are
+up, what porting the owner's design forced, and settling §6.2's file picker have changed
+**seventeen** things in this document. Each entry names the section it amends and the measurement
+behind it: **§28.1–§28.9** come from the two spikes, **§28.10–§28.17** from the product UI, from
+playing a real movie with three people, and from the companion's own build. Owner-approved on this date; the naming rule in §26.1 and everything in `RULES.md` are
 untouched.
 
 ### 28.1 §10.5 — the Service Worker serves windows, not open-ended ranges
@@ -1298,3 +1303,33 @@ browser exposes no audio clock, only decoded bytes, so a constant A/V offset wou
 
 Rooms are found through a `BroadcastChannel` named after the code, so a code works between tabs of
 one browser only. §8's room service is still to come; the pages never learn the difference.
+
+### 28.17 §6.2 — the companion is handed a path, not a native dialog
+
+§6.2 planned a Windows `IFileOpenDialog` and named drag-and-drop only as the fallback if the
+first half-day spike found the dialog too expensive. It is: the dialog is COM — `CoCreateInstance`,
+then `Show` and `GetResult` through hand-built vtable slots — for an answer of one string, and in
+a Go binary that must stay a single static build with no runtime dependencies (§6.5) it means cgo
+or vendoring `x/sys/windows`. It also cannot be tested by anything but a person clicking it, so a
+spike could prove only that it compiles. The fallback became the decision (§26.6).
+
+The picker is therefore the console Windows already provides: a file dragged into a console window
+is pasted into it as text, quoted when the path has spaces. With no file argument the companion
+prints one prompt on stderr and reads a line from stdin, dropping surrounding quotes; a dropped
+file, a typed path, Explorer's `Copy as path` and a path argument all arrive the same way.
+
+Measured with the built binary, piping a quoted path with spaces in it:
+
+- `"C:\…\Test Files\WhatsApp Video 2025-03-23 at 17.45.38_3e0ca89c.mp4"` on stdin printed
+  `file : WhatsApp Video …mp4 (852809 bytes, video/mp4)`; `/health` answered, `/s/<token>/stat`
+  reported the same size, and `Range: bytes=400000-499999` returned **206 with 100,000 bytes**
+  whose SHA-256 matches those 100,000 bytes read off disk (D8).
+- An empty line and a closed stdin both print the same prompt and exit **1**, with
+  `no file chosen…` on stderr and **0 bytes on stdout** — a failed choice never prints a pairing
+  link.
+- A path argument behaves exactly as before, and flags still precede the path (`§28.7`'s run used
+  that form).
+
+What this costs: a double-clicked executable shows a console prompt rather than a dialog, and a
+user who drops a file onto the executable still gets the console, not a picker. That is the trade
+for a picker that is twenty lines, dependency-free and testable without a person in the loop.

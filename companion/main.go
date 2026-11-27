@@ -4,9 +4,14 @@
 // chosen file's metadata, and serve byte-exact ranges of that one file to the
 // site. It binds loopback only, takes the path from its own state and never from
 // the request, and prints no per-request log (PLAN §6.4, RULES D1–D3).
+//
+// The file is chosen by path: an argument, a file dropped onto the executable, or
+// a file dragged into this window, which Windows pastes in as text. There is no
+// native dialog (PLAN §6.2, §28.17).
 package main
 
 import (
+	"bufio"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -55,17 +60,24 @@ func main() {
 	var sites originList
 	flag.Var(&sites, "site", "site origin to print a pairing link for (repeatable, e.g. https://cineden.preview.example)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: cineden-companion [-site URL] <file>\n")
+		fmt.Fprintf(os.Stderr, "usage: cineden-companion [-site URL] <file>\n\n"+
+			"With no file, drag the movie into this window (or type its path) and press Enter.\n"+
+			"Flags go before the path.\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
-	if flag.NArg() != 1 {
+	if flag.NArg() > 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
 
-	path := flag.Arg(0)
+	path, err := chosenPath(flag.Arg(0))
+	if err != nil {
+		fail("no file chosen: drag a movie file into this window, or pass its path as an " +
+			"argument (cineden-companion \"D:\\movie.mp4\")")
+	}
+
 	file, err := os.Open(path)
 	if err != nil {
 		fail("cannot open that file: %v", err)
@@ -132,6 +144,36 @@ func main() {
 	if err := http.Serve(listener, mux); err != nil {
 		fail("server stopped: %v", err)
 	}
+}
+
+// chosenPath returns the path to serve: the argument when there is one, otherwise
+// whatever the user dropped into (or typed into) this window.
+//
+// A file dragged into a Windows console window arrives as pasted text, quoted when
+// the path contains spaces, so the whole picker is one read from stdin. That is why
+// there is no native dialog: §6.2's `IFileOpenDialog` is COM vtable work for a
+// single string, it cannot be verified without someone clicking it, and it would
+// pull cgo or x/sys into a single static binary (PLAN §6.5, §28.17).
+func chosenPath(argument string) (string, error) {
+	if argument != "" {
+		return argument, nil
+	}
+
+	fmt.Fprintln(os.Stderr, "Drag the movie file into this window and press Enter, or type its path:")
+	fmt.Fprint(os.Stderr, "> ")
+
+	line, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
+	path := strings.TrimSpace(line)
+	if len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"' {
+		path = strings.TrimSpace(path[1 : len(path)-1])
+	}
+	if path == "" {
+		if readErr != nil {
+			return "", readErr
+		}
+		return "", fmt.Errorf("empty input")
+	}
+	return path, nil
 }
 
 func fail(format string, args ...any) {
