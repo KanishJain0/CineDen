@@ -121,7 +121,7 @@ export function Landing() {
           <DialogTitle className="font-display text-2xl">Movie night, minus the fuss.</DialogTitle>
           <DialogDescription asChild>
             <ol className="list-decimal space-y-2 pl-5 text-sm">
-              <li>Pick a movie from your computer and create a room.</li>
+              <li>Start the companion helper on your movie, then create a room.</li>
               <li>Send the six-character code to up to two friends.</li>
               <li>Watch together, in sync. Nothing is uploaded or saved.</li>
             </ol>

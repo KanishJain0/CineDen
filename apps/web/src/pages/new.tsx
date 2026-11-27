@@ -154,8 +154,8 @@ export function NewRoom() {
         <DialogContent className="max-w-[400px] rounded-lg">
           <DialogTitle className="font-display text-2xl">The companion app</DialogTitle>
           <DialogDescription>
-            A small helper that lets this page read your movie file without uploading it. Start it with the file you want to
-            show, then open the link it prints.
+            A small helper that lets this page read your movie file without uploading it. Start it, drag the movie into
+            its window (or drop the file onto the app), press Enter, then open the link it prints.
           </DialogDescription>
           <p className="font-mono text-xs text-muted-foreground">cineden-companion.exe "D:\Movies\movie.mkv"</p>
         </DialogContent>
