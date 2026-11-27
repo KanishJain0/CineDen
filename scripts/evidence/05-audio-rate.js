@@ -9,6 +9,8 @@
 //
 // The file's audio stream is AAC mono 48 kHz at 127,964 b/s = 15,995.5 bytes per second
 // of media. `rate` is decoded bytes divided by that, divided by media seconds advanced.
+// Re-read that nominal rate from the container with ffprobe before measuring a different
+// file (§28.18 did exactly this), and set it here with `__m0.nominal(bytesPerSecond)`.
 //
 // Figures this produced in M0 (§28.14): host 1.00004× over 120 samples (+0.053 s of
 // accumulated audio across 19.8 min, every 10 s window 0.997–1.0026); viewer 1.0006×
@@ -16,8 +18,15 @@
 // The viewer's own audio sat ~2.5 s of decode-ahead from its playhead — buffering, not
 // drift.
 (() => {
-  const BYTES_PER_SECOND = 15995.5; // 127,964 b/s ÷ 8, from the container (§28.14)
   const m0 = (window.__m0 = window.__m0 || { windows: [], samples: 0, paused: 0 });
+  // 127,964 b/s ÷ 8 from the file that run used. Re-read it from the container before
+  // comparing a different file: ffprobe → stream=aac bit_rate. `__m0.nominal(bytesPerSec)`
+  // overrides it.
+  m0.bytesPerSecond = 15995.5;
+  m0.nominal = (bytesPerSecond) => {
+    m0.bytesPerSecond = bytesPerSecond;
+    return `nominal now ${bytesPerSecond} B/s`;
+  };
 
   const video = () => document.querySelector('video');
   const audioBytes = (v) => v.webkitAudioDecodedByteCount ?? null;
@@ -43,12 +52,14 @@
       if (now.paused) m0.paused += 1;
       if (previous && now.time > previous.time) {
         const mediaSeconds = now.time - previous.time;
-        const audioSeconds = (now.bytes - previous.bytes) / BYTES_PER_SECOND;
+        const audioSeconds = (now.bytes - previous.bytes) / m0.bytesPerSecond;
         m0.windows.push({
           atSeconds: Math.round(now.time),
           mediaSeconds: Math.round(mediaSeconds * 1000) / 1000,
           rate: Math.round((audioSeconds / mediaSeconds) * 10000) / 10000,
-          paused: now.paused ? 1 : 0,
+          // A window that starts or ends paused carries the decode that happened during the
+          // pause, which would read as a huge rate. Both ends have to be playing.
+          paused: now.paused || previous.paused ? 1 : 0,
         });
       }
       previous = now;
@@ -67,11 +78,15 @@
     const out = {
       samples: m0.samples,
       pausedSamples: m0.paused,
+      droppedPausedWindows: m0.windows.length - rows.length,
+      nominalBytesPerSecond: m0.bytesPerSecond,
       windows: rows.length,
       mediaSeconds: Math.round(mediaSeconds * 10) / 10,
       audioRate: Math.round(overall * 100000) / 100000,
       driftSeconds: Math.round((audioSeconds - mediaSeconds) * 1000) / 1000,
       windowRange: `${rates[0]}–${rates[rates.length - 1]}`,
+      // The first window always reads high: the element decodes ahead before it starts playing.
+      firstWindow: rows[0],
       worstWindows: rows.filter((w) => Math.abs(w.rate - 1) > 0.02),
     };
     console.table(out);

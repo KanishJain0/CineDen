@@ -21,10 +21,26 @@
     return button ? !button.disabled : null;
   };
 
+  // A seat, not a mention: the name has to be the whole text of a leaf element outside the
+  // chat. A plain `innerText.includes(name)` also matches the name in a chat line, so a
+  // vanished seat with a chat message would still read as present.
+  const seatVisible = (name) =>
+    [...document.querySelectorAll('body *')].some(
+      (element) =>
+        element.children.length === 0 &&
+        element.textContent.trim() === name &&
+        !element.closest('[class*="chat" i], [data-chat], form, textarea'),
+    );
+
   m0.check = (label) => {
-    const text = document.body.innerText;
-    const row = { label, at: new Date().toLocaleTimeString(), hidden: document.hidden ? 1 : 0, startEnabled: startEnabled() };
-    for (const name of NAMES) row[name] = text.includes(name) ? 1 : 0;
+    const row = {
+      label,
+      at: new Date().toLocaleTimeString(),
+      elapsedSeconds: Math.round(performance.now() / 1000),
+      hidden: document.hidden ? 1 : 0,
+      startEnabled: startEnabled(),
+    };
+    for (const name of NAMES) row[name] = seatVisible(name) ? 1 : 0;
     m0.checks.push(row);
     return row;
   };

@@ -45,6 +45,16 @@ function atTime(rows, at) {
   return a.time + ((at - a.at) / span) * (b.time - a.time)
 }
 
+/** Nearest host sample, so a hidden host tab is caught even though sample times differ by ms. */
+function nearest(rows, at, tolerance = 1000) {
+  let best = null
+  for (const row of rows) {
+    const distance = Math.abs(row.at - at)
+    if (distance <= tolerance && (!best || distance < Math.abs(best.at - at))) best = row
+  }
+  return best
+}
+
 const [hostPath, ...viewerPaths] = process.argv.slice(2)
 if (!hostPath || !viewerPaths.length) {
   console.error('usage: node 04b-compare-drift.mjs host.csv viewer.csv [viewer2.csv ...]')
@@ -59,7 +69,7 @@ for (const path of viewerPaths) {
   let dropped = 0
   for (const row of viewer) {
     const hostTime = atTime(host, row.at)
-    const hostRow = host.find((h) => h.at === row.at)
+    const hostRow = nearest(host, row.at)
     if (row.hidden || (hostRow && hostRow.hidden)) {
       dropped += 1
       continue

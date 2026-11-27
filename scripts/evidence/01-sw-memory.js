@@ -21,12 +21,16 @@
     return Math.round(total * 10) / 10;
   };
 
-  // Resource Timing only sees the requests the page itself made, so the Service Worker's
-  // window fetches show up here as they are answered.
+  // Every resource entry, not only the ones whose URL looks like media: the Service Worker
+  // answers the element's window requests under whatever path the build chose, and Resource
+  // Timing is the only place the page can see them. If this stays at 0 while `buffered`
+  // grows, the build serves media in a way Resource Timing cannot see (an MSE/blob source is
+  // the usual reason) — the heap figure is then the one to read, and report() says so.
   const receivedBytes = () =>
-    performance.getEntriesByType('resource')
-      .filter((entry) => entry.name.includes('/s/') || entry.name.includes('__media'))
-      .reduce((sum, entry) => sum + (entry.transferSize || entry.encodedBodySize || 0), 0);
+    performance.getEntriesByType('resource').reduce(
+      (sum, entry) => sum + (entry.transferSize || entry.encodedBodySize || 0),
+      0,
+    );
 
   m0.timer = setInterval(() => {
     const video = document.querySelector('video');
@@ -58,6 +62,12 @@
       last: m0.samples[m0.samples.length - 1] || null,
     };
     console.table(out);
+    const last = out.last;
+    if (last && last.receivedMB === 0 && last.time > 0) {
+      console.warn(
+        'Resource Timing saw no transfers although the movie is playing — read the heap column only.',
+      );
+    }
     return out;
   };
 

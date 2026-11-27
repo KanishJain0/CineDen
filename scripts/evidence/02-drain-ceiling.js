@@ -81,9 +81,30 @@
       return { at: event.at, since, kind: event.kind, message: event.message };
     });
     console.table(rows);
-    console.log({ timerFires: m0.timers, events: m0.events.length });
+
+    // The two numbers the claim needs, counted rather than eyeballed: a rejection that
+    // follows a 5000 ms timer within half a second is an abandoned range; a rejection
+    // within half a second of the peer closing is the immediate-disconnect half. Any
+    // other thrown error in the page stays in the table, uncounted.
+    const rejects = m0.events.filter((e) => e.kind === 'reject');
+    const timers = m0.events.filter((e) => e.kind === 'timer');
+    const closes = m0.events.filter((e) => e.kind === 'close-peer');
+    const after = (marks, event) => marks.some((mark) => event.at >= mark.at && event.at - mark.at <= 500);
+    const abandoned = rejects.filter((e) => after(timers, e));
+    const immediate = rejects.filter((e) => after(closes, e));
+
+    console.log({
+      timerFires: m0.timers,
+      rejections: rejects.length,
+      abandonedAfterCeiling: abandoned.map((e) => `${e.at - Math.max(...timers.filter((t) => t.at <= e.at).map((t) => t.at))} ms after its timer`),
+      immediateAfterClose: immediate.map((e) => `${e.at - Math.max(...closes.filter((c) => c.at <= e.at).map((c) => c.at))} ms after close`),
+      message: rejectedMessages(abandoned, immediate),
+    });
     return rows;
   };
+
+  const rejectedMessages = (abandoned, immediate) =>
+    [...new Set([...abandoned, ...immediate].map((e) => e.message))];
 
   m0.reset = () => {
     m0.events.length = 0;
