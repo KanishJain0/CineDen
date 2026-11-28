@@ -84,14 +84,20 @@ export class Room {
       this.seats.delete(seat.id)
       this.broadcast({ t: 'bye', id: seat.id, name: seat.name, role: seat.role }, null)
     }
-    if (this.seats.size === 0 && this.sessions.size === 0) {
+    if (this.seats.size === 0) {
       await this.state.storage.deleteAll()
       return
     }
     await this.schedule()
   }
 
+  /**
+   * Keep the janitor one minute ahead. A heartbeat arrives every 4s and there is
+   * no reason to write a timestamp for each one: a pending alarm is already the
+   * next sweep, so only set one when none is waiting.
+   */
   private async schedule(): Promise<void> {
+    if ((await this.state.storage.getAlarm()) !== null) return
     await this.state.storage.setAlarm(Date.now() + ROOM_ALARM_MS)
   }
 
@@ -117,11 +123,14 @@ export class Room {
       case 'bye':
         this.bye(socket, session, message)
         return
-      case 'probe':
-        // A closed door with a light on: answered by whoever is inside, but the
-        // prober is not seated, so no phantom member appears on the sofa.
-        this.broadcast(message as unknown as RoomEvent, socket)
+      case 'probe': {
+        // A closed door with a light on: the room answers whether a host is
+        // seated, and the prober stays unseated — no phantom member appears on
+        // the sofa, and an unseated socket hears nothing else (see `broadcast`).
+        const host = [...this.seats.values()].find((seat) => seat.role === 'host')
+        if (host) this.send(socket, { t: 'here', id: host.id, name: host.name, role: host.role })
         return
+      }
       case 'chat':
         this.chat(socket, session, message)
         return
@@ -174,6 +183,10 @@ export class Room {
     seat.socket = socket
     this.seats.set(id, seat)
     session.seat = seat
+    // The janitor only has work while somebody is seated: a room holding nothing
+    // but an unseated socket (the "this room is full" tab) must not wake a
+    // Durable Object every minute for as long as that socket stays open.
+    void this.schedule()
 
     if (!existing) {
       const welcome: Welcome = { t: 'welcome', you: id, code, members: this.members(), protocol: PROTOCOL_VERSION }
@@ -256,9 +269,14 @@ export class Room {
     }
   }
 
+  /**
+   * Only a seated socket hears the room. A connection that asked to join and was
+   * turned away — or one that has only probed — stays open and hears nothing,
+   * so a refused fourth person cannot read the chat by keeping its socket.
+   */
   private broadcast(message: RoomMessage | RoomEvent, except: WebSocket | null): void {
-    for (const socket of this.sessions.keys()) {
-      if (socket === except) continue
+    for (const [socket, session] of this.sessions) {
+      if (socket === except || session.seat === null) continue
       this.send(socket, message)
     }
   }

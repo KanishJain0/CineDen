@@ -1122,7 +1122,10 @@ repository was deployed as a temporary preview —
 | Console | one *mixed content* warning per media element, exactly as §28.6 predicts; no errors |
 
 The 287 ms is a single element on a cold page, against the 119 ms median of five on loopback; the
-seek figures came from the same run and landed at 300.0016 s, 600.0005 s and 900.0005 s. The
+seek figures came from the same run and landed at 300.0016 s, 600.0005 s and 900.0005 s. A second
+run after redeploying the same build gave 234 ms and 216/424/424 ms, so these are "a quarter to a
+third of a second", not a stable figure — same reason §28.7 records the spread of the loopback
+pass. The
 witness hashes for this run, 1 MiB from offset 0, 2,711,901,698 and 5,422,754,821, are
 `c8584b4236cf36e1f16dc677f2d45a6d5d663a3bf4ec0ea60d8857a9fa0a4d50`,
 `dcdd68b17dfbdac768eb44bf51d739bee99bed1f180c62033849ab47b286aab4` and
@@ -1491,12 +1494,15 @@ could see (A5, I1). So the object answers precisely what needs one authority in 
 
 - `hello`: seats the socket, enforces §15.3's capacity before announcing anyone, records presence,
   and sends §9.3's `welcome` (`you`, `code`, `members`, `protocol`) once;
+- `probe`: answered by the room itself — a socket asking whether a host is there is told the
+  host's name and stays unseated, so the join page no longer depends on a host tab happening to
+  answer;
 - `bye` and a closed socket: give the seat back and tell the room;
 - `chat` and `typing`: applied to the seat's *name*, never the sender's claim, and rate-limited by
   §8.5 (10 chat frames per 10s, one typing per 2s, 20 signalling frames per 10s);
-- everything else: relayed verbatim to the room's other sockets. That is §8.1's "relay signaling"
-  and "relay chat and typing events" line, with the room's own start/stop decisions as one more
-  kind of peer message.
+- everything else: relayed verbatim to the room's other **seated** sockets. That is §8.1's "relay
+  signaling" and "relay chat and typing events" line, with the room's own start/stop decisions as
+  one more kind of peer message.
 
 If the lobby ever needs the server's member list, §9.2/§9.3's `join`/`left`/`signal` naming is what
 this converges to; `welcome` already carries that list.
@@ -1516,24 +1522,32 @@ this converges to; `welcome` already carries that list.
   keep addressing peers by their own ids (§10.1). Server-assigned identities would touch every peer
   path for no gain in a three-person room; the object still refuses a second live host and cannot be
   made to carry a name it did not see.
+- **An unseated socket hears nothing.** The first version broadcast to every connection in the
+  room, which meant the fourth person — refused a seat with `full`, socket still open — could sit
+  there reading the chat. A refused guest reading the room is a leak, not a membership question.
+  Broadcasts now go only to sockets holding a seat; the prober gets its one `here` directly, and
+  the check for it was added to the script.
 - **Nothing is stored.** The object writes `{alarmAt}` and nothing else (§8.3). Names and chat live
   in its memory and die with it, which is the shape RULES C1/C4 and A4 promise.
 
-**Evidence — `scripts/evidence/08-room-service.mjs`, 23 assertions, `node` only, no account.**
+**Evidence — `scripts/evidence/08-room-service.mjs`, 25 assertions, `node` only, no account.**
 Against `npm run room` (workerd on `127.0.0.1:8787`): health reports protocol 1; a host is seated
 and welcomed with its code and one member; a second live host is refused; a viewer is seated beside
 it; the host hears the arrival and the viewer receives the host's file in the same `hello`; the
 third seat is given out and a fourth socket is refused with `full`; chat reaches the other seats with
 the *seat's* name even when the frame claims another; typing is relayed once and not twice; a
 15-message flood is cut to exactly 10; an offer and an ICE candidate are relayed verbatim; a probe
-reaches a seated host without seating the prober; a `bye` frees the seat for a new viewer; a closed
-socket frees it too; a heartbeat is relayed as presence; a reloaded host takes a room whose host
-socket closed; a plain GET on the socket route is 426 and a malformed code is refused.
+is answered with the host and is not seated; neither the prober nor the refused fourth socket
+receives the chat; a `bye` frees the seat for a new viewer; a closed socket frees it too; a
+heartbeat is relayed as presence; a reloaded host takes a room whose host socket closed; a plain
+GET on the socket route is 426 and a malformed code is refused.
 
-**Two windows of the product over the socket**, on `http://127.0.0.1:5173` with the room service on
-`127.0.0.1:8787`: a room created from `/new` (`Q4NV9A`), joined from `/join/Q4NV9A` in a second tab,
-and both lobbies showed the same two people — the host labelled Host on the viewer's sofa — with the
-viewer's seat counted ("1 spot left on the sofa") on both.
+**Three windows of the product over the socket**, on `http://127.0.0.1:5173` with the room service
+on `127.0.0.1:8787`: a room created from `/new` (`Q4NV9A`), a second tab joined from `/join/Q4NV9A`,
+a third in the same way, and every lobby showed the same three people in the same roles — Alex
+labelled Host on the others' sofas — with the seat counter going 2 spots → 1 spot → "0 spots left on
+the sofa". The third join used the room's own probe answer, which is the path §28.15's host-answering
+probe did not have.
 
 **Not verified, and why.** The steady-state heartbeat loop was not observed in a browser: the
 automation window is off-screen, so both tabs reported `document.hidden === true`, Chromium froze
