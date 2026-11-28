@@ -5,7 +5,8 @@
  * [4-byte little-endian request id][payload] frames of at most CHUNK_SIZE bytes,
  * so a burst of media never delays a pause command (PLAN §10.2).
  *
- * Room-service frames (§9.2, §9.3) belong to M1 and live here when they exist.
+ * The room service's frames (§9.2, §9.3) live in `./room.ts`: they are shared with the
+ * Worker that hosts them, and that Worker must not pull in anything DOM-shaped.
  */
 
 export type CtrlMessage =

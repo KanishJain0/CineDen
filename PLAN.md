@@ -913,10 +913,15 @@ occasionally available. Design the tests that way.
 
 ## 23. Milestones
 
-**M0 — spikes (half a day each).** §22.1. Go/no-go on the whole architecture.
+**M0 — spikes — done (2026-11-28).** §22.1 passes in full: both spikes, and the loopback range
+server re-measured from a public HTTPS origin (§28.7). Every M0 claim has a rerunnable recipe in
+`scripts/`, release `v0.0.0-m0` carries the companion build, and no M0 gate is left open.
 
-**M1 — usable over a tunnel.** Room create/join, names, chat with typing indicator, companion
-app, sync engine, player UI. One file, two people, real movie.
+**M1 — usable over a tunnel — started.** Room create/join, names, chat with typing indicator,
+companion app, sync engine, player UI. One file, two people, real movie. *Built:* the room
+service (§8, §28.19) and the site's transport onto it. *Left:* deploy the object — the owner's
+Cloudflare account is the one step that needs a person (§27) — then the §22.2 pass over a real
+network.
 
 **M2 — direct connection.** Data channel + Service Worker range serving, relay fallback with
 cap, reconnect, voice with push-to-talk.
@@ -986,8 +991,10 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
-| Deployed site | none | Nothing is deployed: no `wrangler` configuration, no account resources, no site URL in this repository or its history. §22.1's "HTTPS page on the real site" condition and every Private Network Access question depend on one, so that half of §28.7 stays open until a deployment exists |
-| Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
+| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed so the preview matches `main`. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees |
+| Room service (Durable Object) | written and verified locally, **deployed nowhere** | `workers/room` implements §8 (see §28.19) and is checked by `scripts/evidence/08-room-service.mjs` against `wrangler dev`: 23 assertions, no account, no deployment. It cannot be published through Sites — the managed deployer takes one Worker plus static assets and does not support custom Durable Object classes — and a direct `wrangler deploy` needs a Cloudflare account, which means `wrangler login` and a person clicking in a browser. That is the only M1 step waiting on the owner; everything else in M1 runs without it |
+| wrangler | present | 4.169.0 as a root dev dependency, with `@cloudflare/workers-types` for the worker's typecheck. Runs the room service locally (`npm run room`, workerd on `127.0.0.1:8787`). Never shipped and never in the site's bundle |
+| Cloudflare account | free plan confirmed, **not usable unattended** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The Room object exists as code (§28.19) and has never been deployed: the account still has no resources, because creating them needs `wrangler login` in a browser |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
 | Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). `big-1080p-4gb.mp4` has since been regenerated — 5,423,803,397 bytes, SHA-256 `03b2b9ba…c8fa3f4` — and is not the byte-identical file these runs used (§28.18). Still no 20 GB file, so throughput at that size is untested |
 | Second machine | occasional | only for the four checks listed in §22.4 |
@@ -997,11 +1004,12 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 ## 28. Amendments from M0 (2026-11-25)
 
 Both spikes in §22.1 passed. What they measured, what running the three-seat player then turned
-up, what porting the owner's design forced, and settling §6.2's file picker have changed
-**eighteen** things in this document. Each entry names the section it amends and the measurement
-behind it: **§28.1–§28.9** come from the two spikes, **§28.10–§28.17** from the product UI, from
-playing a real movie with three people, and from the companion's own build, and **§28.18** from
-the evidence itself changing under the log. The ffmpeg recipes for
+up, what porting the owner's design forced, settling §6.2's file picker, and the first piece of
+M1 have changed **nineteen** things in this document. Each entry names the section it amends and
+the measurement behind it: **§28.1–§28.9** come from the two spikes, **§28.10–§28.17** from the
+product UI, from playing a real movie with three people, and from the companion's own build,
+**§28.18** from the evidence itself changing under the log, and **§28.19** from building §8's room
+service. The ffmpeg recipes for
 the test files and the browser snippets behind each measurement are in `scripts/`
 (`scripts/README.md` says which snippet produces which number), so a clone can rerun them rather
 than take them on trust. Owner-approved on this date; the naming rule in §26.1 and everything in `RULES.md` are
@@ -1084,6 +1092,7 @@ table from the page's own `Range` fetches, the timings from five fresh elements 
 | First frame / `canplay` | **119 ms / 119 ms** (median of 5, 97–150 ms; metadata at 45 ms) |
 | Seek to 300 s / 600 s / 900 s | landed exactly, **380 / 215 / 281 ms** (median of 5) |
 | Console errors | none |
+| The witnesses and a playback pass re-run from a **public HTTPS page** | **3/3 byte-exact**, 416, first frame 287 ms, no CORS or Private Network Access error — measured block below |
 
 How the timings were taken, because it changes what they mean: a bare `<video preload="auto">` on
 the dev origin, `src` pointed at the companion's range endpoint, `performance.now()` from `src`
@@ -1093,20 +1102,41 @@ per row, medians reported; the spread is real and worth reading before quoting a
 second", not a stable figure, and each element benefits from the OS file cache the last one warmed.
 The app's own player component was not exercised in this re-take.
 
-**Not measured: the HTTPS origin.** §22.1's first pass condition is "an HTTPS page **on the real
-site** reads byte ranges from `127.0.0.1`". Every figure above was taken from
-`http://127.0.0.1:5173`, where the page and the companion are both in the `local` address space, so
-Chrome sends no Private Network Access preflight and no `Origin` the companion could refuse — the
-half of this test that can only fail in production is the half not exercised. No site is deployed
-anywhere (§27), and the origin the original run used was a preview of the UI design that is not part
-of this repository, so this stays open.
+**The HTTPS origin, measured.** §22.1's first pass condition is "an HTTPS page **on the real
+site** reads byte ranges from `127.0.0.1`", and the half of it that loopback cannot exercise is
+Private Network Access: a page at `http://127.0.0.1:5173` is in the same address space as the
+companion, so Chrome neither preflights it nor sends an `Origin` the app could refuse. So this
+repository was deployed as a temporary preview —
+`https://cineden-m0-spike-nle2u2-preview.freebuff.site` (§27) — the companion was restarted with
+`-site` that origin, and `/spike1` was opened from it with the pairing fragment in the URL.
 
-What the companion does, by reading it rather than by measuring it: it echoes
-`Access-Control-Allow-Origin` only for the `-site` origin it was started with (plus any loopback dev
-port), answers the `Range`/`GET` preflight, exposes `content-range`, `content-length` and
-`accept-ranges`, and answers an `Access-Control-Request-Private-Network` preflight with
-`Access-Control-Allow-Private-Network: true`. Whether Chrome accepts that from a public `https://`
-origin is precisely what this row cannot answer.
+| Check, from the public `https://` page | Result |
+|---|---|
+| Three witness ranges, hashed in the page against hashes taken from disk | **3/3 byte-exact** — 1 MiB each at the same three offsets, hashes below |
+| Unsatisfiable range | **416**, `Content-Range: bytes */5423803397` |
+| CORS preflight | **204** on `/file`, `/stat` and `/health`, before every ranged read |
+| CORS or Private Network Access errors in the console | **none** |
+| A permission prompt for local network access | **none appeared** in this Chromium |
+| First frame / `canplay` | **287 ms / 287 ms**, one element |
+| Seeks to 300 s / 600 s / 900 s | landed exactly, **245 / 141 / 152 ms** |
+| Console | one *mixed content* warning per media element, exactly as §28.6 predicts; no errors |
+
+The 287 ms is a single element on a cold page, against the 119 ms median of five on loopback; the
+seek figures came from the same run and landed at 300.0016 s, 600.0005 s and 900.0005 s. The
+witness hashes for this run, 1 MiB from offset 0, 2,711,901,698 and 5,422,754,821, are
+`c8584b4236cf36e1f16dc677f2d45a6d5d663a3bf4ec0ea60d8857a9fa0a4d50`,
+`dcdd68b17dfbdac768eb44bf51d739bee99bed1f180c62033849ab47b286aab4` and
+`410bd97448a4edffad4800e97377420cde3c26896350aa5965048e4254eb4617`; each equals
+`tail -c +<offset + 1> file | head -c 1048576 | sha256sum`. The witness *length* is the companion's
+own choice and has since grown from 100,000 bytes to 1 MiB, which is why these three differ from the
+three in the table below while sitting at the same offsets.
+
+One limit of this record: the run captures response status, not request headers. The companion adds
+`Access-Control-Allow-Private-Network: true` only when a preflight asks for it, and every preflight
+was answered `204`, so whatever this browser asked for was answered — but "Chrome sent
+`Access-Control-Request-Private-Network`" is inferred from that, not observed directly. The
+observable claim is the one that matters for §6.3 and §22.1: **a public HTTPS page read byte-exact
+ranges from `127.0.0.1` with no CORS error and no prompt, and played and sought past 4 GiB.**
 
 The three witnesses are the ones the companion picks itself — the start, the middle, and 1 MiB
 before the end — 100,000 bytes each, fetched by the page from the dev origin
@@ -1439,3 +1469,88 @@ Recorded rather than tidied away because the whole point of `scripts/` is that t
 be re-taken: a recipe that writes over an artifact while being tried out is exactly how evidence
 stops matching its log. The script now refuses to overwrite an existing output without
 `CINEDEN_FORCE=1`, and `CINEDEN_SECONDS` smoke tests write `big-<n>s.mp4`.
+
+### 28.19 §8 / §9 — the room service exists, and a room is a relay
+
+M0 found rooms through a `BroadcastChannel` named after the code, so a code worked between tabs of
+one browser and nowhere else (§28.16). M1 needs the service, and it is now in the repository:
+`workers/room` is a Worker with one `Room` Durable Object per code, `packages/protocol/src/room.ts`
+is the single vocabulary both sides import, and `apps/web/src/room/bus.ts` opens a socket instead of
+a browser channel. `apps/web/src/engine/signal.ts` rides the same socket, so an SDP offer, an ICE
+candidate, a chat line and a "Sam paused at 4:12" notice all travel to the same three people
+through §8.1's object. One tab, one socket: the object seats a socket, so a second connection for
+the same person would be a second member — the page layer shares one connection per room code and
+counts its users.
+
+**Why a relay and not §9.2's verbs.** The pages already speak a peer vocabulary that carries more
+than §9.2 lists: a `hello` every 4s that doubles as the heartbeat, `probe`/`here` so a joiner can
+ask whether a host exists without taking a seat, `start`, `notice`, `handoff` and `ended`. Three
+seats and seven minutes idle were measured on exactly that vocabulary (§28.15). Replacing it with
+server-authoritative seats would rewrite the lobby and the presence rules for no change a person
+could see (A5, I1). So the object answers precisely what needs one authority in one place —
+
+- `hello`: seats the socket, enforces §15.3's capacity before announcing anyone, records presence,
+  and sends §9.3's `welcome` (`you`, `code`, `members`, `protocol`) once;
+- `bye` and a closed socket: give the seat back and tell the room;
+- `chat` and `typing`: applied to the seat's *name*, never the sender's claim, and rate-limited by
+  §8.5 (10 chat frames per 10s, one typing per 2s, 20 signalling frames per 10s);
+- everything else: relayed verbatim to the room's other sockets. That is §8.1's "relay signaling"
+  and "relay chat and typing events" line, with the room's own start/stop decisions as one more
+  kind of peer message.
+
+If the lobby ever needs the server's member list, §9.2/§9.3's `join`/`left`/`signal` naming is what
+this converges to; `welcome` already carries that list.
+
+**Four decisions it forced, each with the case that forced it.**
+
+- **90s staleness, not 40s (§8.4).** Chromium throttles a hidden tab's timers to about once a
+  minute, and §28.15 measured three seats surviving 7 min 50s idle with the client's 90s window. A
+  40s server sweep would empty a seat its owner is still sitting on. The alarm stays at 60s (§8.4)
+  and only prunes; when the last seat is gone and no socket is left it deletes the object's storage.
+- **One host, and only a *stale* one can be replaced.** A host that reloads comes back with a new
+  id (§28.15) and its old socket is already closed, so the new host takes the room at once instead
+  of waiting out the ghost. A host whose socket is still open cannot be evicted: without that check
+  any guest could take the room by announcing `role: 'host'`, and a live-takeover was reproducible
+  before the check existed.
+- **Identities stay client-generated.** `welcome.you` echoes the id the socket gave, and the pages
+  keep addressing peers by their own ids (§10.1). Server-assigned identities would touch every peer
+  path for no gain in a three-person room; the object still refuses a second live host and cannot be
+  made to carry a name it did not see.
+- **Nothing is stored.** The object writes `{alarmAt}` and nothing else (§8.3). Names and chat live
+  in its memory and die with it, which is the shape RULES C1/C4 and A4 promise.
+
+**Evidence — `scripts/evidence/08-room-service.mjs`, 23 assertions, `node` only, no account.**
+Against `npm run room` (workerd on `127.0.0.1:8787`): health reports protocol 1; a host is seated
+and welcomed with its code and one member; a second live host is refused; a viewer is seated beside
+it; the host hears the arrival and the viewer receives the host's file in the same `hello`; the
+third seat is given out and a fourth socket is refused with `full`; chat reaches the other seats with
+the *seat's* name even when the frame claims another; typing is relayed once and not twice; a
+15-message flood is cut to exactly 10; an offer and an ICE candidate are relayed verbatim; a probe
+reaches a seated host without seating the prober; a `bye` frees the seat for a new viewer; a closed
+socket frees it too; a heartbeat is relayed as presence; a reloaded host takes a room whose host
+socket closed; a plain GET on the socket route is 426 and a malformed code is refused.
+
+**Two windows of the product over the socket**, on `http://127.0.0.1:5173` with the room service on
+`127.0.0.1:8787`: a room created from `/new` (`Q4NV9A`), joined from `/join/Q4NV9A` in a second tab,
+and both lobbies showed the same two people — the host labelled Host on the viewer's sofa — with the
+viewer's seat counted ("1 spot left on the sofa") on both.
+
+**Not verified, and why.** The steady-state heartbeat loop was not observed in a browser: the
+automation window is off-screen, so both tabs reported `document.hidden === true`, Chromium froze
+their timers *and their CSS animations* (an exit animation never finished, so a Radix overlay stayed
+on screen and blocked pointer input until the flow was driven by script). That is §28.4's caveat
+with a second symptom, not a product finding. Also unverified: playback across this pair (the M0
+player path is unchanged but was last measured on the browser channel), reconnect after a real
+network drop, two machines, and any deployment.
+
+**What is left for M1.** Publishing the object is the one step that needs the owner: Sites' managed
+deployer takes one Worker plus static assets and does not support custom Durable Object classes, and
+`wrangler deploy` needs a Cloudflare account and a `wrangler login` in a browser (§27). Until then
+the room service runs where it is tested, under `wrangler dev`. When it is deployed, the site's
+`VITE_ROOM_ORIGIN` points at it (dev builds default to `http://127.0.0.1:8787`) or the site's Worker
+proxies `/ws` to the object, which is the cleaner production shape and the one to take. `wrangler`
+and `@cloudflare/workers-types` are root dev dependencies only; neither reaches the site's bundle or
+the companion app.
+
+Owner-authorised on 2026-11-28 as part of closing M0 and starting M1; the naming rule in §26.1 and
+everything in `RULES.md` are untouched.

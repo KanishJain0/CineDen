@@ -5,13 +5,19 @@
   "type": "module",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "workers/*"
   ],
   "scripts": {
     "dev": "npm run dev --workspace @cineden/web",
     "build": "npm run build --workspace @cineden/web",
     "preview": "npm run preview --workspace @cineden/web",
-    "typecheck": "npm run typecheck --workspace @cineden/web",
+    "room": "npm run dev --workspace @cineden/room",
+    "typecheck": "npm run typecheck --workspace @cineden/web && npm run typecheck --workspace @cineden/room",
     "companion": "cd companion && go build -o bin/cineden-companion.exe ."
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261128.1",
+    "wrangler": "4.169.0"
   }
 }
