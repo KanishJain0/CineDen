@@ -988,7 +988,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main` — **20 commits**, from the first M0 commit, with `origin` tracking it. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
 | Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
-| Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). `big-1080p-4gb.mp4` has since been regenerated and is not the byte-identical file these runs used (§28.18). Still no 20 GB file, so throughput at that size is untested |
+| Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). `big-1080p-4gb.mp4` has since been regenerated — 5,423,803,397 bytes, SHA-256 `03b2b9ba…c8fa3f4` — and is not the byte-identical file these runs used (§28.18). Still no 20 GB file, so throughput at that size is untested |
 | Second machine | occasional | only for the four checks listed in §22.4 |
 
 ---
@@ -1369,9 +1369,13 @@ testable without a person in the loop.
 While the recipes were being moved into `scripts/`, the 10-second smoke test of
 `make-test-files.sh` was run before that script had learned to send smoke output to its own
 filename, and it wrote to the sample's real path. The 5,707,866,905-byte file (§28.7, §28.8,
-§28.14) was replaced. What sits there now is the same recipe encoded again: 1200 s, 1080p30
-H.264 Constrained Baseline, mono AAC 48 kHz, `+faststart` with `co64`, video ≈ 36 Mbit/s (it was
-37.9), so a few percent smaller. Same shape, **different bytes**.
+§28.14) was replaced. What sits there now is the same recipe encoded again, and it finished:
+**5,423,803,397 bytes** (5.05 GiB, 5.0% smaller), 1200.000 s, 36,158,689 b/s total, 1080p30 H.264
+Constrained Baseline at 36,021,880 b/s, mono AAC 48 kHz at **127,964 b/s** — the same audio rate as
+the file these runs used — and `+faststart` with `co64`, verified at the end of the encode. Its
+SHA-256 is `03b2b9bae1cc6c2fbfb9117c0117cc68d4249dd6882573b513c4a8b36c8fa3f4`, which is how a later
+re-take can tell whether it is looking at this file or at yet another encode. Same shape,
+**different bytes**.
 
 Which entries care:
 
@@ -1385,10 +1389,11 @@ hashes at new offsets, and the header table in §28.7 should be re-taken before 
 as a byte-exactness certificate again.
 - **§28.8 is unaffected.** Its 12 and 95 ranges, 746 MB, 0.90 s, 878 ms and 17.7 MB heap depend
   on the file being past 4 GiB and ~38 Mbit/s, not on which frames encode the bytes.
-- **§28.14's audio rate is unchanged in fact and must be re-derived in principle.** The run
-  divided decoded bytes by the container's 127,964 b/s; a fresh AAC encode has its own nominal
-  rate, so the denominator comes from `ffprobe` on whatever file is played. With the old bytes it
-  was 1.00004× (host) and 1.0006× (viewer).
+- **§28.14 stands as it is, which was not a given.** The run divided decoded bytes by the
+  container's 127,964 b/s, and the re-encode happens to land on exactly that rate, so the
+  denominator still holds — for this file. It is still the container's number, not a constant:
+  `ffprobe` on whatever file is played, before comparing. With the old bytes the result was
+  1.00004× (host) and 1.0006× (viewer).
 - **§28.13's 5000 ms ceiling, §28.15's drift and presence, §28.12's buffering pause and §28.1's
   memory windows do not depend on these bytes** — they measured the transport, the clock or a heap,
   and the three-seat and presence runs used the 8-minute file — so they stand as measured.
