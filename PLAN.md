@@ -812,7 +812,7 @@ in a footer.
 
 ### 21.2 Companion app
 
-1. On launch, `GET https://api.github.com/repos/<owner>/<repo>/releases/latest` (no auth, no
+1. On launch, `GET https://api.github.com/repos/KanishJain0/CineDen/releases/latest` (no auth, no
    identifier). Compare against its own version.
 2. If newer, a tray notification and a line in the site's lobby: "Update available".
 3. One click: download the installer to a temp directory, verify the published SHA-256, launch
@@ -821,6 +821,30 @@ in a footer.
 5. Manual fallback: the releases page, linked from the site's help text.
 6. The version check happens on launch only, never during a session, and can be disabled in the
    app's config.
+
+### 21.2a What the release it reads looks like
+
+`releases/latest` — public, unauthenticated, one request, no identifier in it (C7) — answers with
+the newest release that is neither a draft nor flagged prerelease. Every release carries two
+assets under fixed names:
+
+- `cineden-companion-windows-amd64.exe` for the Windows build, and `<os>-<arch>` for any later one.
+- `SHA256SUMS.txt`, one `<sha256>  <asset name>` line per binary in that release.
+
+The check compares the version in `tag_name` — `v<major>.<minor>.<patch>[-suffix]`, the same string
+the app reports as `appVersion` — with its own, never the release title. The download in 21.2.3 is
+the asset whose name matches this machine, and it is hashed and compared against its line in
+`SHA256SUMS.txt` before it is run. A release missing either asset, or whose asset does not match
+its published digest, counts as no update and is logged; nothing is executed.
+
+**The first release, `v0.0.0-m0`** (published 28 November 2026, tag `v0.0.0-m0`): the M0 spike
+build. `cineden-companion-windows-amd64.exe`, 8,864,256 bytes, SHA-256
+`8c6a624eef4f095d01d13db00462c14a98ecaaa0911e6b92fcc1758e930df9a7`. Unsigned (B5), not an
+installer, no self-update path — it exists so the check has a real target to be built against, and
+so a clone can be run against a build that came from a release rather than from `go build`. It is
+deliberately **not** flagged prerelease: `releases/latest` skips prereleases and would answer 404,
+leaving the check with nothing to compare. The version string carries the `-m0` suffix, and that is
+what tells a reader it is a spike build.
 
 ### 21.3 Mid-session rule
 
@@ -961,7 +985,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Node 24, npm 11, git | present | 24.19.0, 11.17.0, 2.56.0 on the build machine |
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
-| Public GitHub repo `cineden` | exists, pushed | `https://github.com/KanishJain0/CineDen` is public, and the whole history is on `main` — **19 commits**, from the first M0 commit to this line, with `origin` tracking it. The repository holds sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, no binaries and no machine logs are in it. No tag and no release yet — §21's update check needs both, and depends on the repo staying public |
+| Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main` — **20 commits**, from the first M0 commit, with `origin` tracking it. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
 | Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
 | Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). `big-1080p-4gb.mp4` has since been regenerated and is not the byte-identical file these runs used (§28.18). Still no 20 GB file, so throughput at that size is untested |
