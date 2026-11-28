@@ -1,0 +1,104 @@
+/**
+ * The room service's wire vocabulary (PLAN §8, §9.2, §9.3).
+ *
+ * M0 kept rooms inside one browser with a `BroadcastChannel` (§28.16). M1 puts
+ * them on a Durable Object, so these types are the single description of what
+ * a page posts and what the room sends back. The page and the worker both read
+ * this file, which is what stops the two drifting apart.
+ *
+ * A socket carries the room's own events *and* the peers' signalling: the room
+ * relays anything it does not act on to the other members of the same room, so
+ * an SDP offer and a "Sam paused at 4:12" notice travel the same way they did
+ * over the browser channel. The room acts on `hello`, `bye`, `chat` and
+ * `typing`; the rest passes through (§28.19).
+ */
+
+export type Role = 'host' | 'viewer'
+
+/** A member as the room sees it: name in memory only, never stored (§8.3). */
+export type Member = { id: string; name: string; role: Role; seen: number }
+
+export type RoomFile = { name: string; size: number; mime: string }
+
+export type ChatMessage = { id: string; from: string; at: number; text: string; notice?: boolean }
+
+export type EndReason = 'host-left' | 'movie-ended' | 'left'
+
+/** Everything a page says to the other pages in its room. */
+export type RoomEvent =
+  | { t: 'hello'; id: string; name: string; role: Role; file: RoomFile | null }
+  /** Asks whether a host is here, without taking a seat in the room. */
+  | { t: 'probe'; id: string }
+  | { t: 'here'; id: string; name: string; role: Role }
+  | { t: 'bye'; id: string; name: string; role: Role }
+  | { t: 'full'; id: string }
+  /** `to` names one viewer: a seat that arrives mid-movie skips the couch. */
+  | { t: 'start'; id: string; to?: string }
+  /** A one-line system message, such as "Alex paused at 4:12." */
+  | { t: 'notice'; id: string; text: string }
+  /**
+   * A viewer hands a reloaded host the position the room had reached, so the
+   * movie continues instead of starting over on the couch.
+   */
+  | { t: 'handoff'; id: string; position: number }
+  | { t: 'ended'; id: string; reason: Exclude<EndReason, 'left'>; host: string }
+  | { t: 'chat'; id: string; from: string; at: number; text: string; sentAt: number }
+  | { t: 'typing'; id: string; from: string; until: number }
+
+/** The room's first frame to a socket that has been given a seat (§9.3). */
+export type Welcome = {
+  t: 'welcome'
+  you: string
+  code: string
+  members: Member[]
+  protocol: number
+}
+
+/** What arrives on a socket: the room's own events, or its answer to a join. */
+export type RoomMessage = RoomEvent | Welcome
+
+export const ROOM_PATH = '/ws'
+
+/** Long enough for a code in the invite link, short enough to type out. */
+export const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,8}$/
+
+/** A display name is a label, not a paragraph; RULES C1 keeps it in memory. */
+export const ROOM_NAME_MAX = 24
+
+/** C4: chat is capped in size as well as in memory. */
+export const ROOM_CHAT_MAX = 500
+
+/**
+ * How long a member may go unheard before its seat is cleared (§8.4).
+ *
+ * 90s, not the 40s this section first said: a hidden tab has its timers
+ * throttled to about once a minute in Chromium, and a host tab behind a viewer
+ * tab is hidden, so a 40s window emptied a seat that was still being sat on.
+ * §28.15 measured all three seats surviving seven minutes idle; this keeps that
+ * true against a real service too (§28.19).
+ */
+export const ROOM_STALE_MS = 90_000
+
+/** The alarm is a janitor, not a heartbeat: one sweep a minute is enough (§8.4). */
+export const ROOM_ALARM_MS = 60_000
+
+/** §8.5's per-connection limits. Exceeding one drops the message silently. */
+export const CHAT_LIMIT = { count: 10, windowMs: 10_000 } as const
+export const TYPING_LIMIT = { count: 1, windowMs: 2000 } as const
+export const SIGNAL_LIMIT = { count: 20, windowMs: 10_000 } as const
+
+/** A frame larger than this is not one of ours; SDP is a few KB at most. */
+export const ROOM_FRAME_MAX = 64 * 1024
+
+/**
+ * The socket URL for one room. `origin` is the room service's own origin: the
+ * site's origin in a built deployment, `http://127.0.0.1:8787` under `vite dev`.
+ */
+export function roomSocketUrl(code: string, origin: string): string {
+  const url = new URL(origin)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.pathname = ROOM_PATH
+  url.search = `?code=${encodeURIComponent(code.toUpperCase())}`
+  url.hash = ''
+  return url.toString()
+}

@@ -6,3 +6,4 @@ Test Files/
 .PLAN.md.before-amendments
 *.log
 .freebuff/
+.wrangler/

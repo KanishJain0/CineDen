@@ -1,0 +1,12 @@
+{
+  // PLAN §8: one Durable Object per room code. SQLite-backed classes are the
+  // free-tier eligible kind, and the object stores nothing but its own alarm
+  // timestamp (§8.3).
+  "name": "cineden-room",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-25",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOM", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

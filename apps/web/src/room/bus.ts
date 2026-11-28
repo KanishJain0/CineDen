@@ -1,62 +1,131 @@
+import { roomSocketUrl, type ChatMessage, type EndReason, type Member, type Role, type RoomEvent, type RoomFile } from '@cineden/protocol'
+import type { SignalMessage } from '@/engine/signal'
+
+export type { ChatMessage, EndReason, Member, Role, RoomEvent, RoomFile }
+
 /**
- * M0 room bus (PLAN §22.4): with no room service deployed, the tabs of one
- * browser meet on a BroadcastChannel named after the room code. Presence, chat
- * and transport announcements travel here; the media itself still goes over the
- * WebRTC data channel. M1 replaces this module with the Durable Object relay
- * (§8.1) without touching the pages.
+ * The room transport (PLAN §8, §9.2, §9.3).
+ *
+ * M0 met other tabs of the same browser on a `BroadcastChannel` named after the
+ * room code (§28.16). M1 meets them on the room service instead, over one
+ * WebSocket per tab per room; the pages above this module cannot tell the
+ * difference. That socket carries everything the room says — presence, chat,
+ * start/stop, and the SDP and ICE that connect the peers — because they all go
+ * to the same three people.
+ *
+ * One tab, one socket: the room seats a socket, so a second connection for the
+ * same person would be a second member. Calls for the same code share the
+ * connection and are counted, which is what lets the player's signalling and
+ * the lobby's presence ride the same seat.
  */
 
-export type Role = 'host' | 'viewer'
+export type WireMessage = RoomEvent | SignalMessage
 
-export type Member = { id: string; name: string; role: Role; seen: number }
+type Handler = (event: WireMessage) => void
 
-export type RoomFile = { name: string; size: number; mime: string }
+type Connection = {
+  socket: WebSocket | null
+  open: boolean
+  closed: boolean
+  /** Events posted before the socket opened, in the order they were posted. */
+  outbox: WireMessage[]
+  handlers: Set<Handler>
+  refs: number
+  retry: number | null
+  /** The last `hello`, resent after a reconnect so the seat comes straight back. */
+  hello: RoomEvent | null
+}
 
-export type ChatMessage = { id: string; from: string; at: number; text: string; notice?: boolean }
+/** A dropped socket is usually a sleeping machine or a moved network, not a gone room. */
+const RETRY_MS = 1000
 
-export type EndReason = 'host-left' | 'movie-ended' | 'left'
+const connections = new Map<string, Connection>()
 
-export type RoomEvent =
-  | { t: 'hello'; id: string; name: string; role: Role; file: RoomFile | null }
-  /** Asks whether a host is here, without taking a seat in the room. */
-  | { t: 'probe'; id: string }
-  | { t: 'here'; id: string; name: string; role: Role }
-  | { t: 'bye'; id: string; name: string; role: Role }
-  | { t: 'full'; id: string }
-  /** `to` names one viewer: a seat that arrives mid-movie skips the couch. */
-  | { t: 'start'; id: string; to?: string }
-  /** A one-line system message, such as "Alex paused at 4:12." */
-  | { t: 'notice'; id: string; text: string }
-  /**
-   * A viewer hands a reloaded host the position the room had reached, so the
-   * movie continues instead of starting over on the couch.
-   */
-  | { t: 'handoff'; id: string; position: number }
-  | { t: 'ended'; id: string; reason: Exclude<EndReason, 'left'>; host: string }
-  | { t: 'chat'; id: string; from: string; at: number; text: string; sentAt: number }
-  | { t: 'typing'; id: string; from: string; until: number }
+function roomOrigin(): string {
+  const configured = (import.meta.env.VITE_ROOM_ORIGIN as string | undefined)?.trim()
+  if (configured) return configured
+  // `vite dev` serves the page on 5173 and the room beside it on 8787; a built
+  // site is served by the same Worker that owns the rooms.
+  return import.meta.env.DEV ? 'http://127.0.0.1:8787' : location.origin
+}
 
-export type Room = ReturnType<typeof openRoom>
+function connect(connection: Connection, code: string): void {
+  const socket = new WebSocket(roomSocketUrl(code, roomOrigin()))
+  connection.socket = socket
+
+  socket.addEventListener('open', () => {
+    connection.open = true
+    if (connection.hello) socket.send(JSON.stringify(connection.hello))
+    for (const event of connection.outbox.splice(0)) socket.send(JSON.stringify(event))
+  })
+
+  socket.addEventListener('message', (message) => {
+    if (typeof message.data !== 'string') return
+    let event: unknown
+    try {
+      event = JSON.parse(message.data)
+    } catch {
+      return
+    }
+    if (!event || typeof event !== 'object' || typeof (event as { t?: unknown }).t !== 'string') return
+    // `welcome` is the room telling this socket where it now sits; §9.3's member
+    // list is informational, and the pages learn presence from `hello`/`here`.
+    if ((event as { t: string }).t === 'welcome') return
+    for (const handler of connection.handlers) handler(event as WireMessage)
+  })
+
+  socket.addEventListener('close', () => {
+    connection.open = false
+    connection.socket = null
+    if (connection.closed || connection.retry !== null) return
+    connection.retry = window.setTimeout(() => {
+      connection.retry = null
+      if (!connection.closed) connect(connection, code)
+    }, RETRY_MS)
+  })
+
+  socket.addEventListener('error', () => socket.close())
+}
 
 export function openRoom(code: string) {
-  const channel = new BroadcastChannel(`cineden-room-${code}`)
+  let connection = connections.get(code)
+  if (!connection) {
+    connection = { socket: null, open: false, closed: false, outbox: [], handlers: new Set(), refs: 0, retry: null, hello: null }
+    connections.set(code, connection)
+    connect(connection, code)
+  }
+  connection.refs += 1
+  const current = connection
 
   return {
-    post(event: RoomEvent) {
-      channel.postMessage(event)
-    },
-    on(handler: (event: RoomEvent) => void) {
-      channel.onmessage = (message: MessageEvent<RoomEvent>) => {
-        const data = message.data
-        if (!data || typeof data !== 'object' || typeof (data as { t?: unknown }).t !== 'string') return
-        handler(data)
+    post(event: WireMessage) {
+      if (event.t === 'hello') current.hello = event
+      if (current.open && current.socket) {
+        current.socket.send(JSON.stringify(event))
+        return
       }
+      if (!current.closed) current.outbox.push(event)
+    },
+    on(handler: Handler) {
+      current.handlers.add(handler)
       return () => {
-        channel.onmessage = null
+        current.handlers.delete(handler)
       }
     },
     close() {
-      channel.close()
+      current.refs -= 1
+      if (current.refs > 0) return
+      current.closed = true
+      if (current.retry !== null) window.clearTimeout(current.retry)
+      current.retry = null
+      connections.delete(code)
+      current.handlers.clear()
+      current.outbox.length = 0
+      current.open = false
+      current.socket?.close()
+      current.socket = null
     },
   }
 }
+
+export type Room = ReturnType<typeof openRoom>

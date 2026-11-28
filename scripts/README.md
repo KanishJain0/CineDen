@@ -1,8 +1,9 @@
-# M0 evidence, rerunnable
+# Evidence, rerunnable
 
-PLAN §28 records what the M0 spikes measured. This folder holds the two things those numbers
-depended on and that the repository did not keep: **the ffmpeg recipes for the test files**, and
-**the browser snippets that took each measurement**. `Test Files/` is gitignored, so a clean clone
+PLAN §28 records what the M0 spikes measured, and §28.19 what the first M1 room service was
+checked against. This folder holds the things those numbers depended on and that the repository
+did not keep: **the ffmpeg recipes for the test files**, **the browser snippets that took each
+measurement**, and **one Node script that exercises the room service over a socket**. `Test Files/` is gitignored, so a clean clone
 has the recipe, not the 5.3 GiB file; nothing in `apps/web` was touched to produce the numbers, so
 the snippets live here instead of in the product.
 
@@ -16,6 +17,7 @@ npm run companion                            # go build → companion/bin/cinede
 scripts/make-test-files.sh big               # ~25 min, ~5.3 GiB, Test Files/big-1080p-4gb.mp4
 scripts/make-test-files.sh short             # ~1 min, Test Files/avengers-8min.mp4 (needs the source rip)
 npm run dev                                  # http://127.0.0.1:5173
+npm run room                                 # room service, workerd on 127.0.0.1:8787 (§28.19)
 ```
 
 Then, in a second terminal, start the companion on the file it should serve and open the pairing
@@ -55,6 +57,7 @@ which are designed to run in two different tabs at once.
 | §28.14 | Audio rate over the 20-minute file | `evidence/05-audio-rate.js` | host, then viewer |
 | §28.15 | Seats survive a hidden tab | `evidence/06-presence.js` | every tab, then hide them |
 | §28.15 | Host reload → handoff and drift after the hard seek | `evidence/07-handoff.js` | viewer |
+| §28.19 | §8's room service: seats, capacity, relay, rate limits, presence | `evidence/08-room-service.mjs` | none — Node, with `npm run room` running |
 
 Drift, end to end:
 
@@ -66,6 +69,20 @@ node scripts/evidence/04b-compare-drift.mjs host.csv sam.csv kim.csv
 
 The comparator drops samples taken while either tab was hidden and reports median, p10–p90 and the
 worst offset, in ms, positive meaning the viewer is behind the host.
+
+## The room service
+
+`evidence/08-room-service.mjs` is not a browser snippet: it opens raw WebSockets against the room
+service and asserts what PLAN §8 promises, so it needs no account, no deployment and no tabs.
+
+```sh
+npm run room                                              # terminal 1
+node scripts/evidence/08-room-service.mjs                 # terminal 2 — 23 assertions, exit 0 or 1
+CINEDEN_ROOM=https://<deployed-origin> node scripts/evidence/08-room-service.mjs   # once deployed
+```
+
+It refuses to leave a room behind: every socket is closed at the end, and a room with no seats and
+no sockets deletes its own storage on the next alarm (§8.4).
 
 ## What was and was not checked
 
@@ -80,6 +97,8 @@ worst offset, in ms, positive meaning the viewer is behind the host.
   picks, and the disk side is `tail -c +<offset + 1> file | head -c 100000 | sha256sum`.
 - **Checked:** the companion's path prompt, its argument route and the drain-ceiling figures are
   re-verified by their own notes in §28.13 and §28.17.
+- **Checked:** `08-room-service.mjs` passed **23/23** against `npm run room` on 2026-11-28; §28.19
+  lists what each assertion covers and what it does not.
 - **Not checked here:** the snippets were not re-run end to end while this folder was written — a
   full pass is ~20 minutes per tab for §28.14, and the three-tab runs need a person driving tabs.
   They are the harness used for the §28 runs, normalised into files and annotated with the numbers
