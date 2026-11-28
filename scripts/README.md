@@ -72,7 +72,7 @@ worst offset, in ms, positive meaning the viewer is behind the host.
 - **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
   stream shape as `big-1080p-4gb.mp4` (H.264 Constrained Baseline 1920×1080 30 fps ≈ 38 Mbit/s,
   AAC-LC 48 kHz mono 128 kbit/s, `ftyp` then `moov` at offset 36). A full-length encode settles
-  near 36–38 Mbit/s, so the file lands within a few percent of the original's 5,707,866,905 bytes
+  near 36–38 Mbit/s, so the file lands about 5% under the original's 5,707,866,905 bytes
   rather than byte-identically — see §28.18; `co64` appears on its own once the file passes 4 GiB.
 - **Sample drift:** the file on this machine is a re-encode (§28.18), not the one the older §28
   rows read. §28.7 was re-taken against it. If you regenerate the file again, §28.7's offsets and

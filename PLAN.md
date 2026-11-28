@@ -1106,7 +1106,8 @@ create test files.
 
 ### 28.8 §10.1 / §10.5 / §22.1 — the data channel and Service Worker path past 4 GiB
 
-Spike 2 ran against `big-1080p-4gb.mp4` (5,707,866,905 bytes, §28.7) with the companion app
+Spike 2 ran against `big-1080p-4gb.mp4` as it was then (5,707,866,905 bytes — the encode §28.18
+replaced; the figures here do not depend on those bytes) with the companion app
 serving it from loopback: one host tab and one viewer tab on the deployed preview origin, no room
 service, no TURN.
 
@@ -1120,7 +1121,7 @@ on `srflx` and the session connects. That is why §10.1 now says the ICE servers
 
 | Measurement | Result |
 |---|---|
-| File as reported to the viewer | **5,707,866,905 bytes**, `video/mp4` |
+| File as reported to the viewer | **5,707,866,905 bytes**, `video/mp4` (that encode — §28.18) |
 | Playback from 0 | 12 ranges, 98 MB received, heap **17.7 MB** |
 | Steady window at 1,063 s (≈5.1 GB) | 7.67 s advanced, **0 resyncs**, 30.3 MB, heap **17.6 MB** |
 | Host seek → 1,000 s (≈4.86 GB) | host landed 1,001.5 s, viewer followed, 8 resyncs, drift peak **1,359 ms** |
