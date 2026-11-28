@@ -77,7 +77,7 @@ service and asserts what PLAN §8 promises, so it needs no account, no deploymen
 
 ```sh
 npm run room                                              # terminal 1
-node scripts/evidence/08-room-service.mjs                 # terminal 2 — 23 assertions, exit 0 or 1
+node scripts/evidence/08-room-service.mjs                 # terminal 2 — 25 assertions, exit 0 or 1
 CINEDEN_ROOM=https://<deployed-origin> node scripts/evidence/08-room-service.mjs   # once deployed
 ```
 
@@ -97,7 +97,7 @@ no sockets deletes its own storage on the next alarm (§8.4).
   picks, and the disk side is `tail -c +<offset + 1> file | head -c 100000 | sha256sum`.
 - **Checked:** the companion's path prompt, its argument route and the drain-ceiling figures are
   re-verified by their own notes in §28.13 and §28.17.
-- **Checked:** `08-room-service.mjs` passed **23/23** against `npm run room` on 2026-11-28; §28.19
+- **Checked:** `08-room-service.mjs` passed **25/25** against `npm run room` on 2026-11-28; §28.19
   lists what each assertion covers and what it does not.
 - **Not checked here:** the snippets were not re-run end to end while this folder was written — a
   full pass is ~20 minutes per tab for §28.14, and the three-tab runs need a person driving tabs.

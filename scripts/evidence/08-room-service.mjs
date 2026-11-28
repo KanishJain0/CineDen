@@ -162,11 +162,20 @@ async function main() {
   const ice = await host.next(byType('ice'))
   check('an ICE candidate is relayed to the room', ice?.candidate?.candidate?.startsWith('candidate:1'), JSON.stringify(ice))
 
-  // §9.2: a probe is answered by the host without seating the prober.
+  // §9.2: a probe is answered by the room, and the prober is not seated.
   const prober = open('viewer', 'Probe', 'probe-1')
   await prober.ready
   prober.send({ t: 'probe', id: 'probe-1' })
-  check('a probe reaches the seated host', Boolean(await host.next(byType('probe'))))
+  const here = await prober.next(byType('here'))
+  check('a probe is answered with the host', here?.role === 'host' && here?.name === 'Alex', JSON.stringify(here))
+  check('a probe is not seated', (await prober.next(byType('welcome'), 400)) === null)
+
+  // An unseated socket must not hear the room: the fourth person above kept a
+  // socket open after being refused, and a refused guest reading the chat is a
+  // leak, not a membership question.
+  host.send({ t: 'chat', id: 'z', from: 'Alex', at: 0, text: 'private', sentAt: 0 })
+  await sleep(300)
+  check('an unseated socket hears no chat', prober.received.every((message) => message.t !== 'chat') && fourth.received.every((message) => message.t !== 'chat'))
 
   // A seat given back is a seat free (§8.4, §15.4).
   sam.send({ t: 'bye', id: 'viewer-1', name: 'Sam', role: 'viewer' })
