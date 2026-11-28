@@ -1073,17 +1073,24 @@ machine. ffmpeg 9.1 (winget, full build) generated one: `big-1080p-4gb.mp4`, 20 
 non-fragmented MP4 with `ftyp`, `moov` at offset 36 (`-movflags +faststart`) and **`co64`** in both
 sample tables, no `stco`.
 
-This is the re-encode described in §28.18, and the witness check below was taken on it. The other
-rows are the original encode's: they measure the element and the network, not which frames encode
-the bytes.
+This is the re-encode described in §28.18, and **every row below was taken on it**: the witness
+table from the page's own `Range` fetches, the timings from five fresh elements per row.
 
 | Check | Result |
 |---|---|
 | Witness ranges, SHA-256 from disk vs the bytes the page received | **3/3 match** (offsets and hashes below) |
 | Unsatisfiable range | **416** with `bytes */5423803397` |
-| First frame / `canplay` | **152 ms / 152 ms** (previous encode, not re-taken) |
-| Seek to 300 s / 600 s / 900 s | landed exactly, **469 / 418 / 415 ms** (same) |
+| First frame / `canplay` | **119 ms / 119 ms** (median of 5, 97–150 ms; metadata at 45 ms) |
+| Seek to 300 s / 600 s / 900 s | landed exactly, **380 / 215 / 281 ms** (median of 5) |
 | Console errors | none |
+
+How the timings were taken, because it changes what they mean: a bare `<video preload="auto">` on
+the dev origin, `src` pointed at the companion's range endpoint, `performance.now()` from `src`
+assignment to `loadeddata`/`canplay` and from `currentTime` assignment to `seeked`. Five elements
+per row, medians reported; the spread is real and worth reading before quoting a number — `canplay`
+97–150 ms, 300 s 277–435 ms, 600 s 139–249 ms, 900 s 166–342 ms. That is "about a third of a
+second", not a stable figure, and each element benefits from the OS file cache the last one warmed.
+The app's own player component was not exercised in this re-take.
 
 The three witnesses are the ones the companion picks itself — the start, the middle, and 1 MiB
 before the end — 100,000 bytes each, fetched by the page from the dev origin
@@ -1398,9 +1405,8 @@ Which entries care:
 - **§28.7 has been re-taken on this file and no longer carries a caveat.** Its witnesses are now
   `0`, `2,711,901,698` and `5,422,754,821` — start, middle, and 1 MiB before the end, as the
   companion chooses them — and all three hash identically from disk and from the page, with the
-  416 answering `bytes */5423803397`. Its timing rows are still the previous encode's and are
-  marked as such in the table, because they measure the element and the network rather than which
-  frames encode the bytes.
+  416 answering `bytes */5423803397`. Its timing rows were re-taken on this file too, and §28.7 now
+  records the method and the spread alongside the medians.
 - **§28.8 is unaffected.** Its 12 and 95 ranges, 746 MB, 0.90 s, 878 ms and 17.7 MB heap depend
   on the file being past 4 GiB and ~38 Mbit/s, not on which frames encode the bytes.
 - **§28.14 stands as it is, which was not a given.** The run divided decoded bytes by the
