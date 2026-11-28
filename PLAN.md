@@ -986,6 +986,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
+| Deployed site | none | Nothing is deployed: no `wrangler` configuration, no account resources, no site URL in this repository or its history. §22.1's "HTTPS page on the real site" condition and every Private Network Access question depend on one, so that half of §28.7 stays open until a deployment exists |
 | Cloudflare account | free plan confirmed | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. No account resources created yet; the Room object is deployed in M1 |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
 | Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). `big-1080p-4gb.mp4` has since been regenerated — 5,423,803,397 bytes, SHA-256 `03b2b9ba…c8fa3f4` — and is not the byte-identical file these runs used (§28.18). Still no 20 GB file, so throughput at that size is untested |
@@ -1091,6 +1092,21 @@ per row, medians reported; the spread is real and worth reading before quoting a
 97–150 ms, 300 s 277–435 ms, 600 s 139–249 ms, 900 s 166–342 ms. That is "about a third of a
 second", not a stable figure, and each element benefits from the OS file cache the last one warmed.
 The app's own player component was not exercised in this re-take.
+
+**Not measured: the HTTPS origin.** §22.1's first pass condition is "an HTTPS page **on the real
+site** reads byte ranges from `127.0.0.1`". Every figure above was taken from
+`http://127.0.0.1:5173`, where the page and the companion are both in the `local` address space, so
+Chrome sends no Private Network Access preflight and no `Origin` the companion could refuse — the
+half of this test that can only fail in production is the half not exercised. No site is deployed
+anywhere (§27), and the origin the original run used was a preview of the UI design that is not part
+of this repository, so this stays open.
+
+What the companion does, by reading it rather than by measuring it: it echoes
+`Access-Control-Allow-Origin` only for the `-site` origin it was started with (plus any loopback dev
+port), answers the `Range`/`GET` preflight, exposes `content-range`, `content-length` and
+`accept-ranges`, and answers an `Access-Control-Request-Private-Network` preflight with
+`Access-Control-Allow-Private-Network: true`. Whether Chrome accepts that from a public `https://`
+origin is precisely what this row cannot answer.
 
 The three witnesses are the ones the companion picks itself — the start, the middle, and 1 MiB
 before the end — 100,000 bytes each, fetched by the page from the dev origin
