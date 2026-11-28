@@ -158,6 +158,18 @@ export function NewRoom() {
             its window (or drop the file onto the app), press Enter, then open the link it prints.
           </DialogDescription>
           <p className="font-mono text-xs text-muted-foreground">cineden-companion.exe "D:\Movies\movie.mkv"</p>
+          <p className="text-xs text-muted-foreground">
+            Newer builds are on the{' '}
+            <a
+              className="underline underline-offset-2 hover:text-foreground"
+              href="https://github.com/KanishJain0/CineDen/releases"
+              target="_blank"
+              rel="noreferrer"
+            >
+              releases page
+            </a>
+            .
+          </p>
         </DialogContent>
       </Dialog>
     </CenteredPage>

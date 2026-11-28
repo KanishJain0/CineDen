@@ -74,8 +74,10 @@ worst offset, in ms, positive meaning the viewer is behind the host.
   AAC-LC 48 kHz mono 128 kbit/s, `ftyp` then `moov` at offset 36). A full-length encode settles
   near 36–38 Mbit/s, so the file lands within a few percent of the original's 5,707,866,905 bytes
   rather than byte-identically — see §28.18; `co64` appears on its own once the file passes 4 GiB.
-- **Known mismatch:** the sample on this machine is now a re-encode, so §28.7's witness offsets
-  and hashes no longer describe it. Re-take them if that row is quoted again (§28.18).
+- **Sample drift:** the file on this machine is a re-encode (§28.18), not the one the older §28
+  rows read. §28.7 was re-taken against it. If you regenerate the file again, §28.7's offsets and
+  hashes have to be re-taken too — `ranges :` on the companion's startup line prints the three it
+  picks, and the disk side is `tail -c +<offset + 1> file | head -c 100000 | sha256sum`.
 - **Checked:** the companion's path prompt, its argument route and the drain-ceiling figures are
   re-verified by their own notes in §28.13 and §28.17.
 - **Not checked here:** the snippets were not re-run end to end while this folder was written — a

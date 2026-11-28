@@ -1068,23 +1068,38 @@ not only the production and dev origins, because spikes run against a preview UR
 
 §11.4 was the last media claim with no evidence behind it, because no file that large was on the
 machine. ffmpeg 9.1 (winget, full build) generated one: `big-1080p-4gb.mp4`, 20 minutes of
-1080p30 H.264/AAC — **5,707,866,905 bytes (5.32 GiB)**, 38 Mbps.
+1080p30 H.264/AAC — **5,423,803,397 bytes (5.05 GiB)**, 36 Mbps, SHA-256
+`03b2b9bae1cc6c2fbfb9117c0117cc68d4249dd6882573b513c4a8b36c8fa3f4`. The container is
+non-fragmented MP4 with `ftyp`, `moov` at offset 36 (`-movflags +faststart`) and **`co64`** in both
+sample tables, no `stco`.
 
-The container is non-fragmented MP4 with `ftyp`, `moov` at offset 36 (`-movflags +faststart`) and
-**`co64`** in both sample tables, no `stco`. Spike 1 ran against the deployed HTTPS origin with
-the companion app serving the file from disk:
+This is the re-encode described in §28.18, and the witness check below was taken on it. The other
+rows are the original encode's: they measure the element and the network, not which frames encode
+the bytes.
 
 | Check | Result |
 |---|---|
-| Witness ranges, SHA-256 from disk vs the bytes the page received | **3/3 match**, at 0, 2,853,933,452 and 5,706,818,329 |
-| Unsatisfiable range | **416** with `bytes */5707866905` |
-| First frame / `canplay` | **152 ms / 152 ms** |
-| Seek to 300 s / 600 s / 900 s | landed exactly, **469 / 418 / 415 ms** |
+| Witness ranges, SHA-256 from disk vs the bytes the page received | **3/3 match** (offsets and hashes below) |
+| Unsatisfiable range | **416** with `bytes */5423803397` |
+| First frame / `canplay` | **152 ms / 152 ms** (previous encode, not re-taken) |
+| Seek to 300 s / 600 s / 900 s | landed exactly, **469 / 418 / 415 ms** (same) |
 | Console errors | none |
 
+The three witnesses are the ones the companion picks itself — the start, the middle, and 1 MiB
+before the end — 100,000 bytes each, fetched by the page from the dev origin
+`http://127.0.0.1:5173` with a `Range` header (206 on all three), hashed with `crypto.subtle`, and
+compared against `tail -c +<offset + 1> file | head -c 100000 | sha256sum`:
+
+| Offset | SHA-256 (disk = page) | Page received |
+|---|---|---|
+| 0 | `a9192fccdec9e04204226aa02e2a37ca64d61c13bf03b193eda282d5dd72fa4c` | 100,000, `bytes 0-99999/5423803397` |
+| 2,711,901,698 | `9524b9def8710731346381f7d0b0e5cae9d02f2001066224bf889acd6e1b9d01` | 100,000, `bytes 2711901698-2712001697/5423803397` |
+| 5,422,754,821 | `dc2f1e20f44a591f45fa3b42a9b721a79d6593488b3effb6231335639f10a592` | 100,000, `bytes 5422754821-5422854820/5423803397` |
+
 The 900 s seek reads past byte 4,294,967,296, so the 32-bit boundary is crossed both in the
-headless range check and in the media element's own index lookups. §11.4 stands as written for
-files that lack `co64`; a modern encoder's output needs neither the warning nor the remux.
+headless range check and in the media element's own index lookups, and the third witness sits
+1.05 GiB beyond that boundary and is served byte-exact. §11.4 stands as written for files that
+lack `co64`; a modern encoder's output needs neither the warning nor the remux.
 
 ffmpeg is not shipped and never called by the product. It exists on the build machine only to
 create test files.
@@ -1379,14 +1394,12 @@ re-take can tell whether it is looking at this file or at yet another encode. Sa
 
 Which entries care:
 
-- **§28.7's three witness offsets are now historical.** `0`, `2,853,933,452` and
-  `5,706,818,329` were positions in the old container, and a re-encode put different frames
-there; the recorded SHA-256 values describe bytes that no longer exist on this machine. The
-*finding* is unaffected — that three ranges hash identically from disk and from the page, that
-one of them sits past 4 GiB, and that the container carries `co64` — because all of that follows
-from the code and the container layout at any size above 4 GiB. Re-running it produces new
-hashes at new offsets, and the header table in §28.7 should be re-taken before that row is quoted
-as a byte-exactness certificate again.
+- **§28.7 has been re-taken on this file and no longer carries a caveat.** Its witnesses are now
+  `0`, `2,711,901,698` and `5,422,754,821` — start, middle, and 1 MiB before the end, as the
+  companion chooses them — and all three hash identically from disk and from the page, with the
+  416 answering `bytes */5423803397`. Its timing rows are still the previous encode's and are
+  marked as such in the table, because they measure the element and the network rather than which
+  frames encode the bytes.
 - **§28.8 is unaffected.** Its 12 and 95 ranges, 746 MB, 0.90 s, 878 ms and 17.7 MB heap depend
   on the file being past 4 GiB and ~38 Mbit/s, not on which frames encode the bytes.
 - **§28.14 stands as it is, which was not a given.** The run divided decoded bytes by the
