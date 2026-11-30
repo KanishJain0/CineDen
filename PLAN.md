@@ -1628,9 +1628,10 @@ So the test does the offline part for real and then lets the socket die the way 
 offline, the room service stops under it. The offline tab showed the indicator **5.1 s** later; while
 the service was still down, coming back online did not clear it; once the service answered, the
 indicator went **10.1 s** after the tab came back and the same document was in the room chat again,
-without a reload. Two things follow for M1: the indicator is per tab, as it should be, and a tab
-whose network merely vanishes without its socket closing is not detected — no watchdog exists, and
-none is claimed here. Killing the service on both tabs (the earlier pass) is what covers detection.
+without a reload. Two things follow for M1: the indicator is per tab, as it should be, and a tab whose network merely
+vanishes without its socket closing was not detected by these runs — the liveness watchdog that now
+covers that case is measured below. Killing the service on both tabs (the earlier pass) is what
+covers detection here.
 
 A socket that opens and then drops reports `connecting` while it retries, and only after 5 s without
 a successful handshake (`LOST_MS`) does it report `unreachable`; the retry itself is every second in
@@ -1666,9 +1667,8 @@ reports as `MEDIA_ERR_NETWORK`. Three defects, none of them in the network:
 Measured after the fixes: `09-two-windows.mjs` **22/22** twice (38 samples over 19.83 s, drift median
 **-22 ms**, worst **305 ms**; then median **-77 ms**, worst **86 ms** over 19.70 s of playback), and
 `10-reconnect.mjs` **28/28** three times, with no `rangeErr` in the trace and the movie surviving
-both the service stop and the offline tab. The retry path itself
-was not exercised after the fix — no range failed in those runs — so it is covered by reading, not by
-measurement.
+both the service stop and the offline tab. The retry path itself was not exercised in those runs — no range failed — so it is measured below,
+with a failure forced from the harness.
 
 **Three more defects the same reading pass turned up**, all fixed:
 
@@ -1686,6 +1686,73 @@ measurement.
   navigation that misses the assets now falls back to `index.html`; a script or image still 404s.
   Checked on the preview: `/join/ABCDEF` and `/room/ABCDEF` answer 200 with the app, `/assets/nope.js`
   still 404s.
+
+**The retry, measured rather than read.** `09-two-windows.mjs` now fails one bulk frame mid-movie,
+and no product code carries a test hook: the harness replaces `RTCDataChannel.prototype.send` in the
+host page through the DevTools protocol, so the first frame of a `bulk` range throws in the place
+§28.13's ceiling throws, the host's own `serveRange` catches it, and everything after that is the
+product. Three runs on 2026-11-30 passed **27/27**, the last of them after the cancelled-range change
+below:
+
+- host and viewer traced the same failure in the same millisecond —
+  `host: range 3 failed: Error: forced range failure (evidence)` and
+  `viewer: range 3 retry 1 from 8470528`;
+- the viewer asked for the range again from byte **8,470,528** — a non-zero offset in the file, so
+  the stream continued rather than restarting — with `v.error` `null` and `readyState` 4 throughout;
+- the playhead crossed the fault and kept moving: 19.66 s of movie over 19.66 s of wall clock in
+  that run, drift median **-66 ms**, worst **155 ms** (earlier runs: **-52 ms** / **232 ms** and
+  **-20 ms** / **36 ms**, resuming at 17,072,128 and 11,272,192 — the offset is wherever the element
+  was reading when the fault landed, which is the point);
+- the fault is asserted to fire exactly once, so the rest of the run is the product's normal path.
+
+What it does not prove: that the resumed bytes are byte-exact. The element is the evidence — a
+duplicated or skipped byte in an H.264 stream breaks demuxing rather than passing quietly — and a
+range that reaches `rangeEnd` is still only read in the engine, not measured. One run of the same
+script (the one before the last) missed only its startup `readyState` row: the viewer was still
+0.77 s behind the host after its start seek and dipped while it refilled. That is startup, not the
+retry — the immediate re-run passed with a 155 ms worst drift — but it is a flake in the harness
+worth knowing about.
+
+**A socket that goes silent, and the watchdog that names it.** A dropped connection gives the page a
+`close`; a network that vanishes, or a middlebox that drops the flow, gives it nothing at all: the
+socket stays `OPEN` and silent, and nothing above it can tell that from a room where nobody is
+talking. That was the gap this section recorded, and it is now closed in three pieces:
+
+- `RoomPing`/`RoomPong` live in `packages/protocol/src/room.ts`, and `Room` answers a `ping` itself
+  (`workers/room/src/room.ts`) — before the socket holds a seat, so a prober or a refused fourth
+  person can ask too, and a `pong` says nothing about the room;
+- `bus.ts` remembers the time of the last frame of any kind and, on a 1 s tick, sends a `ping` after
+  **4 s** of quiet and gives up after **12 s** (`PING_MS`, `SILENCE_MS`): it reports `unreachable`
+  and closes the socket. Closing is the point — nothing can be sent on a silent socket and nothing
+  can come back on it — so the existing one-second retry is what recovers it. A `pong` is answered
+  and filtered out before the pages see it;
+- a hidden tab is not a silent one: Chromium throttles its timers but still delivers socket
+  messages, and a delivered frame updates the clock the throttled tick reads.
+
+`scripts/evidence/11-silent-socket.mjs`, **17/17** on 2026-11-30, produces the silence honestly: the
+service listens on 8788 behind a TCP proxy on 8787, and the proxy's `hold` pauses both directions of
+the open connections without closing either end, so no FIN reaches the page and its socket stays
+`OPEN`. Measured with host and viewer in the player:
+
+- the player's pill appeared **11.0 s** after the hold — the 12 s silence window less the second
+  since the last frame — on both windows, with nothing closed to trigger it;
+- the movie kept playing through it, 1.9 s → 13.0 s of playhead with `v.error` `null`, and neither
+  page reloaded or said the room had ended: the picture is peer to peer and does not depend on the
+  room socket;
+- releasing the proxy cleared the pill in **1.1 s**, the viewer was seated again in the same
+  document, chat went both ways over the recovered socket, and the movie never stopped.
+
+The limit is the network: the silence is real at the TCP level, but it is a paused relay on loopback,
+not Wi-Fi loss between two machines, and the seat comeback is the same rebuild from `hello`s that
+`10-reconnect.mjs` already measures.
+
+**A cancelled range is not a failed one.** The silent-socket run's trace also showed
+`host: range 1 failed: Error: bulk channel did not drain in 5s` at startup, for a range the viewer's
+element had already abandoned (`viewer: rangeErr` with no retry line, because its Service Worker had
+cancelled it). The 5 s ceiling cannot see a cancel — the channel stops draining precisely because
+nobody wants the bytes — so `serveRange` now tells the two apart: a `catch` that finds the id in
+`peer.cancelled` returns quietly instead of tracing a failure and sending `rangeErr`. The wait
+itself still runs out its five seconds, but the range is abandoned either way.
 
 **Three windows of the product over the socket**, on `http://127.0.0.1:5173` with the room service
 on `127.0.0.1:8787`: a room created from `/new` (`Q4NV9A`), a second tab joined from `/join/Q4NV9A`,
@@ -1708,7 +1775,10 @@ deployed site can create rooms and chat, but its movie still comes from the comp
 `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` and republished, and the two-window
 movie above played through it. What M1 still owes is §22.2 over a real network — two machines, a
 real broadband path, and the companion on the host's own computer — which is the same pass that
-would exercise reconnect. `wrangler` and `@cloudflare/workers-types` are root dev dependencies only;
+would exercise reconnect. The deployed Worker does not answer `ping` yet, so a client built from this
+tree would report it unreachable every 12 s against that origin; redeploying it
+(`npm run deploy --workspace @cineden/room`) is the one step that has to happen with a rebuilt site.
+`wrangler` and `@cloudflare/workers-types` are root dev dependencies only;
 neither reaches the site's bundle or the companion app.
 
 Owner-authorised on 2026-11-28 as part of closing M0 and starting M1; the naming rule in §26.1 and

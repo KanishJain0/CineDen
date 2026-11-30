@@ -201,8 +201,15 @@ export function createHost(
       publish()
       sendCtrl(peer, { t: 'rangeEnd', id, ok: true })
     } catch (error) {
+      // A viewer that cancelled this range is why it stopped draining, and why
+      // its channel may have closed: nobody wants the bytes any more, so this
+      // is not a failure and there is nobody waiting for the answer. Sending
+      // `rangeErr` would only make the viewer ask again for what it abandoned.
+      if (peer.cancelled.delete(id)) {
+        trace(`host: range ${id} cancelled`)
+        return
+      }
       trace(`host: range ${id} failed: ${describe(error)}`)
-      peer.cancelled.delete(id)
       status.lastError = describe(error)
       publish()
       sendCtrl(peer, { t: 'rangeErr', id, reason: describe(error) })

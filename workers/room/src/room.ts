@@ -120,6 +120,12 @@ export class Room {
       case 'hello':
         this.hello(socket, session, code, message)
         return
+      case 'ping':
+        // Answered before any seat exists: a prober or a refused guest still
+        // needs to know the service is there, and a `pong` tells it nothing
+        // about the room. The page's liveness watchdog is what asks (§28.19).
+        this.send(socket, { t: 'pong', at: number(message.at) })
+        return
       case 'bye':
         this.bye(socket, session, message)
         return

@@ -156,6 +156,44 @@ async function main() {
       `readyState ${samples.at(-1)?.viewer.rs}`,
     )
 
+    // §28.19's range retry, forced: one bulk frame on the host fails mid-movie
+    // exactly the way §28.13's drain ceiling did, and the viewer has to pick the
+    // range up from the byte it stopped at instead of losing its stream. The
+    // fault is injected from the test, not left in the engine.
+    const faultAt = await viewer.evaluate('(() => { const v = document.querySelector("video"); return v ? v.currentTime : 0 })()')
+    const armed = await host.evaluate(`(() => {
+      const send = RTCDataChannel.prototype.send
+      window.__cinedenFault = { armed: 1, hit: false }
+      RTCDataChannel.prototype.send = function (data) {
+        if (this.label === 'bulk' && window.__cinedenFault.armed > 0) {
+          window.__cinedenFault.armed -= 1
+          window.__cinedenFault.hit = true
+          throw new Error('forced range failure (evidence)')
+        }
+        return send.call(this, data)
+      }
+      return 'armed'
+    })()`)
+    check('a bulk frame is made to fail mid-playback', armed === 'armed', String(armed))
+    const hostFailed = await host.until('(window.__cinedenTrace ?? []).some((line) => line.includes("forced range failure"))', 15_000)
+    check('the host abandons the range instead of hanging on it', hostFailed === true)
+    const retried = await viewer.until(
+      '(window.__cinedenTrace ?? []).find((line) => /range \\d+ retry 1 from \\d+/.test(line)) ?? null',
+      15_000,
+    )
+    const resumedFrom = typeof retried === 'string' ? Number(/from (\d+)/.exec(retried)?.[1] ?? -1) : -1
+    check('the viewer retries the same range from where it stopped', resumedFrom > 0, String(retried ?? 'no retry line'))
+    const recovered = await viewer.until(
+      `(() => { const v = document.querySelector("video"); return v && v.error === null && v.readyState >= 2 && v.currentTime > ${(faultAt + 2).toFixed(2)} })()`,
+      25_000,
+    )
+    check('the movie plays on through the retry', recovered === true, `was at ${faultAt.toFixed(2)} s`)
+    const faultState = await host.evaluate('window.__cinedenFault ?? null')
+    check('the fault fires exactly once', faultState?.armed === 0 && faultState?.hit === true, JSON.stringify(faultState))
+    const faultTrace = await host.evaluate('(window.__cinedenTrace ?? []).filter((line) => line.includes("forced range failure"))')
+    console.log(`\nfault    host: ${faultTrace?.join(' | ') ?? ''}`)
+    console.log(`fault    viewer: ${retried ?? ''}\n`)
+
     // §8.1's chat, over the same socket the movie's signalling rides.
     const message = `two windows, one movie (${Date.now().toString(36)})`
     const typed = await viewer.setField('textarea[placeholder="Add your commentary…"]', message)

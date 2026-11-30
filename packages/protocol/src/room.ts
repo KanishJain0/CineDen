@@ -27,6 +27,8 @@ export type EndReason = 'host-left' | 'movie-ended' | 'left'
 /** Everything a page says to the other pages in its room. */
 export type RoomEvent =
   | { t: 'hello'; id: string; name: string; role: Role; file: RoomFile | null }
+  /** Liveness; answered on the same socket, whether or not it holds a seat. */
+  | RoomPing
   /** Asks whether a host is here, without taking a seat in the room. */
   | { t: 'probe'; id: string }
   | { t: 'here'; id: string; name: string; role: Role }
@@ -54,8 +56,20 @@ export type Welcome = {
   protocol: number
 }
 
+/**
+ * Liveness, asked by a page and answered by the room itself.
+ *
+ * The room is otherwise silent until somebody speaks, so a page cannot tell a
+ * quiet room from a socket that no longer carries anything — a network that
+ * vanished leaves no FIN to report. `ping` costs one frame and `pong` comes back
+ * on the same socket; nothing about the room's state is involved, so an unseated
+ * socket (a prober, a refused fourth person) can ask it too.
+ */
+export type RoomPing = { t: 'ping'; at: number }
+export type RoomPong = { t: 'pong'; at: number }
+
 /** What arrives on a socket: the room's own events, or its answer to a join. */
-export type RoomMessage = RoomEvent | Welcome
+export type RoomMessage = RoomEvent | Welcome | RoomPong
 
 export const ROOM_PATH = '/ws'
 
