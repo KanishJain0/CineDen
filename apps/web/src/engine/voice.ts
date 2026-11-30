@@ -1,0 +1,375 @@
+/**
+ * M2 voice (PLAN §14.1): speech rides its own peer connection, one per pair, so
+ * a saturated movie channel can never delay a sentence. Push-to-talk is the
+ * default — the microphone is not opened until somebody holds the key, and it
+ * is closed again the moment they let go.
+ *
+ * Signalling is the room socket the file transport already uses, tagged `voice`
+ * so neither handshake mistakes the other's SDP. The host offers to each viewer
+ * when that viewer's `join` arrives; the viewer answers. The connection carries
+ * one Opus track in each direction and nothing else.
+ */
+import { ICE_SERVERS } from '@cineden/protocol'
+import { describe } from './loopback'
+import { HOST_ID, openSignal, seatId, type PeerId } from './signal'
+import { trace } from '@/lib/trace'
+
+export type VoiceState = 'off' | 'ready' | 'talking' | 'blocked'
+
+export type VoiceStatus = {
+  /** `off` until a mic is open, `ready` when one is waiting, `talking` while held. */
+  state: VoiceState
+  /** Remote tabs whose voice connection is up. */
+  connected: number
+  /** Loudest inbound level in the last sample, 0–1. */
+  inbound: number
+  error: string | null
+}
+
+export type Voice = {
+  /** Push-to-talk: `true` while the key or button is held. */
+  hold(on: boolean): void
+  stop(): void
+}
+
+/** §14.1's constraints: the browser's own cleanup, one channel, nothing else. */
+const MIC_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  channelCount: 1,
+}
+
+/** §14.1: 24–32 kbps mono. Opus at 32 kbps is transparent for speech. */
+const MAX_BITRATE = 32_000
+
+/** How often the inbound level is sampled, for the button and for evidence. */
+const LEVEL_MS = 1000
+/**
+ * A viewer asks to be offered voice this often until it has a connection. The
+ * host offers once per `join`, and a frame lost in that first moment would
+ * otherwise leave a room with no talking in it for the whole movie.
+ */
+const ASK_MS = 3000
+/** A failed offer is not retried before this, and a pending one is left alone. */
+const OFFER_RETRY_MS = 8000
+
+const MIC_BLOCKED = 'The microphone is blocked. Allow it in the browser, then hold V again.'
+
+type Peer = {
+  id: PeerId
+  pc: RTCPeerConnection
+  sender: RTCRtpSender | null
+  /** The element this peer's voice plays through; reused across reconnects. */
+  audio: HTMLAudioElement | null
+  /** When the host last offered to this seat, for the retry window. */
+  offeredAt: number
+  /**
+   * Candidates that arrived before the remote description did. Gathering starts
+   * the instant the local description is set, so the first candidate can reach
+   * the other side ahead of the offer; dropping it left a connection that sat in
+   * `connecting` until the retry replaced it (§28.20).
+   */
+  pending: RTCIceCandidateInit[]
+}
+
+export function createVoice(
+  { room, role }: { room: string | null; role: 'host' | 'viewer' },
+  onStatus: (status: VoiceStatus) => void,
+): Voice {
+  const status: VoiceStatus = { state: 'off', connected: 0, inbound: 0, error: null }
+  const peers = new Map<PeerId, Peer>()
+  /** Voice playback elements, one per peer id, across reconnects. */
+  const elements = new Map<PeerId, HTMLAudioElement>()
+  /** The one mic track this tab holds; every peer's sender points at it. */
+  let mic: MediaStreamTrack | null = null
+  /** Set while the key is held, so a slow permission prompt still ends muted. */
+  let holding = false
+  let stopped = false
+  const me = seatId()
+
+  const publish = () => {
+    // Evidence reads this, exactly as it reads `__cinedenTrace` (§22.4).
+    ;(window as unknown as { __cinedenVoice?: VoiceStatus }).__cinedenVoice = { ...status }
+    onStatus({ ...status })
+  }
+
+  const countConnected = () => {
+    let count = 0
+    for (const peer of peers.values()) if (peer.pc.connectionState === 'connected') count += 1
+    status.connected = count
+  }
+
+  /** Close a connection but keep its audio element: a new one may not autoplay. */
+  function closePeer(id: PeerId) {
+    const peer = peers.get(id)
+    if (!peer) return
+    peers.delete(id)
+    peer.pc.onicecandidate = null
+    peer.pc.ontrack = null
+    peer.pc.onconnectionstatechange = null
+    try {
+      peer.pc.close()
+    } catch {
+      // A closed connection throws on the way back in; it is gone either way.
+    }
+    countConnected()
+    publish()
+  }
+
+  /** One element per peer, kept for the tab's lifetime: a rebuilt connection reuses it. */
+  function element(id: PeerId): HTMLAudioElement {
+    const existing = elements.get(id)
+    if (existing) return existing
+    const audio = new Audio()
+    audio.autoplay = true
+    audio.dataset.cinedenVoice = 'true'
+    audio.style.display = 'none'
+    document.body.appendChild(audio)
+    elements.set(id, audio)
+    return audio
+  }
+
+  function attachRemote(peer: Peer, track: MediaStreamTrack) {
+    if (stopped) return
+    const audio = peer.audio ?? new Audio()
+    audio.autoplay = true
+    audio.srcObject = new MediaStream([track])
+    if (!peer.audio) {
+      audio.style.display = 'none'
+      document.body.appendChild(audio)
+      peer.audio = audio
+    }
+    void audio.play().catch(() => trace('voice: remote audio is waiting for a click'))
+    trace('voice: remote track')
+  }
+
+  /** §14.1: a cap on the send, so two talkers cannot eat the movie's headroom. */
+  async function tune(sender: RTCRtpSender | null) {
+    if (!sender) return
+    try {
+      const parameters = sender.getParameters()
+      const encoding = parameters.encodings[0] ?? {}
+      encoding.maxBitrate = MAX_BITRATE
+      parameters.encodings = [encoding, ...parameters.encodings.slice(1)]
+      await sender.setParameters(parameters)
+    } catch {
+      // An encoder that refuses the cap still sends voice; this is not fatal.
+    }
+  }
+
+  /** Hold a candidate until there is a remote description to add it to. */
+  async function addIce(peer: Peer, candidate: RTCIceCandidateInit) {
+    if (!peer.pc.remoteDescription) {
+      peer.pending.push(candidate)
+      return
+    }
+    await peer.pc.addIceCandidate(candidate).catch(() => undefined)
+  }
+
+  async function flushIce(peer: Peer) {
+    for (const candidate of peer.pending.splice(0)) {
+      await peer.pc.addIceCandidate(candidate).catch(() => undefined)
+    }
+  }
+
+  function wireCandidates(peer: Peer, from: PeerId) {
+    peer.pc.onicecandidate = (event) => {
+      if (!event.candidate) return
+      signal.send({ t: 'ice', from, candidate: event.candidate.toJSON(), tag: 'voice' })
+    }
+    peer.pc.ontrack = (event) => attachRemote(peer, event.track)
+    peer.pc.onconnectionstatechange = () => {
+      trace(`voice: ${peer.id} ${peer.pc.connectionState}`)
+      if (peer.pc.connectionState === 'failed' || peer.pc.connectionState === 'closed') {
+        closePeer(peer.id)
+        // A viewer whose connection died asks again, and the host re-offers.
+        if (role === 'viewer') signal.send({ t: 'join', id: me, tag: 'voice' })
+        return
+      }
+      countConnected()
+      publish()
+    }
+  }
+
+  /** Host: one offer per viewer seat, as soon as that seat says it is here. */
+  async function offerTo(id: PeerId) {
+    const existing = peers.get(id)
+    if (existing) {
+      const state = existing.pc.connectionState
+      const pending = state !== 'failed' && state !== 'closed' && Date.now() - existing.offeredAt < OFFER_RETRY_MS
+      if (state === 'connected' || pending) return
+    }
+    closePeer(id)
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    // The transceiver is created before the offer, so a mic that arrives later
+    // is attached with `replaceTrack` and needs no second negotiation.
+    const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv' })
+    const peer: Peer = { id, pc, sender: transceiver.sender, audio: element(id), offeredAt: Date.now(), pending: [] }
+    peers.set(id, peer)
+    wireCandidates(peer, HOST_ID)
+    if (mic) await peer.sender?.replaceTrack(mic).catch(() => undefined)
+    await tune(peer.sender)
+    const offer = await pc.createOffer()
+    await pc.setLocalDescription(offer)
+    signal.send({ t: 'offer', to: id, sdp: offer.sdp ?? '', tag: 'voice' })
+    trace(`voice: offer to ${id.slice(0, 8)}`)
+  }
+
+  /** Viewer: answer the host's voice offer, and offer its own mic back. */
+  async function acceptOffer(sdp: string) {
+    closePeer(HOST_ID)
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const peer: Peer = { id: HOST_ID, pc, sender: null, audio: element(HOST_ID), offeredAt: Date.now(), pending: [] }
+    peers.set(HOST_ID, peer)
+    wireCandidates(peer, me)
+    await pc.setRemoteDescription({ type: 'offer', sdp })
+    await flushIce(peer)
+    const transceiver = pc.getTransceivers()[0]
+    if (transceiver) {
+      // The answerer starts recvonly; the offer was sendrecv, so this is legal
+      // without another offer and is what lets the viewer talk at all.
+      transceiver.direction = 'sendrecv'
+      peer.sender = transceiver.sender
+      if (mic) await peer.sender.replaceTrack(mic).catch(() => undefined)
+      await tune(peer.sender)
+    }
+    const answer = await pc.createAnswer()
+    await pc.setLocalDescription(answer)
+    signal.send({ t: 'answer', from: me, sdp: answer.sdp ?? '', tag: 'voice' })
+    trace('voice: answered the host')
+  }
+
+  const signal = openSignal((message) => {
+    void (async () => {
+      const tag = 'tag' in message ? message.tag : undefined
+      try {
+        if (role === 'host') {
+          if (message.t === 'join') await offerTo(message.id)
+          else if (message.t === 'answer' && tag === 'voice') {
+            const peer = peers.get(message.from)
+            if (peer && peer.pc.signalingState === 'have-local-offer') {
+              await peer.pc.setRemoteDescription({ type: 'answer', sdp: message.sdp })
+              await flushIce(peer)
+            }
+          } else if (message.t === 'ice' && tag === 'voice') {
+            const peer = peers.get(message.from)
+            if (peer) await addIce(peer, message.candidate)
+          }
+        } else {
+          if (message.t === 'offer' && tag === 'voice' && message.to === me) await acceptOffer(message.sdp)
+          else if (message.t === 'ice' && tag === 'voice' && message.from === HOST_ID) {
+            const peer = peers.get(HOST_ID)
+            if (peer) await addIce(peer, message.candidate)
+          }
+        }
+      } catch (error) {
+        trace(`voice: signal failed: ${describe(error)}`)
+      }
+    })()
+  }, room)
+
+  /** Opened on the first key press, never before: the prompt is the user's choice. */
+  async function ensureMic(): Promise<MediaStreamTrack> {
+    if (mic && mic.readyState === 'live') return mic
+    trace('voice: asking for the microphone')
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS })
+    const track = stream.getAudioTracks()[0]
+    if (!track) throw new Error('the microphone gave no audio track')
+    track.enabled = false
+    mic = track
+    trace('voice: microphone open')
+    for (const peer of peers.values()) await peer.sender?.replaceTrack(track).catch(() => undefined)
+    return track
+  }
+
+  async function hold(on: boolean) {
+    if (stopped) return
+    holding = on
+    if (!on) {
+      if (mic) mic.enabled = false
+      status.state = mic ? 'ready' : 'off'
+      status.error = null
+      publish()
+      return
+    }
+    try {
+      const track = await ensureMic()
+      // The key may have been released while the prompt was up.
+      track.enabled = holding
+      status.state = holding ? 'talking' : 'ready'
+      status.error = null
+    } catch (error) {
+      trace(`voice: microphone refused: ${describe(error)}`)
+      status.state = 'blocked'
+      status.error = MIC_BLOCKED
+      holding = false
+      if (mic) mic.enabled = false
+    }
+    publish()
+  }
+
+  async function sampleLevel() {
+    let level = 0
+    for (const peer of peers.values()) {
+      if (peer.pc.connectionState !== 'connected') continue
+      const report = await peer.pc.getStats().catch(() => null)
+      report?.forEach((entry) => {
+        const stat = entry as { type?: string; kind?: string; audioLevel?: number }
+        if (stat.type === 'inbound-rtp' && stat.kind === 'audio' && typeof stat.audioLevel === 'number') {
+          level = Math.max(level, stat.audioLevel)
+        }
+      })
+    }
+    status.inbound = Number(level.toFixed(4))
+    countConnected()
+    publish()
+  }
+
+  const levelTimer = window.setInterval(() => void sampleLevel(), LEVEL_MS)
+
+  let asks = 0
+  const ask = () => {
+    if (stopped || role !== 'viewer') return
+    const peer = peers.get(HOST_ID)
+    if (peer?.pc.connectionState === 'connected') {
+      window.clearInterval(askTimer)
+      return
+    }
+    if (asks >= 20) {
+      window.clearInterval(askTimer)
+      return
+    }
+    asks += 1
+    signal.send({ t: 'join', id: me, tag: 'voice' })
+  }
+  const askTimer = window.setInterval(ask, ASK_MS)
+  ask()
+
+  publish()
+
+  return {
+    hold(on: boolean) {
+      void hold(on)
+    },
+    stop() {
+      stopped = true
+      window.clearInterval(levelTimer)
+      window.clearInterval(askTimer)
+      for (const id of [...peers.keys()]) closePeer(id)
+      for (const audio of elements.values()) {
+        audio.srcObject = null
+        audio.remove()
+      }
+      elements.clear()
+      mic?.stop()
+      mic = null
+      signal.close()
+      status.state = 'off'
+      status.connected = 0
+      status.inbound = 0
+      status.error = null
+      publish()
+    },
+  }
+}

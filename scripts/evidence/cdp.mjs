@@ -29,8 +29,14 @@ export async function pairValue() {
   return match[1]
 }
 
-/** One Chrome window, and the DevTools connection into it. */
-export async function window(name, port, url, x, profileRoot) {
+/**
+ * One Chrome window, and the DevTools connection into it.
+ *
+ * `extraFlags` are for the measurement itself, not the product: a script that
+ * needs a microphone it does not have to ask a person for adds the fake capture
+ * device here (§22.4).
+ */
+export async function window(name, port, url, x, profileRoot, extraFlags = []) {
   const child = spawn(
     CHROME,
     [
@@ -49,6 +55,7 @@ export async function window(name, port, url, x, profileRoot) {
       // §28.4: the host starts the movie from a click, but the viewer starts
       // playing from a socket message, which no click authorises.
       '--autoplay-policy=no-user-gesture-required',
+      ...extraFlags,
       `--app=${url}`,
     ],
     { stdio: 'ignore' },

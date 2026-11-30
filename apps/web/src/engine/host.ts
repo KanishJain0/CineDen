@@ -114,6 +114,8 @@ export function createHost(
 
   const signal = openSignal((message) => {
     void (async () => {
+      // Voice has its own handshake on the same socket (§14.1).
+      if ('tag' in message && message.tag === 'voice') return
       try {
         if (message.t === 'join') {
           // A viewer that reloads arrives with a new id; one already connected

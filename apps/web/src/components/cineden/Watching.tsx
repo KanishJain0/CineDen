@@ -9,6 +9,8 @@ import {
   Send,
   RefreshCw,
   Film,
+  Mic,
+  MicOff,
   RotateCcw,
   RotateCw,
 } from 'lucide-react'
@@ -23,6 +25,7 @@ import { formatTime } from '@/lib/format'
 import { pairing } from '@/lib/pairing'
 import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
+import { createVoice, type Voice, type VoiceStatus } from '@/engine/voice'
 import type { ChatMessage, Member, RoomLink } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
 import { trace } from '@/lib/trace'
@@ -86,6 +89,7 @@ export function Watching({
 }: Props) {
   const video = useRef<HTMLVideoElement>(null)
   const engine = useRef<Host | Viewer | null>(null)
+  const voice = useRef<Voice | null>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
@@ -99,8 +103,22 @@ export function Watching({
   const [viewerStatus, setViewerStatus] = useState<ViewerStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [buffering, setBuffering] = useState(false)
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
   const [idle, setIdle] = useState(false)
   const seen = useRef(msgs.length)
+  const shownVoiceError = useRef<string | null>(null)
+
+  // §14.1: voice is its own connection and belongs to the screen, not to the
+  // file transport — a host whose companion has gone can still talk. It mounts
+  // first, so the host is listening for the viewer's join before it arrives.
+  useEffect(() => {
+    const channel = createVoice({ room: code, role: isHost ? 'host' : 'viewer' }, setVoiceStatus)
+    voice.current = channel
+    return () => {
+      channel.stop()
+      voice.current = null
+    }
+  }, [code, isHost])
 
   useEffect(() => {
     const element = video.current
@@ -188,13 +206,38 @@ export function Watching({
         toggle()
       } else if (event.key === 'ArrowRight') seek((element?.currentTime ?? 0) + (event.shiftKey ? 30 : 5))
       else if (event.key === 'ArrowLeft') seek((element?.currentTime ?? 0) - (event.shiftKey ? 30 : 5))
-      else if (event.key === 'm' || event.key === 'M') setMuted((current) => !current)
+      else if ((event.key === 'v' || event.key === 'V') && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (!event.repeat) voice.current?.hold(true)
+      } else if (event.key === 'm' || event.key === 'M') setMuted((current) => !current)
       else if (event.key === 'c' || event.key === 'C') setChatOpen((current) => !current)
       else if (event.key === 'f' || event.key === 'F') void document.documentElement.requestFullscreen?.().catch(() => {})
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [toggle, seek])
+
+  // Letting go of V closes the microphone, and so does losing the window: a tab
+  // switched away with the key down must not keep sending (§14.1).
+  useEffect(() => {
+    const release = (event: KeyboardEvent) => {
+      if (event.key === 'v' || event.key === 'V') voice.current?.hold(false)
+    }
+    const blurred = () => voice.current?.hold(false)
+    window.addEventListener('keyup', release)
+    window.addEventListener('blur', blurred)
+    return () => {
+      window.removeEventListener('keyup', release)
+      window.removeEventListener('blur', blurred)
+    }
+  }, [])
+
+  // A blocked microphone is said once, not on every status tick.
+  useEffect(() => {
+    const message = voiceStatus?.state === 'blocked' ? voiceStatus.error : null
+    if (!message || shownVoiceError.current === message) return
+    shownVoiceError.current = message
+    toast(message)
+  }, [voiceStatus])
 
   useEffect(() => {
     if (!playing) return setIdle(false)
@@ -225,6 +268,7 @@ export function Watching({
     setDraft('')
   }
 
+  const talking = voiceStatus?.state === 'talking'
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const blocked = error ?? (hostUnreachable ? "The companion app isn't running. Open it, then try again." : null)
 
@@ -432,6 +476,20 @@ export function Watching({
                 </label>
               </PopoverContent>
             </Popover>
+            {/* §14.1: push-to-talk, on the key or on the button. */}
+            <Button
+              variant={talking ? 'hero' : 'quiet'}
+              size="icon"
+              aria-label={talking ? 'Talking; release to stop' : 'Hold to talk'}
+              aria-pressed={talking}
+              title={voiceStatus?.state === 'blocked' ? (voiceStatus.error ?? 'Microphone blocked') : 'Hold V to talk'}
+              onPointerDown={() => voice.current?.hold(true)}
+              onPointerUp={() => voice.current?.hold(false)}
+              onPointerLeave={() => voice.current?.hold(false)}
+              onPointerCancel={() => voice.current?.hold(false)}
+            >
+              {voiceStatus?.state === 'blocked' ? <MicOff /> : <Mic />}
+            </Button>
             <Button
               variant="quiet"
               size="icon"
@@ -542,6 +600,7 @@ export function Watching({
       <p className="sr-only" aria-live="polite">
         {link === 'unreachable' ? 'Room service unreachable, reconnecting.' : ''}
         {buffering ? 'Waiting for the connection.' : playing ? 'Playing' : 'Paused'}
+        {talking ? ' Talking.' : ''}
         {file ? ` ${file.name}` : ''}
         {other ? ` in sync with ${other}` : ''}
       </p>
