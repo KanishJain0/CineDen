@@ -218,6 +218,38 @@ async function main() {
     const replyHeard = await viewer.until('document.body.innerText.includes(' + JSON.stringify(reply) + ')', 10_000)
     check('the host can still chat to the viewer', replyHeard === true)
 
+    // One tab offline, through the DevTools protocol. Chrome's offline
+    // emulation is applied per request, and a WebSocket that is already open is
+    // not a request: it stays open and the room keeps working (measured, below).
+    // So the tab is taken offline for real, and the socket is then lost the way
+    // it can be lost here — the service goes away underneath it.
+    await viewer.send('Network.enable')
+    const offlineMarker = await viewer.evaluate('window.__cinedenMarker')
+    await viewer.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
+    const tabBlocked = await viewer.evaluate('fetch("http://127.0.0.1:8787/").then((r) => "status " + r.status).catch(() => "blocked")')
+    check('the tab really is offline — its own requests fail', tabBlocked === 'blocked', tabBlocked)
+
+    await stopService()
+    const offlineAt = Date.now()
+    const tabSaid = await viewer.until('document.body.innerText.includes("Room service unreachable")', 25_000)
+    check('the offline tab says the room service is unreachable', tabSaid === true, `after ${seconds(Date.now() - offlineAt)}`)
+
+    await viewer.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+    const onlineAt = Date.now()
+    const stillDown = await viewer.evaluate('document.body.innerText.includes("Room service unreachable")')
+    check('back online is not enough while the service is still down', stillDown === true, `after ${seconds(Date.now() - onlineAt)}`)
+
+    await startService()
+    const tabQuiet = await viewer.until('!document.body.innerText.includes("Room service unreachable")', 30_000)
+    check('the tab\'s indicator goes once it is online and the service is back', tabQuiet === true, `after ${seconds(Date.now() - onlineAt)}`)
+    check('the tab kept its document through offline', (await viewer.evaluate('window.__cinedenMarker ?? null')) === offlineMarker)
+
+    const backChat = `after offline (${Date.now().toString(36)})`
+    const backTyped = await viewer.setField('textarea[placeholder="Add your commentary…"]', backChat)
+    const backSent = await viewer.clickSelector('button[aria-label="Send message"]')
+    const backHeard = await host.until('document.body.innerText.includes(' + JSON.stringify(backChat) + ')', 10_000)
+    check('the tab that was offline is back in the room chat', backTyped === 'set' && backSent === 'clicked' && backHeard === true, `${backTyped}/${backSent}/${backHeard}`)
+
     console.log(`\n${checks - failures}/${checks} checks passed`)
   } finally {
     for (const win of windows) await win.close().catch(() => undefined)
