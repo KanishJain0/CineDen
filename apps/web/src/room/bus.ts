@@ -44,12 +44,21 @@ type Connection = {
   reached: boolean
   refs: number
   retry: number | null
+  /** Escalation to `unreachable` while a socket that had opened stays down. */
+  lost: number | null
   /** The last `hello`, resent after a reconnect so the seat comes straight back. */
   hello: RoomEvent | null
 }
 
 /** A dropped socket is usually a sleeping machine or a moved network, not a gone room. */
 const RETRY_MS = 1000
+/**
+ * How long a socket that *had* opened may stay down before the pages are told the
+ * service is unreachable. Retrying under "Connecting..." forever hides an outage
+ * that the room screen can name; the retry loop runs either way, so this only
+ * changes what a person is told, never what the transport does.
+ */
+const LOST_MS = 5000
 
 const connections = new Map<string, Connection>()
 
@@ -74,6 +83,8 @@ function connect(connection: Connection, code: string): void {
   socket.addEventListener('open', () => {
     connection.open = true
     connection.reached = true
+    if (connection.lost !== null) window.clearTimeout(connection.lost)
+    connection.lost = null
     setLink(connection, 'open')
     if (connection.hello) socket.send(JSON.stringify(connection.hello))
     for (const event of connection.outbox.splice(0)) socket.send(JSON.stringify(event))
@@ -101,8 +112,19 @@ function connect(connection: Connection, code: string): void {
     // A socket that never finished its handshake means nothing is listening at
     // that origin — a stopped service, a wrong `VITE_ROOM_ORIGIN`, a blocked
     // port — which is not the same as a room whose host has gone. A socket that
-    // had been open and dropped is just reconnecting.
-    setLink(connection, connection.reached ? 'connecting' : 'unreachable')
+    // had been open and dropped is reconnecting, and says so; only if it stays
+    // down does the service itself become the answer (§28.19).
+    if (!connection.reached) {
+      setLink(connection, 'unreachable')
+    } else {
+      if (connection.link !== 'unreachable') setLink(connection, 'connecting')
+      if (connection.lost === null) {
+        connection.lost = window.setTimeout(() => {
+          connection.lost = null
+          if (!connection.closed && !connection.open) setLink(connection, 'unreachable')
+        }, LOST_MS)
+      }
+    }
     if (connection.retry !== null) return
     connection.retry = window.setTimeout(() => {
       connection.retry = null
@@ -127,6 +149,7 @@ export function openRoom(code: string) {
       reached: false,
       refs: 0,
       retry: null,
+      lost: null,
       hello: null,
     }
     connections.set(code, connection)
@@ -166,7 +189,9 @@ export function openRoom(code: string) {
       if (current.refs > 0) return
       current.closed = true
       if (current.retry !== null) window.clearTimeout(current.retry)
+      if (current.lost !== null) window.clearTimeout(current.lost)
       current.retry = null
+      current.lost = null
       connections.delete(code)
       current.handlers.clear()
       current.statusHandlers.clear()

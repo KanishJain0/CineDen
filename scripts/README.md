@@ -60,6 +60,7 @@ which are designed to run in two different tabs at once.
 | §28.19 | §8's room service: seats, capacity, relay, rate limits, presence | `evidence/08-room-service.mjs` | none — Node, with `npm run room` running (or `CINEDEN_ROOM` set) |
 | §28.19 | A movie playing through the room socket in two visible windows, with drift and a chat round trip | `evidence/09-two-windows.mjs` | two Chrome profiles; `npm run dev`, `npm run room` and the companion must be up |
 | §28.19 | Join page says a stopped service is unreachable, and an empty room has ended | `evidence/09b-join-offline.mjs` | same, with `CINEDEN_EXPECT=unreachable\|gone` |
+| §28.19 | Dropped room socket: unreachable, then rejoin, movie and chat without a reload | `evidence/10-reconnect.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (the script starts and stops 8787 itself) |
 
 Drift, end to end:
 
@@ -105,6 +106,20 @@ The companion's pair token is on its startup line; `CINEDEN_CDP_PORT` picks the 
 the default is busy. `09b` wants `npm run room` stopped for the `unreachable` run and running with
 an empty room for the `gone` run.
 
+## The reconnect proof
+
+`evidence/10-reconnect.mjs` puts a host and a viewer in a lobby, kills the room service's whole
+process tree under them, watches both pages say "Can't reach the room service" while keeping their
+documents, starts the service again, and then checks that the same tabs are back in the same room,
+that the host can start the movie over the new socket, and that chat still goes both ways.
+
+```sh
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/10-reconnect.mjs   # 14 assertions, exit 0 or 1
+```
+
+It owns port 8787: stop any `npm run room` before starting it, or it refuses. It kills by process
+tree, because wrangler respawns a child killed on its own.
+
 ## What was and was not checked
 
 - **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
@@ -122,6 +137,8 @@ an empty room for the `gone` run.
   `https://cineden-room.cineden.workers.dev`, twice each on 2026-11-28. `09-two-windows.mjs` passed
   **22/22** (median drift 94 ms, worst 264 ms over 19.69 s). `09b-join-offline.mjs` passed **3/3**
   for each verdict — unreachable in 1.7 s with the service stopped, gone in 3.5 s without a host.
+  `10-reconnect.mjs` passed **14/14**: unreachable 7.2 s after the service was killed, both tabs
+  back in the room 13.9 s after the restart began, movie and chat working again, no reload.
   §28.19 lists what each covers and what it does not.
 - **Not checked here:** the snippets were not re-run end to end while this folder was written — a
   full pass is ~20 minutes per tab for §28.14, and the three-tab runs need a person driving tabs.

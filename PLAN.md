@@ -921,8 +921,9 @@ server re-measured from a public HTTPS origin (§28.7). Every M0 claim has a rer
 companion app, sync engine, player UI. One file, two people, real movie. *Built and deployed:* the
 room service (§8, §28.19) at `https://cineden-room.cineden.workers.dev`, the site's transport onto
 it, and the join page's unreachable-versus-gone distinction. A movie played through that socket in
-two windows at 94 ms median drift (22/22, §28.19). *Left:* the §22.2 pass over a real network —
-two machines, a real path — which the loopback runs cannot stand in for.
+two windows at 94 ms median drift (22/22, §28.19), and a dropped room socket recovered without a
+reload: unreachable in 7.2 s, back in the room in 13.9 s (14/14, §28.19). *Left:* the §22.2 pass
+over a real network — two machines, a real path — which the loopback runs cannot stand in for.
 
 **M2 — direct connection.** Data channel + Service Worker range serving, relay fallback with
 cap, reconnect, voice with push-to-talk.
@@ -1578,6 +1579,30 @@ an unreachable screen while the link is down. Checked both ways with
 `09b-join-offline.mjs` (`CINEDEN_EXPECT`): with the service stopped the page reads "We can't reach
 the room service" in **1.7 s**, 3/3; with the service up and no host in that room it reads "That room
 has ended" in **3.5 s**, 3/3 — the two states are now told apart, which the old message could not do.
+
+**A dropped socket, and the room coming back** — `scripts/evidence/10-reconnect.mjs`, **14/14** on
+2026-11-28. A host and a viewer sit in a lobby over the socket; the script owns the room service and
+kills its whole process tree mid-room (`taskkill /T` on its own `npm run room`), then starts it
+again. What the two pages did:
+
+- about **7.2 s** after the kill both showed "Can't reach the room service." — not "That room has
+  ended", which is the distinction the join page already made and the room screen now makes too;
+- neither document lost the marker it set before the outage (`window.__cinedenMarker`), so nothing
+  reloaded — the retry loop reopened the socket in place;
+- the service answered again **13.7 s** after the restart began, and **13.9 s** later both pages were
+  back in the same room, the viewer on the sofa under the host's name and the host's lobby showing
+  the viewer seated again;
+- the host then pressed Start movie and the viewer played it (`readyState` 4), and chat went both
+  ways — so the recovered socket carries start, signalling and chat, not just presence.
+
+A socket that opens and then drops reports `connecting` while it retries, and only after 5 s without
+a successful handshake (`LOST_MS`) does it report `unreachable`; the retry itself is every second in
+both states, so this changes what a person is told and never how soon the socket comes back. The
+room service keeps no state across a restart (it is in memory, §8.3), so the room is rebuilt from
+the tabs' own `hello`s: the seats and names return because each page re-announces itself, and the
+chat history survives because it lives in the page. One earlier attempt did not show the viewer
+playing within 60 s of the restart and was not explained; the run recorded here did, twice in a row
+(the seat check that run also failed was a race in the script, fixed with a wait).
 
 **Three windows of the product over the socket**, on `http://127.0.0.1:5173` with the room service
 on `127.0.0.1:8787`: a room created from `/new` (`Q4NV9A`), a second tab joined from `/join/Q4NV9A`,
