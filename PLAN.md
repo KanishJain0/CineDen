@@ -1746,6 +1746,18 @@ The limit is the network: the silence is real at the TCP level, but it is a paus
 not Wi-Fi loss between two machines, and the seat comeback is the same rebuild from `hello`s that
 `10-reconnect.mjs` already measures.
 
+**Deployed (2026-11-30).** `wrangler deploy` put this Worker live — Version
+`01955fab-c476-484e-8cd7-8db6d48f9065` — so `ping` is answered at
+`wss://cineden-room.cineden.workers.dev/ws`, checked from Node
+(`{"t":"pong","at":12345}`) and again from the republished preview's own origin. The preview was
+built with `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` and redeployed (site
+`d84b8b58-…`, preview, `index-Danjz3ry.js`, `viewer-BqHw6cxc.js` carrying the origin). On that
+deployed page a join to a code nobody hosts reached "That room has ended.", which the page only
+says once the room socket is `open` and its probe has finished — so the deployed bundle's transport,
+watchdog included, is talking to the deployed Worker. The page load reported no console errors.
+Playing a movie from the deployed origin is still impossible: the companion answers on loopback
+only, which is §22.2's gate, not a regression.
+
 **A cancelled range is not a failed one.** The silent-socket run's trace also showed
 `host: range 1 failed: Error: bulk channel did not drain in 5s` at startup, for a range the viewer's
 element had already abandoned (`viewer: rangeErr` with no retry line, because its Service Worker had
@@ -1775,9 +1787,9 @@ deployed site can create rooms and chat, but its movie still comes from the comp
 `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` and republished, and the two-window
 movie above played through it. What M1 still owes is §22.2 over a real network — two machines, a
 real broadband path, and the companion on the host's own computer — which is the same pass that
-would exercise reconnect. The deployed Worker does not answer `ping` yet, so a client built from this
-tree would report it unreachable every 12 s against that origin; redeploying it
-(`npm run deploy --workspace @cineden/room`) is the one step that has to happen with a rebuilt site.
+would exercise reconnect. The Worker that answers `ping` is deployed and the preview carries the
+matching client, so the two are in step; a later transport change still needs
+`npm run deploy --workspace @cineden/room` beside the site's own deploy.
 `wrangler` and `@cloudflare/workers-types` are root dev dependencies only;
 neither reaches the site's bundle or the companion app.
 
