@@ -5,6 +5,12 @@
   "name": "cineden-room",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-25",
+  // PLAN §10.1: the relay's ICE URLs are not a secret and live here; the
+  // username and credential that go with them are Worker secrets
+  // (`wrangler secret put TURN_USERNAME` / `TURN_CREDENTIAL`).
+  "vars": {
+    "TURN_URLS": "stun:stun.relay.metered.ca:80,turn:global.relay.metered.ca:80,turn:global.relay.metered.ca:80?transport=tcp,turn:global.relay.metered.ca:443,turns:global.relay.metered.ca:443?transport=tcp"
+  },
   "durable_objects": {
     "bindings": [{ "name": "ROOM", "class_name": "Room" }]
   },

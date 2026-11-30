@@ -1,5 +1,6 @@
 import { PROTOCOL_VERSION, ROOM_CODE_PATTERN, ROOM_PATH } from '@cineden/protocol'
 import type { Env } from './room'
+import { turnServers } from './turn'
 
 export { Room } from './room'
 export type { Env } from './room'
@@ -15,6 +16,19 @@ export default {
 
     if (url.pathname === '/health') {
       return Response.json({ ok: true, protocol: PROTOCOL_VERSION })
+    }
+
+    // The relay's credentials (§10.1). Read-only and cached by the Worker, so a
+    // room full of tabs costs Metered one request an hour.
+    if (url.pathname === '/turn') {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
+          headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS' },
+        })
+      }
+      if (request.method !== 'GET') return new Response('method not allowed', { status: 405 })
+      return turnServers(env)
     }
 
     if (url.pathname !== ROOM_PATH) {

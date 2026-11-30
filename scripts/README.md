@@ -63,6 +63,7 @@ which are designed to run in two different tabs at once.
 | §28.19 | Dropped room socket: unreachable, then rejoin, movie and chat without a reload — in the lobby, mid-movie, and with one tab offline | `evidence/10-reconnect.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (the script starts and stops 8787 itself) |
 | §28.19 | A socket that goes silent without closing: the 12 s watchdog's indicator, and the room coming back | `evidence/11-silent-socket.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (it starts the service on 8788 and a proxy on 8787) |
 | §28.20 | Push-to-talk voice: no mic before the first key, audio both ways, silence on release, movie untouched | `evidence/12-voice.mjs` | two Chrome profiles with the fake capture device; `npm run dev`, `npm run room` and the companion must be up |
+| §28.21 | The relay relays: credentials served, relay-only candidates both sides, a data channel across it | `evidence/13-relay.mjs` | `npm run dev` and a room service with TURN configured (or `CINEDEN_ROOM=<deployed origin>`); no companion, no room, no second machine |
 
 Drift, end to end:
 
@@ -161,6 +162,24 @@ CINEDEN_PAIR=<port>.<token> node scripts/evidence/12-voice.mjs   # 27 assertions
 
 It needs `npm run room` running (unlike `10` and `11`, it uses the service rather than owning it).
 
+## The relay proof
+
+`evidence/13-relay.mjs` is the one thing a direct path cannot test. It asks the room service for the
+same ICE servers a tab is given, then puts **two connections in one page with
+`iceTransportPolicy: 'relay'`** — a policy that forbids host and server-reflexive candidates, so if
+they connect the packets went through TURN and nowhere else. It checks that the credentials are
+served, that relay candidates are gathered on both sides, that a data channel opens across the
+pair, and that the nominated pair is relay↔relay in `getStats()`. No room, no companion app and no
+second machine are involved; nothing leaves the machine except the relayed packets themselves.
+
+```sh
+node scripts/evidence/13-relay.mjs                                        # local service, 4 assertions
+CINEDEN_ROOM=https://cineden-room.cineden.workers.dev node scripts/evidence/13-relay.mjs   # deployed
+```
+
+The TURN credential itself is never printed. A 204 from `/turn` means the service has no relay
+configured, which the script reports as a failure rather than a pass.
+
 ## What was and was not checked
 
 - **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
@@ -168,6 +187,11 @@ It needs `npm run room` running (unlike `10` and `11`, it uses the service rathe
   AAC-LC 48 kHz mono 128 kbit/s, `ftyp` then `moov` at offset 36). A full-length encode settles
   near 36–38 Mbit/s, so the file lands about 5% under the original's 5,707,866,905 bytes
   rather than byte-identically — see §28.18; `co64` appears on its own once the file passes 4 GiB.
+- **Checked:** `13-relay.mjs` passed **4/4** twice on 2026-11-30 — against the local `wrangler dev`
+  service and against `https://cineden-room.cineden.workers.dev` — with relay-only candidates on
+  both sides, a data channel opened across the pair and `getStats()` naming a relay↔relay nominated
+  pair. That is the TURN path itself; the app's own movie path was re-run after the client change
+  (`09-two-windows.mjs`, **27/27**, median drift 58 ms).
 - **Sample drift:** the file on this machine is a re-encode (§28.18), not the one the older §28
   rows read. §28.7 was re-taken against it. If you regenerate the file again, §28.7's offsets and
   hashes have to be re-taken too — `ranges :` on the companion's startup line prints the three it

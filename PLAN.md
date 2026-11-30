@@ -339,8 +339,11 @@ host never re-seeks a paused viewer.
 The ICE servers in step 4 are **required, not a nicety**. A secure page hides its host candidates
 behind mDNS names, and where those names do not resolve, a connection created with no ICE servers
 never leaves `new` — even between two tabs of one browser on one machine (§28.8). Every
-`RTCPeerConnection` is created with `ICE_SERVERS` from `packages/protocol`; TURN is added on top
-when the room service supplies credentials.
+`RTCPeerConnection` is created with `engine/ice.ts`'s `iceServers()`, which returns `ICE_SERVERS`
+from `packages/protocol` and appends the TURN entries the room service's `/turn` route hands out.
+Those credentials are configured on the service instead of being fetched from the relay's own API
+at request time, because that API cannot be reached from a Worker (§28.21); a service with none
+configured answers 204 and the tab connects on STUN alone.
 
 ### 10.2 Data channel configuration
 
@@ -941,8 +944,11 @@ one tab offline (28/28, §28.19). *Left:* the §22.2 pass
 over a real network — two machines, a real path — which the loopback runs cannot stand in for.
 
 **M2 — direct connection.** Data channel + Service Worker range serving, reconnect, voice with
-push-to-talk (all three built and measured on one machine: §28.19, §28.20), relay fallback with cap
-(still open: it needs a TURN account, and §10.4's hard stop cannot be measured without one).
+push-to-talk (all three built and measured on one machine: §28.19, §28.20), and a relay: Metered's
+TURN server is offered by every peer connection and a relay-only connection was proven over it,
+locally and against the deployed room service (§28.21). *Left:* §10.3's announcement of a relayed
+session and §10.4's 6 GB stop — the cap is the next thing to build, and the only thing between this
+and an unbounded 20 GB/month.
 
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass.
@@ -1854,3 +1860,47 @@ run's host trace showed two offers for two different seat ids with only one live
 `openSignal` sharing by room code means one socket either way, but a reloaded module makes a new
 seat id; a built bundle cannot. The evidence scripts are run against whichever server is up, so a
 `?t=` module instance is a dev-server artefact to be aware of, not a product state.
+## 28.21 The relay, wired to a real account (2026-11-30)
+
+§10.1's fourth ICE server, and the piece M2 could not close without it: a TURN account. The relay is
+Metered's Open Relay free tier (20 GB/month), and its credential now reaches the app.
+
+**What was built.** The room service answers `GET /turn` with the ICE list a tab should use, and
+nothing else. `engine/ice.ts` fetches it once per tab — through the same origin rule the room socket
+uses — and returns STUN first, relay second, so the relay stays the fallback it is meant to be. All
+four peer connections ask it: the host's movie connection, the viewer's, and both directions of
+§14.1's voice connection. A service with no relay configured answers **204** and the tab falls back
+to `ICE_SERVERS` alone, which is what the site did before; a failed fetch is *not* cached, so the
+next connection asks again instead of staying relay-less for the session. The credential never
+reaches the bundle: `TURN_USERNAME` and `TURN_CREDENTIAL` are Worker secrets and `TURN_URLS` is a
+Worker var.
+
+**Why the credential is configured and not fetched from Metered.** The first version asked Metered's
+own credential API from the Worker. It worked under `wrangler dev` (HTTP 200, five entries) and
+failed on the deployed service with **530** — Cloudflare's own edge refusing the request, which
+`wrangler tail` showed as `turn: upstream answered 530`. The account's app host carries an
+underscore (`cine_den.metered.live`); that host resolves from public resolvers (1.1.1.1 and 8.8.8.8
+both return the Azure Front Door CNAME chain) and the same URL answers from this machine, so the
+difference is the Worker's egress, not DNS. Rather than keep a path that only works where it is not
+needed, the service serves the credential its account issued. The API key secret was deleted from
+the Worker afterwards, so nothing dead is left holding it. The relay's own URLs are Metered's global
+`relay.metered.ca` hosts — UDP and TCP on 80, UDP on 443, and `turns:` on 443 for a network that
+inspects TLS.
+
+**The measurement.** `13-relay.mjs` passes **4/4** twice: once against `wrangler dev` on 8787 and
+once against `https://cineden-room.cineden.workers.dev` after the deploy. It builds two connections
+in one page with `iceTransportPolicy: 'relay'`, which forbids host and server-reflexive candidates,
+so a connection is proof the relay carried it: relay candidates on both sides, the data channel
+opened, and `getStats()` naming a nominated **relay ↔ relay** pair. The movie path was re-run against
+the changed client and `09-two-windows.mjs` passed **27/27** (median drift 58 ms, worst 59 ms over
+19.78 s), so awaiting the ICE list on connection setup costs nothing that the drift figure can see.
+
+**What was not verified, and what is not built.** Nothing measured the relay's *throughput*: the
+proof runs a data channel with no payload on it, so a movie over the relay is untested. §10.3's
+detection (announce a relayed session in the UI) and §10.4's cap (warn at 80%, stop at 6 GB) are
+still unbuilt — the relay is offered and used, but nothing counts the bytes, so today a relayed
+session draws on the account's 20 GB without a warning or a floor. That is the next piece of M2, and
+it is now measurable because the relay exists. §22.2's forced-relay pass on a real network (block
+UDP so TURN is the only path) is still the second machine's job. The published preview site was not
+republished: it still runs the old bundle, so the relay is live on the room service but not yet in
+the deployed page.

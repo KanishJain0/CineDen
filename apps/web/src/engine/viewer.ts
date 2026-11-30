@@ -1,4 +1,5 @@
-import { ICE_SERVERS, MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
+import { MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
+import { iceServers } from './ice'
 import { createClockSync, localNow } from './clock'
 import { unpackFrame } from './framing'
 import { describe } from './loopback'
@@ -439,7 +440,7 @@ export function createViewer(
   }
 
   /** One peer connection per attempt; a restarted host gets a fresh one. */
-  function openConnection() {
+  async function openConnection() {
     if (stopped) return
     trace('viewer: pc attempt')
     if (retryTimer !== null) {
@@ -456,7 +457,7 @@ export function createViewer(
       previous.close()
     }
 
-    const connection = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const connection = new RTCPeerConnection({ iceServers: await iceServers() })
     pc = connection
     status.state = 'waiting for the host'
     publish()
@@ -569,7 +570,7 @@ export function createViewer(
     signal.send({ t: 'join', id: peerId })
     retryTimer = window.setTimeout(() => {
       retryTimer = null
-      if (pc === connection && (!ctrl || ctrl.readyState !== 'open')) openConnection()
+      if (pc === connection && (!ctrl || ctrl.readyState !== 'open')) void openConnection()
     }, JOIN_RETRY_MS)
   }
 
@@ -577,7 +578,7 @@ export function createViewer(
     if (stopped || retryTimer !== null) return
     retryTimer = window.setTimeout(() => {
       retryTimer = null
-      openConnection()
+      void openConnection()
     }, RECONNECT_MS)
   }
 
@@ -617,7 +618,7 @@ export function createViewer(
     bufferTimer = window.setInterval(reportBuffer, BUFFER_REPORT_MS)
 
     video.muted = true
-    openConnection()
+    await openConnection()
   }
 
   void connect().catch((error) => {

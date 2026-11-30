@@ -1,0 +1,42 @@
+/**
+ * The ICE servers every peer connection is created with (PLAN §10.1).
+ *
+ * The room service hands over the relay's credentials (`/turn`, see
+ * `workers/room/src/turn.ts`), so the key stays on the Worker and a tab only
+ * ever holds the ICE servers. A deployment without a TURN account answers 204
+ * and this is the old STUN-only list; a relay that cannot be reached is the same
+ * thing, because a movie that cannot use a relay should still start.
+ */
+import { ICE_SERVERS } from '@cineden/protocol'
+import { roomServiceOrigin } from '@/room/bus'
+import { trace } from '@/lib/trace'
+
+export type IceServers = RTCIceServer[]
+
+let cached: IceServers | null = null
+
+export async function iceServers(): Promise<IceServers> {
+  if (cached) return cached
+  try {
+    const response = await fetch(`${roomServiceOrigin()}/turn`, { headers: { accept: 'application/json' } })
+    // 204: this deployment has no relay configured. Nothing to report.
+    if (response.status === 204) {
+      cached = ICE_SERVERS
+      return cached
+    }
+    if (!response.ok) throw new Error(`turn ${response.status}`)
+    const body: unknown = await response.json()
+    if (!Array.isArray(body)) throw new Error('turn: not a list')
+    const relay = body.filter((entry): entry is RTCIceServer => Boolean(entry) && typeof entry === 'object' && 'urls' in entry)
+    // STUN first, then the relay: ICE prefers what is cheaper and the relay is
+    // the fallback (§10.3), never the default.
+    cached = [...ICE_SERVERS, ...relay]
+    trace(`ice: ${ICE_SERVERS.length} stun, ${relay.length} turn entries`)
+    return cached
+  } catch (error) {
+    // Not cached: a relay that was unreachable a moment ago may answer for the
+    // next connection, and a silent fallback would hide that it never did.
+    trace(`ice: relay unavailable (${error instanceof Error ? error.message : 'unknown'})`)
+    return ICE_SERVERS
+  }
+}

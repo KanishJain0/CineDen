@@ -9,12 +9,12 @@ import {
   BULK_HIGH_WATER,
   BULK_LOW_WATER,
   CHUNK_SIZE,
-  ICE_SERVERS,
   PROTOCOL_VERSION,
   VIEWER_CAPACITY,
   type CompanionStat,
   type CtrlMessage,
 } from '@cineden/protocol'
+import { iceServers } from './ice'
 import { companionBase, type Pair } from './pair'
 import { localNow } from './clock'
 import { packFrame } from './framing'
@@ -313,7 +313,7 @@ export function createHost(
   })
 
   async function openPeer(id: string) {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const pc = new RTCPeerConnection({ iceServers: await iceServers() })
     const ctrl = pc.createDataChannel('ctrl', { ordered: true })
     const bulk = pc.createDataChannel('bulk', { ordered: true })
     bulk.bufferedAmountLowThreshold = BULK_LOW_WATER
