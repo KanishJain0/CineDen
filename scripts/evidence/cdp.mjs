@@ -172,5 +172,5 @@ export async function window(name, port, url, x, profileRoot) {
   // Nothing can be evaluated until the new tab has a document.
   await until('document.readyState', 20_000)
 
-  return { name, evaluate, until, setField, click, clickSelector, text, close }
+  return { name, send, evaluate, until, setField, click, clickSelector, text, close }
 }

@@ -922,8 +922,8 @@ companion app, sync engine, player UI. One file, two people, real movie. *Built 
 room service (§8, §28.19) at `https://cineden-room.cineden.workers.dev`, the site's transport onto
 it, and the join page's unreachable-versus-gone distinction. A movie played through that socket in
 two windows at 94 ms median drift (22/22, §28.19), and a dropped room socket recovered without a
-reload: unreachable in 7.2 s, back in the room in 13.9 s, and the player says so mid-movie (22/22,
-§28.19). *Left:* the §22.2 pass
+reload: unreachable in 7.2 s, back in the room in 13.9 s, and the player says so mid-movie, including with
+one tab offline (28/28, §28.19). *Left:* the §22.2 pass
 over a real network — two machines, a real path — which the loopback runs cannot stand in for.
 
 **M2 — direct connection.** Data channel + Service Worker range serving, relay fallback with
@@ -1581,7 +1581,7 @@ an unreachable screen while the link is down. Checked both ways with
 the room service" in **1.7 s**, 3/3; with the service up and no host in that room it reads "That room
 has ended" in **3.5 s**, 3/3 — the two states are now told apart, which the old message could not do.
 
-**A dropped socket, and the room coming back** — `scripts/evidence/10-reconnect.mjs`, **22/22** on
+**A dropped socket, and the room coming back** — `scripts/evidence/10-reconnect.mjs`, **28/28** on
 2026-11-28. A host and a viewer sit in a lobby over the socket; the script owns the room service and
 kills its whole process tree mid-room (`taskkill /T` on its own `npm run room`), then starts it
 again. What the two pages did:
@@ -1607,6 +1607,23 @@ already gates its full-page outage screen on `phase === 'waiting'`, so the two n
 pill is `role="status"` with the same sentence in the player's screen-reader line. It says nothing
 about the movie because the movie does not depend on the socket — a stalled picture is the engine's
 `buffering` state, which is a different thing and still says "Waiting for the connection."
+
+**One tab offline.** The last case is a single tab losing its network mid-movie, through the DevTools
+protocol (`Network.emulateNetworkConditions`), with the other window left alone. What that switch
+does, measured: it blocks the tab's own requests — a `fetch` to the room origin from that page fails
+with "Failed to fetch" — but it does **not** tear down a WebSocket that is already open. The room
+socket is not a request, so the page kept chatting while nominally offline, and the indicator never
+appeared, correctly: from the socket's point of view nothing was wrong yet. That is a property of
+the emulation, not of the transport, and it matches a real machine: a laptop whose Wi-Fi disappears
+keeps a TCP socket that looks open until something times it out.
+
+So the test does the offline part for real and then lets the socket die the way it can: the tab goes
+offline, the room service stops under it. The offline tab showed the indicator **5.1 s** later; while
+the service was still down, coming back online did not clear it; once the service answered, the
+indicator went **10.1 s** after the tab came back and the same document was in the room chat again,
+without a reload. Two things follow for M1: the indicator is per tab, as it should be, and a tab
+whose network merely vanishes without its socket closing is not detected — no watchdog exists, and
+none is claimed here. Killing the service on both tabs (the earlier pass) is what covers detection.
 
 A socket that opens and then drops reports `connecting` while it retries, and only after 5 s without
 a successful handshake (`LOST_MS`) does it report `unreachable`; the retry itself is every second in
