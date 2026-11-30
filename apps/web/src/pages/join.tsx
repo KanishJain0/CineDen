@@ -60,8 +60,11 @@ export function Join() {
     // that comes back puts this page back to "connecting" on its own.
     const offLink = room.onLink((link) => {
       if (navigated.current) return
+      // The timer is the room's time to answer, and only an open socket is a
+      // room: a link that is down or reconnecting must not spend it, or a drop
+      // during the probe reads as "that room has ended".
+      if (link !== 'open') stopTimer()
       if (link === 'unreachable') {
-        stopTimer()
         setStatus('unreachable')
         return
       }

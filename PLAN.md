@@ -1337,6 +1337,13 @@ channel rejects the range immediately instead of waiting out that clock. 1 MiB i
 ~1.7 Mbit/s, below what this movie needs to play at all, so the shorter limit cannot cut off a
 connection that was working.
 
+**Correction (2026-11-28).** The wait had a race this run did not reach: the listener was added
+*after* the water-mark check, so a buffer that fell below the low mark in between fired its event
+once, with nobody listening, and the range was abandoned five seconds later while the channel was
+perfectly healthy (§28.19 has the trace). A slow consumer and a dead one are not the same thing. The
+wait now re-checks `bufferedAmount` after subscribing, and — separately — a range that does fail is
+resumed from the last byte the viewer received instead of ending the movie.
+
 Both halves were then exercised against a live `bulk` channel, timestamping every rejection: with
 the counter held above the water mark, five ranges in a row were abandoned at **5000, 5001, 5017,
 5016 and 5005 ms**, and closing the peer 4 ms into a sixth wait rejected it with "viewer
@@ -1630,9 +1637,55 @@ a successful handshake (`LOST_MS`) does it report `unreachable`; the retry itsel
 both states, so this changes what a person is told and never how soon the socket comes back. The
 room service keeps no state across a restart (it is in memory, §8.3), so the room is rebuilt from
 the tabs' own `hello`s: the seats and names return because each page re-announces itself, and the
-chat history survives because it lives in the page. One earlier attempt did not show the viewer
-playing within 60 s of the restart and was not explained; the run recorded here did, twice in a row
-(the seat check that run also failed was a race in the script, fixed with a wait).
+chat history survives because it lives in the page. (An earlier attempt did not show the viewer
+playing within 60 s of the restart; that was the range failure explained below, not the restart. The
+seat check that run also failed was a race in the script, fixed with a wait.)
+
+**Why the viewer's movie stopped 18 s in, and the three bugs behind it.** Two reconnect runs ended
+with the viewer on "The connection dropped while reading the movie"; a trace ring (`lib/trace.ts`,
+read back by `10-reconnect.mjs` as `window.__cinedenTrace`) gave the chain in one run: the control
+channel opened, **5.7 s** later the host logged `range 2 failed: bulk channel did not drain in 5s`,
+the viewer logged the matching `rangeErr`, and the Service Worker's stream died, which the element
+reports as `MEDIA_ERR_NETWORK`. Three defects, none of them in the network:
+
+1. **The five-second ceiling could fire on a healthy channel.** `sendBulk` checks `bufferedAmount`
+   and only then adds the `bufferedamountlow` listener; a buffer that crosses the low mark in
+   between fires its event once, unheard, and the timer ends a range that was draining fine. That is
+   §28.13's ceiling, corrected there. The wait now re-checks after subscribing.
+2. **One range error killed the movie.** The viewer closed the Service Worker stream on any
+   `rangeErr`, and the element never recovers from that; the retry the transport already does for a
+   dropped peer did not exist for a dropped range. A range is now resumed from the byte it stopped
+   at, three times, before the stream is failed.
+3. **Ranges in flight were not resumed after a peer reconnect.** `openConnection` replaces the
+   `RTCPeerConnection` and its channels, but nothing re-asked for the bytes the old one had not
+   delivered, so a reconnect mid-range stalled the stream for the Service Worker's 15 s and then
+   errored it. Every open channel now re-requests what is left of each active range. The host also
+   kept a dead peer in its map and ignored the viewer's retry `join` as a duplicate; a join for a
+   peer whose channels are not open now replaces it.
+
+Measured after the fixes: `09-two-windows.mjs` **22/22** twice (38 samples over 19.83 s, drift median
+**-22 ms**, worst **305 ms**; then median **-77 ms**, worst **86 ms** over 19.70 s of playback), and
+`10-reconnect.mjs` **28/28** three times, with no `rangeErr` in the trace and the movie surviving
+both the service stop and the offline tab. The retry path itself
+was not exercised after the fix — no range failed in those runs — so it is covered by reading, not by
+measurement.
+
+**Three more defects the same reading pass turned up**, all fixed:
+
+- **A seat could be evicted by its own old socket.** The room worker kept one seat object per id and
+  let a newer socket take it over; the old socket's `bye` or close then deleted that seat, because it
+  still pointed at the same object. `bye`, close, chat and typing now require `seat.socket === socket`.
+- **The join page could still say "that room has ended" for a service outage.** Its 1600 ms probe
+  timer was stopped for `unreachable` but not for `connecting`, so a socket that dropped mid-probe
+  spent the room's answer time on a link that was down. Any link that is not `open` stops the timer.
+- **A blackholed service stayed "Connecting..." forever.** A refused connection closes and reports
+  `unreachable`; a dropped one escalates after 5 s; but a handshake that never completes produces no
+  close at all. An 8 s handshake ceiling now closes it, which lands in the same `unreachable` state.
+- **The invite link 404d on the deployed site.** The Worker only served static assets, so
+  `/join/K7M2QF` — the URL the lobby tells people to share — was a 404, and only `/` worked. A
+  navigation that misses the assets now falls back to `index.html`; a script or image still 404s.
+  Checked on the preview: `/join/ABCDEF` and `/room/ABCDEF` answer 200 with the app, `/assets/nope.js`
+  still 404s.
 
 **Three windows of the product over the socket**, on `http://127.0.0.1:5173` with the room service
 on `127.0.0.1:8787`: a room created from `/new` (`Q4NV9A`), a second tab joined from `/join/Q4NV9A`,

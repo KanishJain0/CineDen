@@ -20,6 +20,7 @@ import { localNow } from './clock'
 import { packFrame } from './framing'
 import { describe } from './loopback'
 import { HOST_ID, openSignal } from './signal'
+import { trace } from '@/lib/trace'
 
 export type HostStatus = {
   state: string
@@ -117,7 +118,15 @@ export function createHost(
         if (message.t === 'join') {
           // A viewer that reloads arrives with a new id; one already connected
           // keeps its connection instead of being offered a second.
-          if (peers.has(message.id) || peers.size >= VIEWER_CAPACITY) return
+          const existing = peers.get(message.id)
+          // A join for a peer this host already holds is only a retry if that
+          // peer is actually up. A dead one left in the map would swallow the
+          // retry and strand the viewer, so it is replaced instead.
+          const stale = existing && (existing.ctrl.readyState !== 'open' || existing.pc.connectionState === 'failed' || existing.pc.connectionState === 'closed')
+          trace(`host: join ${existing && !stale ? 'ignored (peer exists)' : stale ? 'replacing a dead peer' : 'accepted'} peers=${peers.size}`)
+          if (existing && !stale) return
+          if (stale) dropPeer(message.id)
+          if (peers.size >= VIEWER_CAPACITY) return
           await openPeer(message.id)
         } else if (message.t === 'answer') {
           const peer = peers.get(message.from)
@@ -153,6 +162,10 @@ export function createHost(
         const timer = window.setTimeout(() => finish(new Error('bulk channel did not drain in 5s')), BULK_DRAIN_MS)
         channel.addEventListener('bufferedamountlow', onLow, { once: true })
         channel.addEventListener('close', onGone, { once: true })
+        // The buffer can drop below the threshold between the check above and
+        // this listener: the event has already fired by then and would never
+        // come again, so the range was abandoned while the channel was fine.
+        if (channel.bufferedAmount <= BULK_LOW_WATER) finish()
       })
     }
     // packFrame copies into its own buffer, so the payload is not copied here.
@@ -188,6 +201,7 @@ export function createHost(
       publish()
       sendCtrl(peer, { t: 'rangeEnd', id, ok: true })
     } catch (error) {
+      trace(`host: range ${id} failed: ${describe(error)}`)
       peer.cancelled.delete(id)
       status.lastError = describe(error)
       publish()
@@ -311,6 +325,7 @@ export function createHost(
     peers.set(id, peer)
 
     ctrl.onopen = () => {
+      trace('host: ctrl open')
       status.state = peers.size === 1 ? '1 viewer connected' : `${peers.size} viewers connected`
       publish()
       sendCtrl(peer, { t: 'hello', protocol: PROTOCOL_VERSION, role: 'host' })
@@ -352,12 +367,14 @@ export function createHost(
 
     const offer = await pc.createOffer()
     await pc.setLocalDescription(offer)
+    trace('host: offer sent')
     signal.send({ t: 'offer', to: id, sdp: offer.sdp ?? '' })
   }
 
   function dropPeer(id: string) {
     const peer = peers.get(id)
     if (!peer) return
+    trace(`host: drop peer (${peer.pc.connectionState}, ctrl ${peer.ctrl.readyState})`)
     // Out of the map first: closing the channels fires `onclose`, which calls
     // back in here, and it must find nothing left to close.
     peers.delete(id)

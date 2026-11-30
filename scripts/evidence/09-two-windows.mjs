@@ -78,7 +78,8 @@ async function main() {
 
     // Both lobbies are the same room: the host sees the guest, the guest sees
     // the host, and both seats came from the room service rather than a tab.
-    check('the host lobby seats the viewer', /Sam\s*\n\s*settled in/.test(await host.text()))
+    const hostSawSeat = await host.until('/Sam\\s*\\n\\s*settled in/.test(document.body.innerText)', 15_000)
+    check('the host lobby seats the viewer', hostSawSeat === true)
     const viewerHost = await viewer.until('document.body.innerText.includes("Alex")', 15_000)
     check('the viewer lobby names the host', viewerHost === true)
 
