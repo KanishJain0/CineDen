@@ -62,6 +62,7 @@ which are designed to run in two different tabs at once.
 | §28.19 | Join page says a stopped service is unreachable, and an empty room has ended | `evidence/09b-join-offline.mjs` | same, with `CINEDEN_EXPECT=unreachable\|gone` |
 | §28.19 | Dropped room socket: unreachable, then rejoin, movie and chat without a reload — in the lobby, mid-movie, and with one tab offline | `evidence/10-reconnect.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (the script starts and stops 8787 itself) |
 | §28.19 | A socket that goes silent without closing: the 12 s watchdog's indicator, and the room coming back | `evidence/11-silent-socket.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (it starts the service on 8788 and a proxy on 8787) |
+| §28.20 | Push-to-talk voice: no mic before the first key, audio both ways, silence on release, movie untouched | `evidence/12-voice.mjs` | two Chrome profiles with the fake capture device; `npm run dev`, `npm run room` and the companion must be up |
 
 Drift, end to end:
 
@@ -144,6 +145,22 @@ CINEDEN_PAIR=<port>.<token> node scripts/evidence/11-silent-socket.mjs   # 17 as
 It owns 8787 and 8788: stop any `npm run room` first, or it refuses. Like `10`, it kills its own
 service tree.
 
+## The voice proof
+
+`evidence/12-voice.mjs` is §14.1's voice end to end: the same two visible windows as `09`, launched
+with Chrome's fake capture device so `getUserMedia` resolves without a person (the flags are passed
+through `cdp.mjs`'s `window()`), then push-to-talk driven by real key events dispatched into each
+page. It reads each tab's `window.__cinedenVoice` — state, connection count and the inbound
+`audioLevel` from `getStats()` — and checks that no microphone is opened before the first key, that
+holding `V` on either side is audible on the other, that releasing it brings the level back to
+silence, and that both playheads kept moving while the two talked.
+
+```sh
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/12-voice.mjs   # 27 assertions, exit 0 or 1
+```
+
+It needs `npm run room` running (unlike `10` and `11`, it uses the service rather than owning it).
+
 ## What was and was not checked
 
 - **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
@@ -172,7 +189,13 @@ service tree.
   **27/27** three times (one other run missed only its startup `readyState` row while the viewer was
   still catching up after the start seek, and passed on the next run), and `11-silent-socket.mjs`
   passed **17/17** twice (indicator 11.0–11.4 s into a silence with no close, cleared 1.1–1.2 s
-  after the proxy let go).
+  after the proxy let go). On 2026-11-30 `12-voice.mjs` passed **27/27** twice: inbound peaks 0.0614
+  (host→viewer) and 1.0 / 0.0156 (viewer→host) against a 0.01 threshold, floors back at 0 after
+  release, no microphone trace before the first key, and the movie playing throughout. The two runs
+  before that failed and each failure was a real defect — a lost offer with no retry, and ICE
+  candidates dropped before the remote description existed; §28.20 records both fixes. `09` re-passed
+  **27/27** after the voice work (median drift −47 ms, worst 109 ms over 19.95 s), with one earlier
+  run failing its startup rows for the same late-start flake noted above and passing on the next run.
 - **The engine's mid-playback drop:** the failure those runs showed was traced with
   `window.__cinedenTrace` (`lib/trace.ts`) to a bulk-channel drain timeout firing on a healthy
   channel, and two follow-on defects that made it fatal. §28.19 lists the chain, the three fixes and

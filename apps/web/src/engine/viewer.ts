@@ -4,7 +4,7 @@ import { unpackFrame } from './framing'
 import { describe } from './loopback'
 import { heapBytes } from './meter'
 import { trace } from '@/lib/trace'
-import { HOST_ID, openSignal } from './signal'
+import { HOST_ID, openSignal, seatId } from './signal'
 
 export type ViewerStatus = {
   state: string
@@ -143,10 +143,12 @@ export function createViewer(
   let hostPlaying: boolean | null = null
   const active = new Map<number, ActiveRange>()
   /** This tab's seat in the room; the host addresses its offer to exactly this. */
-  const peerId = crypto.randomUUID()
+  const peerId = seatId()
   const signal = openSignal(
     (message) => {
       void (async () => {
+        // Voice has its own handshake on the same socket (§14.1).
+        if ('tag' in message && message.tag === 'voice') return
         try {
           // Two viewers share one channel, so an offer for the other one is not
           // ours to answer. A second offer on a connection that already holds

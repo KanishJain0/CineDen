@@ -13,11 +13,29 @@ export type PeerId = string
 
 export const HOST_ID: PeerId = 'host'
 
+/**
+ * This tab's signalling name. One per tab, shared by the file transport and the
+ * voice connection (§14.1), so an offer addressed to a seat reaches both — a
+ * reload makes a new name, which is what makes the host see a new peer.
+ */
+const SEAT_ID = crypto.randomUUID()
+
+export function seatId(): PeerId {
+  return SEAT_ID
+}
+
+/**
+ * `tag` separates the two handshakes that travel the same socket: absent means
+ * the movie's connection, `voice` means the audio-only one (§14.1). Every
+ * message is additive, so `PROTOCOL_VERSION` does not move (§9.1).
+ */
+export type SignalTag = 'voice'
+
 export type SignalMessage =
-  | { t: 'join'; id: PeerId }
-  | { t: 'offer'; to: PeerId; sdp: string }
-  | { t: 'answer'; from: PeerId; sdp: string }
-  | { t: 'ice'; from: PeerId; candidate: RTCIceCandidateInit }
+  | { t: 'join'; id: PeerId; tag?: SignalTag }
+  | { t: 'offer'; to: PeerId; sdp: string; tag?: SignalTag }
+  | { t: 'answer'; from: PeerId; sdp: string; tag?: SignalTag }
+  | { t: 'ice'; from: PeerId; candidate: RTCIceCandidateInit; tag?: SignalTag }
 
 const SIGNAL_TYPES = new Set(['join', 'offer', 'answer', 'ice'])
 

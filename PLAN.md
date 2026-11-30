@@ -575,6 +575,13 @@ Run before playback starts, every time.
 - Constraints: `echoCancellation:true, noiseSuppression:true, autoGainControl:true`.
 - Device selection for input; output uses the system device.
 
+**Built (2026-11-30):** a second `RTCPeerConnection` per pair carrying one Opus track each way,
+32 kbps, signalled as `voice`-tagged messages on the room socket, with push-to-talk on `V` and on
+the mic button. The microphone is not opened until the first hold, and a window that loses focus
+releases it. Measured on one machine with Chrome's fake capture device (§28.20). **Not built:**
+the open-mic toggle, input device selection, the §14.2 mixing (separate voice volume, ducking,
+per-person mute), and camera (§14.3).
+
 ### 14.2 Mixing
 
 - Movie audio and voice audio are separate elements with **separate volume sliders**.
@@ -793,7 +800,14 @@ Tone: plain, specific, never cute. No exclamation marks. No "Oops".
 | `relay-cap` | "Relay limit reached for this session. Playback stops here rather than running up a bill." |
 | `buffering-long` | "Waiting for Sam's connection." |
 
-### 20.3 Browser
+### 20.3 Voice
+
+| Code | Copy |
+|---|---|
+| `mic-blocked` | "The microphone is blocked. Allow it in the browser, then hold V again." |
+| `hold-to-talk` | "Hold V to talk" (the mic button's tooltip) |
+
+### 20.4 Browser
 
 | Code | Copy |
 |---|---|
@@ -926,8 +940,9 @@ reload: unreachable in 7.2 s, back in the room in 13.9 s, and the player says so
 one tab offline (28/28, §28.19). *Left:* the §22.2 pass
 over a real network — two machines, a real path — which the loopback runs cannot stand in for.
 
-**M2 — direct connection.** Data channel + Service Worker range serving, relay fallback with
-cap, reconnect, voice with push-to-talk.
+**M2 — direct connection.** Data channel + Service Worker range serving, reconnect, voice with
+push-to-talk (all three built and measured on one machine: §28.19, §28.20), relay fallback with cap
+(still open: it needs a TURN account, and §10.4's hard stop cannot be measured without one).
 
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass.
@@ -1007,12 +1022,12 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 ## 28. Amendments from M0 (2026-11-25)
 
 Both spikes in §22.1 passed. What they measured, what running the three-seat player then turned
-up, what porting the owner's design forced, settling §6.2's file picker, and the first piece of
-M1 have changed **nineteen** things in this document. Each entry names the section it amends and
+up, what porting the owner's design forced, settling §6.2's file picker, the first piece of
+M1 and M2's voice have changed **twenty** things in this document. Each entry names the section it amends and
 the measurement behind it: **§28.1–§28.9** come from the two spikes, **§28.10–§28.17** from the
 product UI, from playing a real movie with three people, and from the companion's own build,
-**§28.18** from the evidence itself changing under the log, and **§28.19** from building §8's room
-service. The ffmpeg recipes for
+**§28.18** from the evidence itself changing under the log, **§28.19** from building §8's room
+service, and **§28.20** from voice over its own connection. The ffmpeg recipes for
 the test files and the browser snippets behind each measurement are in `scripts/`
 (`scripts/README.md` says which snippet produces which number), so a clone can rerun them rather
 than take them on trust. Owner-approved on this date; the naming rule in §26.1 and everything in `RULES.md` are
@@ -1795,3 +1810,47 @@ neither reaches the site's bundle or the companion app.
 
 Owner-authorised on 2026-11-28 as part of closing M0 and starting M1; the naming rule in §26.1 and
 everything in `RULES.md` are untouched.
+
+## 28.20 Voice on its own connection (2026-11-30)
+
+§14.1's voice, built and measured on one machine. **What was built:** `engine/voice.ts` opens one
+`RTCPeerConnection` per pair whose only media is one Opus track in each direction (32 kbps mono,
+echo cancellation, noise suppression, automatic gain), so a saturated bulk channel cannot delay a
+sentence. The handshake travels the room socket the movie already uses, tagged `voice`, because one
+socket per tab is the room's own rule (§8) — a second connection would be a second seat. The host
+offers when a viewer's `join` arrives, the viewer answers with `sendrecv` set on the offered
+transceiver, and the mic is attached later with `replaceTrack`, which needs no renegotiation and is
+what makes the microphone optional. Push-to-talk is on `V` and on the mic button; a released key, a
+pointer leaving the button, and a window losing focus all close it. The microphone is opened on the
+first hold and never before.
+
+**The measurement.** `12-voice.mjs` drives the same two visible windows `09` uses, with Chrome's
+fake capture device (`--use-fake-device-for-media-stream`), and reads the inbound level from
+`getStats()`. It passed **27/27** twice. The viewer's inbound peak from the host's tone was 0.0614
+and the host's from the guest's was 1.0 and 0.0156 across runs, against a 0.01 threshold, with both
+floors back at 0 after release; the microphone traces are empty until the first key press in both
+tabs; and the movie kept playing throughout (host 5.4 s → 18.0 s, viewer 5.4 s → 18.0 s in one run,
+0.6 s → 14.2 s in the other).
+
+**Two defects the run forced, both fixed at the cause.** The first run left a silent room: the
+viewer had no voice connection at all, because the host offers once per `join` and that one frame
+was lost in the moment the page mounted. A viewer now asks (`join`, tagged `voice`) every 3 s until
+it has a connection, and the host re-offers when its peer is dead or has sat unconnected for 8 s.
+The second run connected, but only on the retry: both traces sat in `connecting` for ten seconds
+because ICE gathering starts the instant the local description is set, so the first candidates
+reached the other side before the offer did and were dropped. Candidates that arrive before a
+remote description now wait in a queue and are flushed the moment it exists. After the fix the
+first offer connected in both directions with no retry: the host's connection came up 3.2 s after
+it offered, and the viewer's 0.3 s after it answered.
+
+**What was not verified.** The microphone was Chrome's test tone, not a real device, and no relay
+was involved: packets never left the machine. Only two windows were used, so three-way voice, a
+host talking to two guests at once, and the §14.2 mixing (separate voice volume, ducking, per-person
+mute), the open-mic toggle, input device selection and §14.3's camera are unbuilt, as §14.1 says.
+Speech clarity over a real network is §22.2's business, not this run's.
+
+**A note for the dev server.** Vite's hot reload can hand a tab a second copy of a module, and one
+run's host trace showed two offers for two different seat ids with only one live viewer in the room.
+`openSignal` sharing by room code means one socket either way, but a reloaded module makes a new
+seat id; a built bundle cannot. The evidence scripts are run against whichever server is up, so a
+`?t=` module instance is a dev-server artefact to be aware of, not a product state.
