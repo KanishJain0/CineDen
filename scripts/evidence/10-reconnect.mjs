@@ -179,6 +179,33 @@ async function main() {
     console.log(`host    ${JSON.stringify(hostPlaying)}\n`)
     check('the viewer plays the movie after the reconnect', viewerPlaying === true)
 
+    // Mid-movie the lobby's outage screen is gone, so the player itself has to
+    // say what happened — quietly, and only while it is true.
+    const marked = await viewer.evaluate('window.__cinedenMarker')
+    await stopService()
+    const movieLostAt = Date.now()
+    const playerSaid = await viewer.until('document.body.innerText.includes("Room service unreachable")', 25_000)
+    check('the player says the room service is unreachable', playerSaid === true, `after ${seconds(Date.now() - movieLostAt)}`)
+    const hostPlayerSaid = await host.until('document.body.innerText.includes("Room service unreachable")', 25_000)
+    check('the host\'s player says it too', hostPlayerSaid === true)
+    const keptPlaying = await viewer.evaluate('(() => { const v = document.querySelector("video"); return !!v && !v.paused && v.readyState >= 2 })()')
+    check('the movie keeps playing through the socket outage', keptPlaying === true)
+    check(
+      'the player did not call the room ended',
+      !(await viewer.text()).includes('That room has ended'),
+      (await viewer.text()).split('\n').find((row) => row.includes('unreachable')) ?? '',
+    )
+    check('playback survived the outage in the same document', (await viewer.evaluate('window.__cinedenMarker ?? null')) === marked)
+
+    const movieBackAt = Date.now()
+    await startService()
+    const indicatorGone = await viewer.until('!document.body.innerText.includes("Room service unreachable")', 30_000)
+    check('the indicator disappears on reconnect', indicatorGone === true, `after ${seconds(Date.now() - movieBackAt)}`)
+    const hostIndicatorGone = await host.until('!document.body.innerText.includes("Room service unreachable")', 30_000)
+    check('and on the host\'s player too', hostIndicatorGone === true)
+    const stillPlaying = await viewer.evaluate('(() => { const v = document.querySelector("video"); return !!v && !v.paused && v.currentTime > 0 })()')
+    check('the movie is still playing after the reconnect', stillPlaying === true)
+
     const after = `after the drop (${Date.now().toString(36)})`
     const typed = await viewer.setField('textarea[placeholder="Add your commentary…"]', after)
     const sent = await viewer.clickSelector('button[aria-label="Send message"]')

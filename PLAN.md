@@ -922,7 +922,8 @@ companion app, sync engine, player UI. One file, two people, real movie. *Built 
 room service (§8, §28.19) at `https://cineden-room.cineden.workers.dev`, the site's transport onto
 it, and the join page's unreachable-versus-gone distinction. A movie played through that socket in
 two windows at 94 ms median drift (22/22, §28.19), and a dropped room socket recovered without a
-reload: unreachable in 7.2 s, back in the room in 13.9 s (14/14, §28.19). *Left:* the §22.2 pass
+reload: unreachable in 7.2 s, back in the room in 13.9 s, and the player says so mid-movie (22/22,
+§28.19). *Left:* the §22.2 pass
 over a real network — two machines, a real path — which the loopback runs cannot stand in for.
 
 **M2 — direct connection.** Data channel + Service Worker range serving, relay fallback with
@@ -1580,7 +1581,7 @@ an unreachable screen while the link is down. Checked both ways with
 the room service" in **1.7 s**, 3/3; with the service up and no host in that room it reads "That room
 has ended" in **3.5 s**, 3/3 — the two states are now told apart, which the old message could not do.
 
-**A dropped socket, and the room coming back** — `scripts/evidence/10-reconnect.mjs`, **14/14** on
+**A dropped socket, and the room coming back** — `scripts/evidence/10-reconnect.mjs`, **22/22** on
 2026-11-28. A host and a viewer sit in a lobby over the socket; the script owns the room service and
 kills its whole process tree mid-room (`taskkill /T` on its own `npm run room`), then starts it
 again. What the two pages did:
@@ -1593,7 +1594,19 @@ again. What the two pages did:
   back in the same room, the viewer on the sofa under the host's name and the host's lobby showing
   the viewer seated again;
 - the host then pressed Start movie and the viewer played it (`readyState` 4), and chat went both
-  ways — so the recovered socket carries start, signalling and chat, not just presence.
+  ways — so the recovered socket carries start, signalling and chat, not just presence;
+- the service was killed a second time **while the movie was playing**. The lobby's outage screen
+  is not on screen then, so the player carries its own: a quiet pill at the top of the picture,
+  "Room service unreachable, reconnecting…", which appeared **5.0 s** after the kill on both windows,
+  while the movie kept playing (the picture is peer to peer; the socket only carries the room), and
+  disappeared **8.9 s** after the service came back. Neither window reloaded, neither said the room
+  ended, and chat still went both ways after that second rejoin.
+
+The pill lives in `Watching`, which now receives the link beside the room's members: `room.tsx`
+already gates its full-page outage screen on `phase === 'waiting'`, so the two never overlap, and the
+pill is `role="status"` with the same sentence in the player's screen-reader line. It says nothing
+about the movie because the movie does not depend on the socket — a stalled picture is the engine's
+`buffering` state, which is a different thing and still says "Waiting for the connection."
 
 A socket that opens and then drops reports `connecting` while it retries, and only after 5 s without
 a successful handshake (`LOST_MS`) does it report `unreachable`; the retry itself is every second in
