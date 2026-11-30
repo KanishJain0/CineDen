@@ -25,10 +25,13 @@ import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
 import type { ChatMessage, Member, RoomLink } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
+import { trace } from '@/lib/trace'
 
 type Props = {
   code: string
   me: string
+  /** This tab's room id: `me` is a name, and members carry ids. */
+  meId: string
   isHost: boolean
   /** Posts a system line into the room chat, such as "Sam paused at 4:12". */
   notify: (text: string) => void
@@ -65,6 +68,7 @@ function mediaErrorText(error: MediaError | null) {
 export function Watching({
   code,
   me,
+  meId,
   isHost,
   notify,
   startAt,
@@ -229,7 +233,7 @@ export function Watching({
     !isHost && dur && viewerStatus && viewerStatus.hostPosition > 0
       ? Math.min(100, (viewerStatus.hostPosition / dur) * 100)
       : null
-  const other = members.find((member) => member.id !== me && member.role !== (isHost ? 'host' : 'viewer'))?.name ?? hostName
+  const other = members.find((member) => member.id !== meId && member.role !== (isHost ? 'host' : 'viewer'))?.name ?? hostName
   // §12.5: the host is the one who has to say who it is holding the movie for.
   const waitingLine = blocked
     ? null
@@ -291,7 +295,10 @@ export function Watching({
                 setPlaying(false)
                 onMovieEnded()
               }}
-              onError={(event) => setError(mediaErrorText(event.currentTarget.error))}
+              onError={(event) => {
+                trace(`media error ${event.currentTarget.error?.code} ${event.currentTarget.error?.message ?? ''}`)
+                setError(mediaErrorText(event.currentTarget.error))
+              }}
             />
 
             {link === 'unreachable' && (

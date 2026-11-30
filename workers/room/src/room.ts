@@ -199,6 +199,9 @@ export class Room {
     const seat = session.seat
     if (!seat) return
     if (typeof message.id === 'string' && message.id !== seat.id) return
+    // The seat may have moved to a newer socket (a reconnect that raced the old
+    // socket's goodbye). That socket owns the seat now; this one cannot end it.
+    if (seat.socket !== socket) return
     session.seat = null
     seat.socket = null
     if (this.seats.get(seat.id) !== seat) return
@@ -208,7 +211,7 @@ export class Room {
 
   private chat(socket: WebSocket, session: Session, message: Record<string, unknown>): void {
     const seat = session.seat
-    if (!seat) return
+    if (!seat || seat.socket !== socket) return
     if (!this.allow(session.chatAt, CHAT_LIMIT)) return
     const body = text(message.text, ROOM_CHAT_MAX)
     if (!body) return
@@ -221,7 +224,7 @@ export class Room {
 
   private typing(socket: WebSocket, session: Session, message: Record<string, unknown>): void {
     const seat = session.seat
-    if (!seat) return
+    if (!seat || seat.socket !== socket) return
     const now = Date.now()
     if (now - session.typingAt < TYPING_LIMIT.windowMs) return
     session.typingAt = now
@@ -234,7 +237,7 @@ export class Room {
     if (!session) return
     this.sessions.delete(socket)
     const seat = session.seat
-    if (seat && this.seats.get(seat.id) === seat) {
+    if (seat && seat.socket === socket && this.seats.get(seat.id) === seat) {
       seat.socket = null
       this.seats.delete(seat.id)
       this.broadcast({ t: 'bye', id: seat.id, name: seat.name, role: seat.role }, socket)

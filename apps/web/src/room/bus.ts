@@ -46,6 +46,8 @@ type Connection = {
   retry: number | null
   /** Escalation to `unreachable` while a socket that had opened stays down. */
   lost: number | null
+  /** A handshake that never completes is a blackholed service, not a slow one. */
+  handshake: number | null
   /** The last `hello`, resent after a reconnect so the seat comes straight back. */
   hello: RoomEvent | null
 }
@@ -59,6 +61,8 @@ const RETRY_MS = 1000
  * changes what a person is told, never what the transport does.
  */
 const LOST_MS = 5000
+/** How long a connect may hang before it is treated as no service at all. */
+const CONNECT_MS = 8000
 
 const connections = new Map<string, Connection>()
 
@@ -79,8 +83,18 @@ function setLink(connection: Connection, link: RoomLink): void {
 function connect(connection: Connection, code: string): void {
   const socket = new WebSocket(roomSocketUrl(code, roomOrigin()))
   connection.socket = socket
+  // A port that drops the packets instead of refusing them leaves a socket in
+  // CONNECTING for far longer than any page should say "Connecting..." — and
+  // never a close, so the link could not report anything. Closing it here turns
+  // a black hole into the same `unreachable` a refused connection gives.
+  const handshake = window.setTimeout(() => {
+    if (connection.socket === socket && socket.readyState === WebSocket.CONNECTING) socket.close()
+  }, CONNECT_MS)
+  connection.handshake = handshake
 
   socket.addEventListener('open', () => {
+    window.clearTimeout(handshake)
+    if (connection.handshake === handshake) connection.handshake = null
     connection.open = true
     connection.reached = true
     if (connection.lost !== null) window.clearTimeout(connection.lost)
@@ -106,6 +120,8 @@ function connect(connection: Connection, code: string): void {
   })
 
   socket.addEventListener('close', () => {
+    window.clearTimeout(handshake)
+    if (connection.handshake === handshake) connection.handshake = null
     connection.open = false
     connection.socket = null
     if (connection.closed) return
@@ -150,6 +166,7 @@ export function openRoom(code: string) {
       refs: 0,
       retry: null,
       lost: null,
+      handshake: null,
       hello: null,
     }
     connections.set(code, connection)
@@ -190,8 +207,10 @@ export function openRoom(code: string) {
       current.closed = true
       if (current.retry !== null) window.clearTimeout(current.retry)
       if (current.lost !== null) window.clearTimeout(current.lost)
+      if (current.handshake !== null) window.clearTimeout(current.handshake)
       current.retry = null
       current.lost = null
+      current.handshake = null
       connections.delete(code)
       current.handlers.clear()
       current.statusHandlers.clear()

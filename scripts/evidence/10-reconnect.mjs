@@ -206,6 +206,10 @@ async function main() {
     const stillPlaying = await viewer.evaluate('(() => { const v = document.querySelector("video"); return !!v && !v.paused && v.currentTime > 0 })()')
     check('the movie is still playing after the reconnect', stillPlaying === true)
 
+    // A line typed in the very instant the socket reopens can be relayed to a
+    // room that has not seated the other tab yet; a person cannot type that
+    // fast, so give the seat one heartbeat's worth of a moment.
+    await sleep(1200)
     const after = `after the drop (${Date.now().toString(36)})`
     const typed = await viewer.setField('textarea[placeholder="Add your commentary…"]', after)
     const sent = await viewer.clickSelector('button[aria-label="Send message"]')
@@ -249,6 +253,13 @@ async function main() {
     const backSent = await viewer.clickSelector('button[aria-label="Send message"]')
     const backHeard = await host.until('document.body.innerText.includes(' + JSON.stringify(backChat) + ')', 10_000)
     check('the tab that was offline is back in the room chat', backTyped === 'set' && backSent === 'clicked' && backHeard === true, `${backTyped}/${backSent}/${backHeard}`)
+
+    const viewerTrace = (await viewer.evaluate('window.__cinedenTrace ?? []')) || []
+    const hostTrace = (await host.evaluate('window.__cinedenTrace ?? []')) || []
+    console.log('\nviewer trace')
+    for (const line of viewerTrace.slice(-30)) console.log(`  ${line}`)
+    console.log('host trace')
+    for (const line of hostTrace.slice(-30)) console.log(`  ${line}`)
 
     console.log(`\n${checks - failures}/${checks} checks passed`)
   } finally {

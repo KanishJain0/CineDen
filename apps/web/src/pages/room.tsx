@@ -127,6 +127,7 @@ function Session({ code }: { code: string }) {
       <Watching
         code={code}
         me={name}
+        meId={room.id}
         isHost={isHost}
         notify={room.notify}
         startAt={room.resumeAt}

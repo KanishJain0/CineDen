@@ -3,6 +3,7 @@ import { createClockSync, localNow } from './clock'
 import { unpackFrame } from './framing'
 import { describe } from './loopback'
 import { heapBytes } from './meter'
+import { trace } from '@/lib/trace'
 import { HOST_ID, openSignal } from './signal'
 
 export type ViewerStatus = {
@@ -36,7 +37,15 @@ export type ViewerStatus = {
 type ActiveRange = {
   id: number
   port: MessagePort
+  /** Bytes already handed to the Service Worker, so a retry resumes here. */
+  next: number
+  end: number
+  /** How many times this range has been re-requested after a failure. */
+  retries: number
 }
+
+/** A range is re-requested from where it stopped; past this it is really broken. */
+const RANGE_RETRIES = 3
 
 export type Viewer = { stop(): void; startPlayback(at?: number): Promise<void>; pausePlayback(): void }
 
@@ -180,7 +189,8 @@ export function createViewer(
       return
     }
     const id = nextRangeId++
-    active.set(id, { id, port })
+    const range = { id, port, next: 0, end: 0, retries: 0 }
+    active.set(id, range)
 
     port.onmessage = (event: MessageEvent<{ t: string }>) => {
       if (event.data.t !== 'cancel') return
@@ -191,14 +201,31 @@ export function createViewer(
     try {
       if (!status.size) throw new Error('no file size from the host yet')
       const { start, end } = parseRangeHeader(header, status.size)
+      range.next = start
+      range.end = end
       port.postMessage({ t: 'start', start, end, size: status.size, mime: status.mime })
       sendCtrl({ t: 'rangeReq', id, start, end })
     } catch (error) {
+      trace(`viewer: range open failed ${describe(error)}`)
       status.lastError = describe(error)
       port.postMessage({ t: 'start-error', message: describe(error) })
       active.delete(id)
       publish()
     }
+  }
+
+  /**
+   * Ask for whatever of this range has not arrived yet. A range can stop early
+   * for its own reasons — a bulk buffer that never drained, or the peer
+   * connection reconnecting — and the Service Worker's stream is still open, so
+   * the bytes are picked up where they stopped instead of the movie dying.
+   */
+  function requestRemaining(range: ActiveRange) {
+    if (range.next > range.end) {
+      closeRange(range)
+      return
+    }
+    sendCtrl({ t: 'rangeReq', id: range.id, start: range.next, end: range.end })
   }
 
   /** §12.4: nudges stay inaudible (pitch preserved) and inside ±8%. */
@@ -412,6 +439,7 @@ export function createViewer(
   /** One peer connection per attempt; a restarted host gets a fresh one. */
   function openConnection() {
     if (stopped) return
+    trace('viewer: pc attempt')
     if (retryTimer !== null) {
       window.clearTimeout(retryTimer)
       retryTimer = null
@@ -434,18 +462,23 @@ export function createViewer(
     const bindCtrl = (channel: RTCDataChannel) => {
       ctrl = channel
       channel.onopen = () => {
+        trace('viewer: ctrl open')
         if (retryTimer !== null) {
           window.clearTimeout(retryTimer)
           retryTimer = null
         }
         status.state = 'connected to host'
         sendCtrl({ t: 'hello', protocol: PROTOCOL_VERSION, role: 'viewer', name })
+        // Ranges in flight when the last connection went belong to this one now:
+        // a new data channel carries no bytes of its own.
+        for (const range of active.values()) requestRemaining(range)
         // Nothing can be measured against the host's clock until this completes.
         clock.start()
         reportBuffer()
         publish()
       }
       channel.onclose = () => {
+        trace('viewer: ctrl close')
         clock.stop()
         status.state = 'host disconnected'
         publish()
@@ -481,8 +514,16 @@ export function createViewer(
           publish()
         } else if (message.t === 'rangeErr') {
           const range = active.get(message.id)
-          if (range) closeRange(range, message.reason)
           status.lastError = message.reason
+          if (range && range.retries < RANGE_RETRIES) {
+            range.retries += 1
+            trace(`viewer: range ${message.id} retry ${range.retries} from ${range.next}`)
+            requestRemaining(range)
+            publish()
+            return
+          }
+          trace(`viewer: rangeErr ${message.reason}`)
+          if (range) closeRange(range, message.reason)
           publish()
         }
       }
@@ -507,6 +548,7 @@ export function createViewer(
         const { id, payload } = unpackFrame(message.data)
         const range = active.get(id)
         if (!range) return
+        range.next += payload.byteLength
         status.bytesReceived += payload.byteLength
         // The 4-byte frame header is stripped here, so one copy is unavoidable;
         // it is then handed to the Service Worker by transfer, without another.
@@ -515,6 +557,7 @@ export function createViewer(
       }
     }
     connection.onconnectionstatechange = () => {
+      trace(`viewer: pc ${connection.connectionState}`)
       if (pc !== connection) return
       if (connection.connectionState === 'failed' || connection.connectionState === 'closed') scheduleReconnect()
     }

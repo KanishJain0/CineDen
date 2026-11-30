@@ -142,12 +142,18 @@ tree, because wrangler respawns a child killed on its own.
   `https://cineden-room.cineden.workers.dev`, twice each on 2026-11-28. `09-two-windows.mjs` passed
   **22/22** (median drift 94 ms, worst 264 ms over 19.69 s). `09b-join-offline.mjs` passed **3/3**
   for each verdict — unreachable in 1.7 s with the service stopped, gone in 3.5 s without a host.
-  `10-reconnect.mjs` passed **28/28**: unreachable 7.2 s after the service was killed, both tabs
-  back in the room 13.9 s after the restart began, movie and chat working again, no reload; killed
-  again mid-movie, the player's indicator appeared in 5.0 s, the picture kept playing, the indicator
-  went 8.9 s after the service returned, and chat worked after that rejoin too; with the viewer tab
-  offline its indicator came 5.1 s after the socket was lost and cleared 10.1 s after the tab was
-  back online, same document, chat working.
+  `10-reconnect.mjs` passed **28/28** on 2026-11-28 and twice more after the playback fixes below:
+  unreachable 7.2 s after the service was killed, both tabs back in the room 13.9 s after the
+  restart began, movie and chat working again, no reload; killed again mid-movie, the player's
+  indicator appeared in 5.0 s, the picture kept playing, the indicator went 8.9 s after the service
+  returned, and chat worked after that rejoin too; with the viewer tab offline its indicator came
+  5.1 s after the socket was lost and cleared 10.1 s after the tab was back online, same document,
+  chat working. `09-two-windows.mjs` re-passed **22/22** after the engine changes (median drift
+  −22 ms, worst 305 ms over 19.83 s).
+- **The engine's mid-playback drop:** the failure those runs showed was traced with
+  `window.__cinedenTrace` (`lib/trace.ts`) to a bulk-channel drain timeout firing on a healthy
+  channel, and two follow-on defects that made it fatal. §28.19 lists the chain, the three fixes and
+  the facts that a trace ring now records here.
   §28.19 lists what each covers and what it does not.
 - **Not checked here:** the snippets were not re-run end to end while this folder was written — a
   full pass is ~20 minutes per tab for §28.14, and the three-tab runs need a person driving tabs.
