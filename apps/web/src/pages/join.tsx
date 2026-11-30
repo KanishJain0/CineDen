@@ -6,7 +6,10 @@ import { NameDialog } from '@/components/cineden/NameDialog'
 import { session, useSession } from '@/lib/session'
 import { openRoom } from '@/room/bus'
 
-type Status = 'connecting' | 'gone' | 'full'
+type Status = 'connecting' | 'gone' | 'full' | 'unreachable'
+
+/** How long an *open* room has to answer the probe before it counts as ended. */
+const PROBE_MS = 1600
 
 export function Join() {
   const { code } = useParams({ from: '/join/$code' })
@@ -19,6 +22,26 @@ export function Join() {
     if (!name) return
     const id = crypto.randomUUID()
     const room = openRoom(code)
+    let timer: number | null = null
+
+    const stopTimer = () => {
+      if (timer !== null) window.clearTimeout(timer)
+      timer = null
+    }
+
+    // Probe, do not join: a closed room must not leave a phantom guest behind.
+    const ask = () => {
+      room.post({ t: 'probe', id })
+      // The 1.6s is the room's time to answer, so it starts when the socket is
+      // open: counting the handshake against it made a slow connection look like
+      // a room that had ended.
+      stopTimer()
+      timer = window.setTimeout(() => {
+        timer = null
+        if (!navigated.current) setStatus('gone')
+      }, PROBE_MS)
+    }
+
     const off = room.on((event) => {
       if (event.t === 'full' && event.id === id) {
         navigated.current = true
@@ -30,16 +53,27 @@ export function Join() {
         void navigate({ to: '/room/$code', params: { code } })
       }
     })
-    // Probe, do not join: a closed room must not leave a phantom guest behind.
-    room.post({ t: 'probe', id })
 
-    // No host answered: the room closed or never existed (PLAN §20.1).
-    const timer = window.setTimeout(() => {
-      if (!navigated.current) setStatus('gone')
-    }, 1600)
+    // Silence means one of two very different things, and only the socket can
+    // tell them apart: a room whose host has gone (§20.1), or a room service
+    // that is not answering at all. The transport keeps retrying, so a service
+    // that comes back puts this page back to "connecting" on its own.
+    const offLink = room.onLink((link) => {
+      if (navigated.current) return
+      if (link === 'unreachable') {
+        stopTimer()
+        setStatus('unreachable')
+        return
+      }
+      if (link === 'open') {
+        setStatus('connecting')
+        ask()
+      }
+    })
 
     return () => {
-      window.clearTimeout(timer)
+      stopTimer()
+      offLink()
       off()
       room.close()
     }
@@ -65,7 +99,9 @@ export function Join() {
               <p>
                 {status === 'gone'
                   ? 'That room has ended. Rooms close when the movie does.'
-                  : 'This room is full. It holds three people.'}
+                  : status === 'unreachable'
+                    ? "We can't reach the room service. The room itself is probably fine — check your connection, we keep trying."
+                    : 'This room is full. It holds three people.'}
               </p>
               <Button variant="hero" size="xl" className="w-full" onClick={() => void navigate({ to: '/' })}>
                 Back to start

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VIEWER_CAPACITY } from '@cineden/protocol'
-import { openRoom, type ChatMessage, type EndReason, type Member, type RoomFile, type Role } from './bus'
+import { openRoom, type ChatMessage, type EndReason, type Member, type RoomFile, type Role, type RoomLink } from './bus'
 
 export type RoomPhase = 'waiting' | 'started' | 'ended' | 'full'
 
@@ -35,6 +35,8 @@ export function useRoom({ code, me, role, file }: Options) {
   const [typing, setTyping] = useState<{ name: string; until: number } | null>(null)
   /** The file the host announced, so a viewer's lobby can name the movie. */
   const [hostFile, setHostFile] = useState<RoomFile | null>(null)
+  /** Whether the room service is answering, as opposed to what the room says. */
+  const [link, setLink] = useState<RoomLink>('connecting')
   /** Where a reloaded host has to put its playhead to rejoin the running movie. */
   const [resumeAt, setResumeAt] = useState(0)
 
@@ -62,6 +64,7 @@ export function useRoom({ code, me, role, file }: Options) {
     if (!me) return
     const room = openRoom(code)
     bus.current = room
+    const offLink = room.onLink(setLink)
     known.current.set(id, { id, name: me, role, seen: Date.now() })
     flush()
 
@@ -244,6 +247,7 @@ export function useRoom({ code, me, role, file }: Options) {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('pagehide', onPageHide)
       window.removeEventListener('pageshow', onPageShow)
+      offLink()
       off()
       post({ t: 'bye', id, name: me, role })
       room.close()
@@ -306,6 +310,7 @@ export function useRoom({ code, me, role, file }: Options) {
 
   return {
     id,
+    link,
     members,
     phase,
     endReason,

@@ -21,7 +21,15 @@ export type { ChatMessage, EndReason, Member, Role, RoomEvent, RoomFile }
 
 export type WireMessage = RoomEvent | SignalMessage
 
+/**
+ * Whether the room service is answering at all. Separate from what the room
+ * says: a code that nobody answers and a service that cannot be reached look
+ * identical from above — no host, and silence — and only this tells them apart.
+ */
+export type RoomLink = 'connecting' | 'open' | 'unreachable'
+
 type Handler = (event: WireMessage) => void
+type LinkHandler = (link: RoomLink) => void
 
 type Connection = {
   socket: WebSocket | null
@@ -30,6 +38,10 @@ type Connection = {
   /** Events posted before the socket opened, in the order they were posted. */
   outbox: WireMessage[]
   handlers: Set<Handler>
+  statusHandlers: Set<LinkHandler>
+  link: RoomLink
+  /** Set once a handshake has completed; until then a close means "unreachable". */
+  reached: boolean
   refs: number
   retry: number | null
   /** The last `hello`, resent after a reconnect so the seat comes straight back. */
@@ -49,12 +61,20 @@ function roomOrigin(): string {
   return import.meta.env.DEV ? 'http://127.0.0.1:8787' : location.origin
 }
 
+function setLink(connection: Connection, link: RoomLink): void {
+  if (connection.link === link) return
+  connection.link = link
+  for (const handler of connection.statusHandlers) handler(link)
+}
+
 function connect(connection: Connection, code: string): void {
   const socket = new WebSocket(roomSocketUrl(code, roomOrigin()))
   connection.socket = socket
 
   socket.addEventListener('open', () => {
     connection.open = true
+    connection.reached = true
+    setLink(connection, 'open')
     if (connection.hello) socket.send(JSON.stringify(connection.hello))
     for (const event of connection.outbox.splice(0)) socket.send(JSON.stringify(event))
   })
@@ -77,7 +97,13 @@ function connect(connection: Connection, code: string): void {
   socket.addEventListener('close', () => {
     connection.open = false
     connection.socket = null
-    if (connection.closed || connection.retry !== null) return
+    if (connection.closed) return
+    // A socket that never finished its handshake means nothing is listening at
+    // that origin — a stopped service, a wrong `VITE_ROOM_ORIGIN`, a blocked
+    // port — which is not the same as a room whose host has gone. A socket that
+    // had been open and dropped is just reconnecting.
+    setLink(connection, connection.reached ? 'connecting' : 'unreachable')
+    if (connection.retry !== null) return
     connection.retry = window.setTimeout(() => {
       connection.retry = null
       if (!connection.closed) connect(connection, code)
@@ -90,7 +116,19 @@ function connect(connection: Connection, code: string): void {
 export function openRoom(code: string) {
   let connection = connections.get(code)
   if (!connection) {
-    connection = { socket: null, open: false, closed: false, outbox: [], handlers: new Set(), refs: 0, retry: null, hello: null }
+    connection = {
+      socket: null,
+      open: false,
+      closed: false,
+      outbox: [],
+      handlers: new Set(),
+      statusHandlers: new Set(),
+      link: 'connecting',
+      reached: false,
+      refs: 0,
+      retry: null,
+      hello: null,
+    }
     connections.set(code, connection)
     connect(connection, code)
   }
@@ -112,6 +150,17 @@ export function openRoom(code: string) {
         current.handlers.delete(handler)
       }
     },
+    /**
+     * The handshake, not the room. Called immediately with where the socket
+     * stands, then on every change, so a caller never has to race the connect.
+     */
+    onLink(handler: LinkHandler) {
+      current.statusHandlers.add(handler)
+      handler(current.link)
+      return () => {
+        current.statusHandlers.delete(handler)
+      }
+    },
     close() {
       current.refs -= 1
       if (current.refs > 0) return
@@ -120,6 +169,7 @@ export function openRoom(code: string) {
       current.retry = null
       connections.delete(code)
       current.handlers.clear()
+      current.statusHandlers.clear()
       current.outbox.length = 0
       current.open = false
       current.socket?.close()
