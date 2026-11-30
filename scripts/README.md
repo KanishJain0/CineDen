@@ -57,7 +57,9 @@ which are designed to run in two different tabs at once.
 | §28.14 | Audio rate over the 20-minute file | `evidence/05-audio-rate.js` | host, then viewer |
 | §28.15 | Seats survive a hidden tab | `evidence/06-presence.js` | every tab, then hide them |
 | §28.15 | Host reload → handoff and drift after the hard seek | `evidence/07-handoff.js` | viewer |
-| §28.19 | §8's room service: seats, capacity, relay, rate limits, presence | `evidence/08-room-service.mjs` | none — Node, with `npm run room` running |
+| §28.19 | §8's room service: seats, capacity, relay, rate limits, presence | `evidence/08-room-service.mjs` | none — Node, with `npm run room` running (or `CINEDEN_ROOM` set) |
+| §28.19 | A movie playing through the room socket in two visible windows, with drift and a chat round trip | `evidence/09-two-windows.mjs` | two Chrome profiles; `npm run dev`, `npm run room` and the companion must be up |
+| §28.19 | Join page says a stopped service is unreachable, and an empty room has ended | `evidence/09b-join-offline.mjs` | same, with `CINEDEN_EXPECT=unreachable\|gone` |
 
 Drift, end to end:
 
@@ -84,6 +86,25 @@ CINEDEN_ROOM=https://<deployed-origin> node scripts/evidence/08-room-service.mjs
 It refuses to leave a room behind: every socket is closed at the end, and a room with no seats and
 no sockets deletes its own storage on the next alarm (§8.4).
 
+## The two-window proof
+
+`evidence/09-two-windows.mjs` is the product over the room socket, driven without touching the
+mouse: it starts two Chrome profiles with remote debugging on free ports, places them side by side
+as real visible windows, and drives both through the DevTools protocol (`evidence/cdp.mjs` holds the
+shared helpers). The host creates a room from `/new` with the companion's file, the viewer joins
+with the code, the host starts the movie, and the script samples both playheads for 20 s before
+sending a chat line from the viewer and reading it on the host's side.
+
+```sh
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/09-two-windows.mjs   # 22 assertions, exit 0 or 1
+CINEDEN_CODE=<code> CINEDEN_EXPECT=unreachable node scripts/evidence/09b-join-offline.mjs
+CINEDEN_CODE=<code> CINEDEN_EXPECT=gone node scripts/evidence/09b-join-offline.mjs
+```
+
+The companion's pair token is on its startup line; `CINEDEN_CDP_PORT` picks the first debug port if
+the default is busy. `09b` wants `npm run room` stopped for the `unreachable` run and running with
+an empty room for the `gone` run.
+
 ## What was and was not checked
 
 - **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
@@ -97,8 +118,11 @@ no sockets deletes its own storage on the next alarm (§8.4).
   picks, and the disk side is `tail -c +<offset + 1> file | head -c 100000 | sha256sum`.
 - **Checked:** the companion's path prompt, its argument route and the drain-ceiling figures are
   re-verified by their own notes in §28.13 and §28.17.
-- **Checked:** `08-room-service.mjs` passed **25/25** against `npm run room` on 2026-11-28; §28.19
-  lists what each assertion covers and what it does not.
+- **Checked:** `08-room-service.mjs` passed **25/25** against `npm run room` and **25/25** against
+  `https://cineden-room.cineden.workers.dev`, twice each on 2026-11-28. `09-two-windows.mjs` passed
+  **22/22** (median drift 94 ms, worst 264 ms over 19.69 s). `09b-join-offline.mjs` passed **3/3**
+  for each verdict — unreachable in 1.7 s with the service stopped, gone in 3.5 s without a host.
+  §28.19 lists what each covers and what it does not.
 - **Not checked here:** the snippets were not re-run end to end while this folder was written — a
   full pass is ~20 minutes per tab for §28.14, and the three-tab runs need a person driving tabs.
   They are the harness used for the §28 runs, normalised into files and annotated with the numbers

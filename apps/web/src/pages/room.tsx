@@ -65,11 +65,13 @@ function Session({ code }: { code: string }) {
   }, [room.phase])
 
   // A viewer who opens a code with no host behind it has joined a closed room.
-  // Only while the room is still waiting: "full" and "ended" are answers from a
-  // host that is very much there, and must not be overwritten by silence.
+  // Only once the room service has actually answered: a service that is not
+  // there says nothing about the room, and its silence is not an ending. Nor
+  // while the room is still waiting: "full" and "ended" are answers from a host
+  // that is very much there, and must not be overwritten by silence.
   useEffect(() => {
     if (isHost) return
-    if (room.phase !== 'waiting' || room.hostName) {
+    if (room.phase !== 'waiting' || room.hostName || room.link !== 'open') {
       setGone(false)
       return
     }
@@ -77,7 +79,7 @@ function Session({ code }: { code: string }) {
       if (!room.hostName) setGone(true)
     }, 5000)
     return () => window.clearTimeout(timer)
-  }, [isHost, room.hostName, room.phase])
+  }, [isHost, room.hostName, room.phase, room.link])
 
   const leave = useCallback(() => {
     session.reset()
@@ -86,6 +88,24 @@ function Session({ code }: { code: string }) {
 
   if (room.phase === 'ended' || gone) {
     return <Ended reason={gone ? 'host-left' : room.endReason} host={room.hostName} onDone={leave} />
+  }
+
+  // The service is not answering at all. That is not a closed room, and saying
+  // so would send someone away from a room that is still open.
+  if (room.link === 'unreachable' && room.phase === 'waiting') {
+    return (
+      <CenteredPage>
+        <div className="mx-auto max-w-lg py-10">
+          <h1 className="font-display text-4xl font-bold">Can't reach the room service.</h1>
+          <p className="mt-3 text-muted-foreground">
+            The room is not closed; nothing is answering on the socket. Check your connection — this page rejoins on its own.
+          </p>
+          <Button variant="hero" size="xl" className="mt-8" onClick={leave}>
+            Back to start
+          </Button>
+        </div>
+      </CenteredPage>
+    )
   }
 
   if (room.phase === 'full') {

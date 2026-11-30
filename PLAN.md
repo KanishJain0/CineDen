@@ -918,10 +918,11 @@ server re-measured from a public HTTPS origin (§28.7). Every M0 claim has a rer
 `scripts/`, release `v0.0.0-m0` carries the companion build, and no M0 gate is left open.
 
 **M1 — usable over a tunnel — started.** Room create/join, names, chat with typing indicator,
-companion app, sync engine, player UI. One file, two people, real movie. *Built:* the room
-service (§8, §28.19) and the site's transport onto it. *Left:* deploy the object — the owner's
-Cloudflare account is the one step that needs a person (§27) — then the §22.2 pass over a real
-network.
+companion app, sync engine, player UI. One file, two people, real movie. *Built and deployed:* the
+room service (§8, §28.19) at `https://cineden-room.cineden.workers.dev`, the site's transport onto
+it, and the join page's unreachable-versus-gone distinction. A movie played through that socket in
+two windows at 94 ms median drift (22/22, §28.19). *Left:* the §22.2 pass over a real network —
+two machines, a real path — which the loopback runs cannot stand in for.
 
 **M2 — direct connection.** Data channel + Service Worker range serving, relay fallback with
 cap, reconnect, voice with push-to-talk.
@@ -991,10 +992,10 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
-| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed so the preview matches `main`. A room cannot be created on it yet: the site's socket goes to its own origin until the room Worker is published (§28.19), which is the `404` rather than a bug. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees |
-| Room service (Durable Object) | written and verified locally, **deployed nowhere** | `workers/room` implements §8 (see §28.19) and is checked by `scripts/evidence/08-room-service.mjs` against `wrangler dev`: 23 assertions, no account, no deployment. It cannot be published through Sites — the managed deployer takes one Worker plus static assets and does not support custom Durable Object classes — and a direct `wrangler deploy` needs a Cloudflare account, which means `wrangler login` and a person clicking in a browser. That is the only M1 step waiting on the owner; everything else in M1 runs without it |
+| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees |
+| Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN` |
 | wrangler | present | 4.169.0 as a root dev dependency, with `@cloudflare/workers-types` for the worker's typecheck. Runs the room service locally (`npm run room`, workerd on `127.0.0.1:8787`). Never shipped and never in the site's bundle |
-| Cloudflare account | free plan confirmed, **not usable unattended** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The Room object exists as code (§28.19) and has never been deployed: the account still has no resources, because creating them needs `wrangler login` in a browser |
+| Cloudflare account | free plan, **in use** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The account holds one Worker and its `Room` namespace (`cineden-room`, §28.19), created after `wrangler login` on 2026-11-28 and nothing else. That login is still the only setup step that needs a person; it is done, and deployments from here run unattended under the stored auth |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
 | Sample media (recipes: `scripts/make-test-files.sh`) | chosen, one gap | `WhatsApp Video …mp4` (0.85 MB) for fast iteration, `Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.03 GB) and `The.Avengers.2012.1080p…mkv` (3.11 GB) for real playback, plus `big-1080p-4gb.mp4` (**5.32 GiB**, 20 min 1080p30, `co64`), generated with ffmpeg to close §11.4 (§28.7). `big-1080p-4gb.mp4` has since been regenerated — 5,423,803,397 bytes, SHA-256 `03b2b9ba…c8fa3f4` — and is not the byte-identical file these runs used (§28.18). Still no 20 GB file, so throughput at that size is untested |
 | Second machine | occasional | only for the four checks listed in §22.4 |
@@ -1530,8 +1531,19 @@ this converges to; `welcome` already carries that list.
 - **Nothing is stored.** The object writes `{alarmAt}` and nothing else (§8.3). Names and chat live
   in its memory and die with it, which is the shape RULES C1/C4 and A4 promise.
 
+**Deployed.** The object runs at `https://cineden-room.cineden.workers.dev` — Worker `cineden-room`,
+one `Room` class bound at the `ROOM` Durable Object namespace, SQLite-backed, on the owner's free
+tier (account `aivideoworkshop00@gmail.com`, `wrangler deploy` after the owner's one browser login).
+It cannot go through Sites' managed deployer, which takes one Worker plus static assets and no
+custom Durable Object classes, so it is its own Worker and the site points at it with
+`VITE_ROOM_ORIGIN`. The site's `/ws` proxy is still the cleaner long-term shape (§8.1) and is what a
+custom domain would want; the env var is what shipped, because a proxied socket would put the site
+Worker in the path of every heartbeat for no gain at three people.
+
 **Evidence — `scripts/evidence/08-room-service.mjs`, 25 assertions, `node` only, no account.**
-Against `npm run room` (workerd on `127.0.0.1:8787`): health reports protocol 1; a host is seated
+The same 25 pass against `npm run room` (workerd on `127.0.0.1:8787`) and against the deployed origin
+(`CINEDEN_ROOM=https://cineden-room.cineden.workers.dev`), two runs each on 2026-11-28. Health
+reports protocol 1; a host is seated
 and welcomed with its code and one member; a second live host is refused; a viewer is seated beside
 it; the host hears the arrival and the viewer receives the host's file in the same `hello`; the
 third seat is given out and a fourth socket is refused with `full`; chat reaches the other seats with
@@ -1541,6 +1553,31 @@ is answered with the host and is not seated; neither the prober nor the refused 
 receives the chat; a `bye` frees the seat for a new viewer; a closed socket frees it too; a
 heartbeat is relayed as presence; a reloaded host takes a room whose host socket closed; a plain
 GET on the socket route is 426 and a malformed code is refused.
+
+**A movie playing through the socket in two windows** — `scripts/evidence/09-two-windows.mjs`,
+22/22 on 2026-11-28. Two separate Chrome profiles (`scripts/evidence/cdp.mjs` drives both over the
+DevTools protocol, so no OS-level input is synthesised) sit side by side as two visible windows,
+960×760 at x=0 and x=980: the host creates a room from `/new` with the 8-minute H.264 file from
+the companion, the viewer joins from `/join/<code>`, the lobby counts the seat in, and the host
+presses Start movie. Measured over 19.69 s of wall clock and 38 samples in which both playheads were
+moving: host 0.29 s → 19.99 s (19.69 s of movie), viewer 0.51 s → 20.08 s (19.57 s), drift median
+**94 ms** and worst **264 ms**, viewer `readyState` 4 throughout. That is §28.9's method and §22.1's
+A2 bar (≤1 s) on the socket transport, with the peer path removed: no browser channel, no
+`RTCPeerConnection`, every start/stop/seek/notice frame through the `Room` object. The chat round
+trip is in the same pass — the viewer sends a line, the host's window shows it under the seat's
+name.
+
+**A room service that is not there says so.** `PROBE_MS = 1600` in `join.tsx` timed the whole room
+probe, and a refused handshake took the full 1.6 s, so a stopped service looked like an ended room:
+"That room has ended" for a server that was simply down. The transport now reports a `RoomLink`
+(`connecting` | `open` | `unreachable`) separately from what it knows about the room — a close
+before the socket ever opened is `unreachable`, a close after an open socket is `connecting` while it
+retries — and the join page arms its 1600 ms probe timer only once the link is `open`, re-probing on
+every reopen. `room.tsx` gates its `gone` screen on `link === 'open'` for the same reason, and shows
+an unreachable screen while the link is down. Checked both ways with
+`09b-join-offline.mjs` (`CINEDEN_EXPECT`): with the service stopped the page reads "We can't reach
+the room service" in **1.7 s**, 3/3; with the service up and no host in that room it reads "That room
+has ended" in **3.5 s**, 3/3 — the two states are now told apart, which the old message could not do.
 
 **Three windows of the product over the socket**, on `http://127.0.0.1:5173` with the room service
 on `127.0.0.1:8787`: a room created from `/new` (`Q4NV9A`), a second tab joined from `/join/Q4NV9A`,
@@ -1553,18 +1590,18 @@ probe did not have.
 automation window is off-screen, so both tabs reported `document.hidden === true`, Chromium froze
 their timers *and their CSS animations* (an exit animation never finished, so a Radix overlay stayed
 on screen and blocked pointer input until the flow was driven by script). That is §28.4's caveat
-with a second symptom, not a product finding. Also unverified: playback across this pair (the M0
-player path is unchanged but was last measured on the browser channel), reconnect after a real
-network drop, two machines, and any deployment.
+with a second symptom, not a product finding. `09-two-windows.mjs` sidesteps it by using real,
+visible windows with a separate profile each. Also unverified: reconnect after a real network drop,
+two machines, and any deployment of the two-window path — the playback proof above is on loopback
+because a companion serves `127.0.0.1` and a deployed HTTPS host cannot reach it (mixed content); a
+deployed site can create rooms and chat, but its movie still comes from the companion.
 
-**What is left for M1.** Publishing the object is the one step that needs the owner: Sites' managed
-deployer takes one Worker plus static assets and does not support custom Durable Object classes, and
-`wrangler deploy` needs a Cloudflare account and a `wrangler login` in a browser (§27). Until then
-the room service runs where it is tested, under `wrangler dev`. When it is deployed, the site's
-`VITE_ROOM_ORIGIN` points at it (dev builds default to `http://127.0.0.1:8787`) or the site's Worker
-proxies `/ws` to the object, which is the cleaner production shape and the one to take. `wrangler`
-and `@cloudflare/workers-types` are root dev dependencies only; neither reaches the site's bundle or
-the companion app.
+**What is left for M1.** Nothing on the service: it is deployed, the site is built with
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` and republished, and the two-window
+movie above played through it. What M1 still owes is §22.2 over a real network — two machines, a
+real broadband path, and the companion on the host's own computer — which is the same pass that
+would exercise reconnect. `wrangler` and `@cloudflare/workers-types` are root dev dependencies only;
+neither reaches the site's bundle or the companion app.
 
 Owner-authorised on 2026-11-28 as part of closing M0 and starting M1; the naming rule in §26.1 and
 everything in `RULES.md` are untouched.
