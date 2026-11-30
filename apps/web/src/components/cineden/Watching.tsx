@@ -23,7 +23,7 @@ import { formatTime } from '@/lib/format'
 import { pairing } from '@/lib/pairing'
 import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
-import type { ChatMessage, Member } from '@/room/bus'
+import type { ChatMessage, Member, RoomLink } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
 
 type Props = {
@@ -38,6 +38,8 @@ type Props = {
   reportPosition: (at: number) => void
   hostName: string
   members: Member[]
+  /** Whether the room socket is answering; the movie does not depend on it. */
+  link: RoomLink
   file: SessionFile | null
   msgs: ChatMessage[]
   typing: { name: string; until: number } | null
@@ -69,6 +71,7 @@ export function Watching({
   reportPosition,
   hostName,
   members,
+  link,
   file,
   msgs,
   typing,
@@ -290,6 +293,16 @@ export function Watching({
               }}
               onError={(event) => setError(mediaErrorText(event.currentTarget.error))}
             />
+
+            {link === 'unreachable' && (
+              <div
+                role="status"
+                className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm sm:top-5"
+              >
+                <span className="mr-2 inline-block size-1.5 rounded-full bg-butter align-middle" />
+                Room service unreachable, reconnecting…
+              </div>
+            )}
 
             {!playing && !blocked && isHost && (
               <span className="pointer-events-none absolute grid size-16 place-items-center rounded-full bg-primary text-primary-foreground">
@@ -520,6 +533,7 @@ export function Watching({
         )}
       </div>
       <p className="sr-only" aria-live="polite">
+        {link === 'unreachable' ? 'Room service unreachable, reconnecting.' : ''}
         {buffering ? 'Waiting for the connection.' : playing ? 'Playing' : 'Paused'}
         {file ? ` ${file.name}` : ''}
         {other ? ` in sync with ${other}` : ''}

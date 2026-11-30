@@ -133,6 +133,7 @@ function Session({ code }: { code: string }) {
         reportPosition={room.reportPosition}
         hostName={room.hostName}
         members={room.members}
+        link={room.link}
         file={isHost ? file : room.hostFile}
         msgs={room.msgs}
         typing={room.typing}
