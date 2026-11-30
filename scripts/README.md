@@ -58,9 +58,10 @@ which are designed to run in two different tabs at once.
 | §28.15 | Seats survive a hidden tab | `evidence/06-presence.js` | every tab, then hide them |
 | §28.15 | Host reload → handoff and drift after the hard seek | `evidence/07-handoff.js` | viewer |
 | §28.19 | §8's room service: seats, capacity, relay, rate limits, presence | `evidence/08-room-service.mjs` | none — Node, with `npm run room` running (or `CINEDEN_ROOM` set) |
-| §28.19 | A movie playing through the room socket in two visible windows, with drift and a chat round trip | `evidence/09-two-windows.mjs` | two Chrome profiles; `npm run dev`, `npm run room` and the companion must be up |
+| §28.19 | A movie playing through the room socket in two visible windows, with drift, a chat round trip, and a range failure forced mid-movie | `evidence/09-two-windows.mjs` | two Chrome profiles; `npm run dev`, `npm run room` and the companion must be up |
 | §28.19 | Join page says a stopped service is unreachable, and an empty room has ended | `evidence/09b-join-offline.mjs` | same, with `CINEDEN_EXPECT=unreachable\|gone` |
 | §28.19 | Dropped room socket: unreachable, then rejoin, movie and chat without a reload — in the lobby, mid-movie, and with one tab offline | `evidence/10-reconnect.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (the script starts and stops 8787 itself) |
+| §28.19 | A socket that goes silent without closing: the 12 s watchdog's indicator, and the room coming back | `evidence/11-silent-socket.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (it starts the service on 8788 and a proxy on 8787) |
 
 Drift, end to end:
 
@@ -94,10 +95,13 @@ mouse: it starts two Chrome profiles with remote debugging on free ports, places
 as real visible windows, and drives both through the DevTools protocol (`evidence/cdp.mjs` holds the
 shared helpers). The host creates a room from `/new` with the companion's file, the viewer joins
 with the code, the host starts the movie, and the script samples both playheads for 20 s before
-sending a chat line from the viewer and reading it on the host's side.
+sending a chat line from the viewer and reading it on the host's side. It then makes one bulk frame
+fail under the host — by replacing `RTCDataChannel.prototype.send` from the test, which no product
+code bends for it — and checks that the viewer re-requests the range from where it stopped, that the
+element reports no media error, and that the playhead keeps moving (**27 assertions**).
 
 ```sh
-CINEDEN_PAIR=<port>.<token> node scripts/evidence/09-two-windows.mjs   # 22 assertions, exit 0 or 1
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/09-two-windows.mjs   # 27 assertions, exit 0 or 1
 CINEDEN_CODE=<code> CINEDEN_EXPECT=unreachable node scripts/evidence/09b-join-offline.mjs
 CINEDEN_CODE=<code> CINEDEN_EXPECT=gone node scripts/evidence/09b-join-offline.mjs
 ```
@@ -125,6 +129,21 @@ CINEDEN_PAIR=<port>.<token> node scripts/evidence/10-reconnect.mjs   # 28 assert
 It owns port 8787: stop any `npm run room` before starting it, or it refuses. It kills by process
 tree, because wrangler respawns a child killed on its own.
 
+## The silent-socket proof
+
+`evidence/11-silent-socket.mjs` runs the room service on 8788 behind a TCP proxy on 8787 that can
+pause both directions without closing anything, so the pages keep an `OPEN` socket that never speaks
+— the shape of a network that vanished. The player's "Room service unreachable" pill has to appear
+on the transport's own 12 s silence clock rather than on a close, the movie has to keep playing, and
+releasing the proxy has to bring the room back without a reload.
+
+```sh
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/11-silent-socket.mjs   # 17 assertions, exit 0 or 1
+```
+
+It owns 8787 and 8788: stop any `npm run room` first, or it refuses. Like `10`, it kills its own
+service tree.
+
 ## What was and was not checked
 
 - **Checked:** every snippet parses; the `big` ffmpeg recipe was run at 10 s and produced the same
@@ -149,7 +168,11 @@ tree, because wrangler respawns a child killed on its own.
   returned, and chat worked after that rejoin too; with the viewer tab offline its indicator came
   5.1 s after the socket was lost and cleared 10.1 s after the tab was back online, same document,
   chat working. `09-two-windows.mjs` re-passed **22/22** after the engine changes (median drift
-  −22 ms, worst 305 ms over 19.83 s).
+  −22 ms, worst 305 ms over 19.83 s). On 2026-11-30 the forced range failure was added and it passed
+  **27/27** three times (one other run missed only its startup `readyState` row while the viewer was
+  still catching up after the start seek, and passed on the next run), and `11-silent-socket.mjs`
+  passed **17/17** twice (indicator 11.0–11.4 s into a silence with no close, cleared 1.1–1.2 s
+  after the proxy let go).
 - **The engine's mid-playback drop:** the failure those runs showed was traced with
   `window.__cinedenTrace` (`lib/trace.ts`) to a bulk-channel drain timeout firing on a healthy
   channel, and two follow-on defects that made it fatal. §28.19 lists the chain, the three fixes and
