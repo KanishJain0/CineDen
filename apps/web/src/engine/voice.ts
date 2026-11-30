@@ -9,8 +9,8 @@
  * when that viewer's `join` arrives; the viewer answers. The connection carries
  * one Opus track in each direction and nothing else.
  */
-import { ICE_SERVERS } from '@cineden/protocol'
 import { describe } from './loopback'
+import { iceServers } from './ice'
 import { HOST_ID, openSignal, seatId, type PeerId } from './signal'
 import { trace } from '@/lib/trace'
 
@@ -201,7 +201,7 @@ export function createVoice(
       if (state === 'connected' || pending) return
     }
     closePeer(id)
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const pc = new RTCPeerConnection({ iceServers: await iceServers() })
     // The transceiver is created before the offer, so a mic that arrives later
     // is attached with `replaceTrack` and needs no second negotiation.
     const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv' })
@@ -219,7 +219,7 @@ export function createVoice(
   /** Viewer: answer the host's voice offer, and offer its own mic back. */
   async function acceptOffer(sdp: string) {
     closePeer(HOST_ID)
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const pc = new RTCPeerConnection({ iceServers: await iceServers() })
     const peer: Peer = { id: HOST_ID, pc, sender: null, audio: element(HOST_ID), offeredAt: Date.now(), pending: [] }
     peers.set(HOST_ID, peer)
     wireCandidates(peer, me)

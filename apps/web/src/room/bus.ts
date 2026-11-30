@@ -98,7 +98,7 @@ const BEAT_MS = 1000
 
 const connections = new Map<string, Connection>()
 
-function roomOrigin(): string {
+export function roomServiceOrigin(): string {
   const configured = (import.meta.env.VITE_ROOM_ORIGIN as string | undefined)?.trim()
   if (configured) return configured
   // `vite dev` serves the page on 5173 and the room beside it on 8787; a built
@@ -151,7 +151,7 @@ function startBeat(connection: Connection, socket: WebSocket): void {
 }
 
 function connect(connection: Connection, code: string): void {
-  const socket = new WebSocket(roomSocketUrl(code, roomOrigin()))
+  const socket = new WebSocket(roomSocketUrl(code, roomServiceOrigin()))
   connection.socket = socket
   // A port that drops the packets instead of refusing them leaves a socket in
   // CONNECTING for far longer than any page should say "Connecting..." — and

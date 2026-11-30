@@ -42,7 +42,14 @@ type Session = {
 /** The signalling frames §8.5 counts; room decisions are not spam. */
 const SIGNAL_TYPES = new Set(['join', 'offer', 'answer', 'ice'])
 
-export type Env = { ROOM: DurableObjectNamespace }
+export type Env = {
+  ROOM: DurableObjectNamespace
+  /** The relay's ICE URLs, comma separated; a Worker var, not a secret (§10.1). */
+  TURN_URLS?: string
+  /** The relay credential the account issued; Worker secrets, never in the bundle (§10.1). */
+  TURN_USERNAME?: string
+  TURN_CREDENTIAL?: string
+}
 
 export class Room {
   private readonly sessions = new Map<WebSocket, Session>()
