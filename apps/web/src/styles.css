@@ -134,6 +134,12 @@
 @utility shadow-glow { box-shadow: none; }
 @utility shadow-screen { box-shadow: none; }
 
+/* §28.26/§28.28: the iOS notice measures itself into `--untested-bar`, and every
+   full-height screen stops above it — the line used to sit on the player's
+   controls and the chat field at phone widths. */
+html.untested-browser .h-dvh { height: calc(100dvh - var(--untested-bar, 0px)); }
+html.untested-browser .min-h-screen { min-height: calc(100dvh - var(--untested-bar, 0px)); }
+
 /* The handwritten accents keep their place without a third typeface (RULES F2). */
 .font-hand { font-style: italic; font-weight: 500; letter-spacing: -0.01em; }
 

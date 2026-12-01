@@ -401,7 +401,18 @@ export function Watching({
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
             className={`relative flex min-h-0 flex-1 items-center justify-center bg-background p-2 sm:p-6 ${isHost ? 'cursor-pointer' : ''}`}
-            onClick={isHost ? toggle : undefined}
+            onClick={
+              isHost
+                ? (event) => {
+                    // §13.5's panels sit inside this area, and clicking the
+                    // picture plays or pauses. A click on **Start anyway** is
+                    // the host's decision, not a toggle: it started the movie
+                    // and this handler paused it in the same click (§28.28).
+                    if ((event.target as HTMLElement).closest('button, a, input, textarea')) return
+                    toggle()
+                  }
+                : undefined
+            }
           >
             <video
               ref={video}

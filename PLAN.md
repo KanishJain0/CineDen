@@ -613,7 +613,9 @@ viewer prefetches a movie that will not start (§28.25).
 protected by §12.5's pause instead of its own pre-flight. §13.3's camera reservation is 0 because
 §14.3 is unbuilt, so §13.7's split has no camera term. `rate` and `ended` re-checks (§12.6) are
 still M3. The loopback figures (§28.24) are a floor observed with one tab hidden, not a benchmark.
-§13.6's refusal is now exercised end to end (§28.25); §13.5's `slow` panel still is not.
+§13.6's refusal and §13.5's `slow` panel are both exercised end to end (§28.25, §28.28). Nothing
+here has measured a real connection whose capacity a film strains, which is what §22.2's pass is
+for.
 
 ---
 
@@ -887,7 +889,8 @@ a label and not an error: nothing is wrong, the session is the one that costs.
 router mounts (§28.23). It is said for Safari itself, on the desktop and on an iPhone alike.
 
 An iOS browser that is *not* Safari — CriOS, FxiOS, EdgiOS, OPiOS — is let in with a one-line notice
-instead (§28.26): "iPhone and iPad aren't tested yet — the movie may not play." Every icon on iOS runs
+instead (§28.26), which reserves its own height so no screen's controls sit under it (§28.28):
+"iPhone and iPad aren't tested yet — the movie may not play." Every icon on iOS runs
 WebKit, so the engine is the same and the notice is not claiming otherwise; it says what is true,
 that the app has not been tried on it. Banning the browser someone installed reads as a bug, which
 is how the owner met it. The seat that is known to work is still named in the notice.
@@ -2160,9 +2163,9 @@ and a real network.
 **What was not verified, at the time.** The refusal path: forcing a relayed session with a cap small
 enough to fail the 30-minute rule needed the forced-relay harness of §28.22 wired to the pre-flight's
 projection, and that was not built. It was built the same day and the refusal is now measured (§28.25),
-which is how a defect that stopped the refusal from ever firing was found. Still unexercised: the
-`slow` verdict and its **Start anyway** button, §13.2's viewer-side half, §13.3's camera reservation
-and §13.7's camera term (§13). Nothing here was measured on a connection whose capacity a movie
+which is how a defect that stopped the refusal from ever firing was found. The `slow` verdict and its
+**Start anyway** panel were reached the same day (§28.28). Still unbuilt: §13.2's viewer-side half,
+§13.3's camera reservation and §13.7's camera term (§13). Nothing here was measured on a connection whose capacity a movie
 actually strains, which is what §22.2's pass is for.
 
 ---
@@ -2210,8 +2213,9 @@ Start anyway**, the host paused at `0:00` and still paused at `0:00` ten seconds
 re-passed **27/27** afterwards, so the reordering and the held `stat` did not cost the ordinary start.
 
 **What was not verified.** A relay with a real six gigabytes behind it — this is the same code path at
-a cap small enough to reach inside one run (§22.4, as §28.22 did for the stop). The `slow` verdict is
-still unexercised, and no run has measured a link whose capacity a film strains.
+a cap small enough to reach inside one run (§22.4, as §28.22 did for the stop). The `slow` verdict and
+the probe's rate were reached the same day (§28.28), on an emulated slow channel rather than a real
+one; no run has measured a link whose capacity a film strains.
 
 ---
 
@@ -2224,8 +2228,8 @@ icon the visitor installed and has no way to say "this has never been tried".
 
 **What was built.** `lib/platform.ts` answers with three states instead of two. Safari — desktop, or
 iOS without CriOS/FxiOS/EdgiOS/OPiOS in the agent — is still `blocked` and still gets §20.4's copy in
-place of the app. An iOS browser that is not Safari is `untested`: the app loads, and one fixed line
-sits over the bottom of the page — "iPhone and iPad aren't tested yet — the movie may not play. A
+place of the app. An iOS browser that is not Safari is `untested`: the app loads, and one line sits at
+the bottom of the page — "iPhone and iPad aren't tested yet — the movie may not play. A
 Windows PC in Chrome, Edge or Firefox is the supported seat." It is `pointer-events-none`, so it
 cannot swallow a tap. Everything else is `ok` and unchanged.
 
@@ -2233,6 +2237,8 @@ cannot swallow a tap. Everything else is `ok` and unchanged.
 line, so the shipped check runs rather than a copy of it: an iPhone 17.5 **Safari** agent gets
 "Safari isn't supported yet" and no landing page; the same phone with **CriOS/126** gets the landing
 page, no Safari copy and the untested notice; desktop Chrome gets the landing page and no notice.
+The line sat over the player's controls at phone widths; that was fixed and measured separately
+(§28.28).
 
 **What was not verified.** A real iPhone in either app. Whether WebKit's Service Worker will feed a
 `<video>` the 206 of §10.5 is exactly what the notice does not promise, and the phone in the owner's
@@ -2261,3 +2267,71 @@ characters, and the field reads `K7M2QF` after blur.
 **What was not verified.** The phone keyboard that produced it. The change removes the rewrite that
 caused the symptom rather than reproducing the composition, so the confirmation is another phone
 run.
+
+---
+
+## 28.28 A slow link measures slow, and says so (2026-12-01)
+
+§28.25 recorded the `slow` verdict as the one §13 path nothing had reached, and the owner's phone
+test showed why it was hard to reach: the panel reported **0 Mbps** on a link that was slow rather
+than absent. Three separate faults produced that one symptom.
+
+**The probe erased a slow path's bytes.** It queued up to the movie's own 1 MiB high-water mark,
+then subtracted everything still queued when the three seconds ran out. Three seconds of a slow
+link carries less than 1 MiB, so the subtraction could leave nothing — a measurement of the sender's
+buffer, reported as a measurement of the connection. The probe now keeps a shallow queue that grows
+only with what the path has already taken: **64 KiB** at first, doubling after every burst that fit,
+up to the streaming mark of 1 MiB. A slow link is therefore never buried under a buffer it could not
+fill, and a fast one is not slowed by a small queue on a long round trip. When the three seconds are
+up the last queue gets **500 ms** to cross before the clock stops, so the figure is still the path's
+rate and not the sender's.
+
+**Zero was read as "nothing measured".** `judge` treated `mbps === 0` as `unknown`, and `unknown`
+starts the movie. A zero rate with a viewer on the other end is not an absence of measurement: it is
+the worst connection there is, and three seconds crossing nothing is §13.5's `slow`, which the host
+may override. `unknown` is now reserved for what it says — no viewer channel, or no bitrate from the
+file.
+
+**"0.0" was printed for 0.048 Mbps.** `fmtMbps` kept one decimal below 10, so any link under
+50 kbit/s read as zero. Below 1 Mbps it now keeps two decimals, and a figure under 0.005 prints as
+`<0.01` rather than a zero that cannot be told from no measurement.
+
+**How it was checked.** `scripts/evidence/16-preflight-slow.mjs`, **24/24** on the third run. No real
+slow link exists on this machine, so the harness emulates the transport's queue: `bufferedAmount` is
+reported as bytes sent minus what a **0.6 Mbit/s** link would have carried, which is exactly what a
+slow `RTCDataChannel` shows its sender, and the emulation ends the moment `__cinedenPreflight` is
+recorded so the movie itself crosses the real path. It first asserts the two decisions against the
+shipped module — `judge` with a zero rate and one viewer is `slow`, with no viewer is `unknown`, and
+`fmtMbps(0.048)` is `"0.05"` — then runs a two-tab room on the local film. It measured **0.599 Mbps**
+against a 0.6 Mbit/s emulated link, `verdict: "slow"`, `mode: "direct"`, need 2.22 Mbps and
+**−1.68 Mbps** headroom; the panel read "This needs about 2.2 Mbps. The connection is giving 0.6.
+Playback will keep stopping.", **Start anyway** was offered, the host stayed paused at `0:00` five
+seconds later with no start behind the panel, and after the host clicked it the movie played and the
+guest followed (`at` 1.06 s on both).
+
+**It also found a click bug in the panel.** The stage underneath the panels is the host's
+click-to-play area, and the click on **Start anyway** bubbled into it: the button started the movie
+and the stage's handler paused it in the same click, so the room chat said "Alex paused at 0:00." and
+the panel's decision appeared to do nothing. The stage now ignores clicks that come from a `button`,
+`a`, `input` or `textarea`. The first two runs failed 22/24 on exactly this; `15-preflight.mjs`
+re-passed **21/21** afterwards — and, on that forced-relay path, measured **0.263 Mbps** where the
+old probe had left nothing to read — and `09-two-windows.mjs` re-passed **27/27**.
+
+**The iOS notice had nowhere to be.** §28.26's line was fixed to the bottom of the page on the
+argument that nothing below it was a target. At phone widths the player's controls are: a 390×844
+viewport with an iPhone **CriOS/126** agent and the notice 50 px tall put **Back 5 seconds, Play,
+Forward 5 seconds, Volume, Hold to talk and Fullscreen** at `bottom: 822` — underneath the line. The
+notice now measures itself into `--untested-bar` and `styles.css` shortens every full-height screen
+by that much, so the controls stop above it: the same screen reports `scrollHeight: 844` (no page
+scroll added), the notice at `top: 795`, and the lowest control at **778** with the chat open and
+**772** with it collapsed — zero overlapping controls either way. Removing the reservation at
+runtime brought all six back under the line, which is what makes the fix the thing that moved them.
+The landing page and the lobby, scrolled to its bottom, were measured the same way and clear as well.
+That check was a temporary script; the numbers above are what it printed.
+
+**What was not verified.** A real slow connection: the 0.6 Mbit/s link is a queue model, so what is
+proven is the app's arithmetic, its panels and its clicks — not any network's capacity. The 64 KiB
+opening window was only ever measured against that emulation and the loopback relay, so a real
+4G link's round trip has not told us whether it understates it. The phone notice was measured in
+desktop Chrome with the agent and viewport overridden, not on an iPhone, and the safe-area inset at
+the bottom of a real screen is still untested.
