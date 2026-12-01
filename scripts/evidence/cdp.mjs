@@ -36,7 +36,7 @@ export async function pairValue() {
  * needs a microphone it does not have to ask a person for adds the fake capture
  * device here (§22.4).
  */
-export async function window(name, port, url, x, profileRoot, extraFlags = []) {
+export async function window(name, port, url, x, profileRoot, extraFlags = [], initScript = null) {
   const child = spawn(
     CHROME,
     [
@@ -103,6 +103,11 @@ export async function window(name, port, url, x, profileRoot, extraFlags = []) {
       })
     })
   }
+
+  // Runs in every document this tab loads. An `evaluate` sets globals in the
+  // current document only, and a navigation the page makes itself — the pairing
+  // screen hands over to the lobby with a full load — would drop them.
+  if (initScript) await send('Page.addScriptToEvaluateOnNewDocument', { source: initScript })
 
   const evaluateOnce = async (expression) => {
     const answer = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })

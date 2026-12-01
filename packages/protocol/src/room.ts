@@ -99,7 +99,14 @@ export const ROOM_ALARM_MS = 60_000
 /** §8.5's per-connection limits. Exceeding one drops the message silently. */
 export const CHAT_LIMIT = { count: 10, windowMs: 10_000 } as const
 export const TYPING_LIMIT = { count: 1, windowMs: 2000 } as const
-export const SIGNAL_LIMIT = { count: 20, windowMs: 10_000 } as const
+/**
+ * 60, not 20: a full room is four connections per tab — a movie connection and
+ * a voice connection to each of the two other seats (§14.1) — and ICE turns
+ * each of them into a burst of candidates within a second of connecting. A
+ * dropped candidate is a pair that never forms, so this has to fit the burst,
+ * not the average.
+ */
+export const SIGNAL_LIMIT = { count: 60, windowMs: 10_000 } as const
 
 /** A frame larger than this is not one of ours; SDP is a few KB at most. */
 export const ROOM_FRAME_MAX = 64 * 1024

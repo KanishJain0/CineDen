@@ -1,5 +1,5 @@
 /**
- * Two windows, talking (PLAN §14.1, §28.20).
+ * Three windows, talking (PLAN §14.1, §28.20).
  *
  * The 09 script proves the movie: one file, two windows, in sync. This one
  * proves the other half of a movie night — push-to-talk over its own connection
@@ -7,8 +7,12 @@
  *
  * Chrome is launched with its fake capture device, so `getUserMedia` resolves to
  * a test tone. That is the whole point of the run: it proves audio reaches the
- * other tab, and it proves the microphone is not opened before anybody asks for
+ * other tabs, and it proves the microphone is not opened before anybody asks for
  * it, which no manual check can show.
+ *
+ * The last third of the run fills the room (§15.3). Two guests make three
+ * pairs — host↔guest, host↔guest, guest↔guest — which is where "a connection
+ * per pair" (§14.1) stops looking like "everyone talks to the host".
  *
  * Usage:
  *   npm run dev            # http://127.0.0.1:5173
@@ -169,6 +173,48 @@ async function main() {
     check('the viewer releases V', (await release(viewer)) === 'released')
     const guestQuiet = await host.until(`(window.__cinedenVoice?.inbound ?? 1) <= ${AUDIBLE}`, 10_000)
     check('the host hears silence again', guestQuiet === true, JSON.stringify(await bring(host)))
+
+    // A full room: the third seat turns two connections into three, and one of
+    // them does not involve the host at all.
+    const guest = await window('guest', 9224, `${SITE}/join/${code}`, 1960, profileRoot, FAKE_MIC)
+    windows.push(guest)
+    const guestAsked = await guest.until('!!document.querySelector(\'input[placeholder="Your name"]\')', 20_000)
+    const guestNamed = await guest.setField('input[placeholder="Your name"]', 'Riya')
+    const guestIn = await guest.click('Continue')
+    check(
+      'a third person takes the last seat',
+      guestAsked === true && guestNamed === 'set' && guestIn === 'clicked',
+      `${guestNamed}/${guestIn}`,
+    )
+    check('the third person is let into the room', (await guest.until('location.pathname.includes("/room/")', 25_000)) === true)
+    check('the host sees three people', (await host.until('/Riya/.test(document.body.innerText)', 20_000)) === true)
+
+    const hostTwo = await host.until('window.__cinedenVoice?.connected >= 2', 40_000)
+    check('the host has a voice connection to both guests', hostTwo === true, JSON.stringify(await bring(host)))
+    const firstTwo = await viewer.until('window.__cinedenVoice?.connected >= 2', 40_000)
+    check(
+      'the first guest has a connection to the host and to the other guest',
+      firstTwo === true,
+      JSON.stringify(await bring(viewer)),
+    )
+    const thirdTwo = await guest.until('window.__cinedenVoice?.connected >= 2', 40_000)
+    check('the third guest has a connection to both others', thirdTwo === true, JSON.stringify(await bring(guest)))
+
+    // A guest speaks: both other seats must hear it, which only the mesh gives.
+    check('the third guest holds V', (await press(guest)) === 'pressed')
+    const hostHears = await host.until(`(window.__cinedenVoice?.inbound ?? 0) > ${AUDIBLE}`, 15_000)
+    const hostPeakFull = await loudest(host, 2000)
+    check('the host hears the third guest', hostHears === true && hostPeakFull > AUDIBLE, `inbound peak ${hostPeakFull}`)
+    const pairHears = await viewer.until(`(window.__cinedenVoice?.inbound ?? 0) > ${AUDIBLE}`, 15_000)
+    const pairPeak = await loudest(viewer, 2000)
+    check(
+      'the other guest hears the third guest, not only the host',
+      pairHears === true && pairPeak > AUDIBLE,
+      `inbound peak ${pairPeak}`,
+    )
+    check('the third guest releases V', (await release(guest)) === 'released')
+    const pairQuiet = await viewer.until(`(window.__cinedenVoice?.inbound ?? 1) <= ${AUDIBLE}`, 10_000)
+    check('the other guest hears silence again', pairQuiet === true, JSON.stringify(await bring(viewer)))
 
     const traces = {
       host: (await host.evaluate('(window.__cinedenTrace ?? []).filter((line) => line.includes("voice:"))')) || [],

@@ -14,7 +14,8 @@ import {
   type CompanionStat,
   type CtrlMessage,
 } from '@cineden/protocol'
-import { iceServers } from './ice'
+import { peerConfiguration } from './ice'
+import { EMPTY_RELAY, createRelayBudget, type RelayState } from './relay'
 import { companionBase, type Pair } from './pair'
 import { localNow } from './clock'
 import { packFrame } from './framing'
@@ -31,6 +32,8 @@ export type HostStatus = {
   lastError: string | null
   /** The companion answered /stat and the element has a source: playback can start. */
   ready: boolean
+  /** §10.3/§10.4: whether the session is relayed, and how much of its 6 GB is gone. */
+  relay: RelayState
 }
 
 export type Host = {
@@ -88,6 +91,7 @@ export function createHost(
     waitingFor: null,
     lastError: null,
     ready: false,
+    relay: EMPTY_RELAY,
   }
   const publish = () => onStatus({ ...status })
 
@@ -103,6 +107,27 @@ export function createHost(
   /** When that wait began, for the §12.5 patience fallback. */
   let bufferPausedAt = 0
   let syncTimer: number | null = null
+
+  /**
+   * §10.4: the host is where the session's spend is known, so it is where the
+   * stop happens. The viewers are paused by the host's own pause event, which
+   * they already follow (§12.6); their budgets count the same bytes and are a
+   * backstop, not a second opinion.
+   */
+  /** §10.4: said once, when the allowance runs out, to every viewer at once. */
+  let announcedSpend = false
+  const cost = createRelayBudget((relay) => {
+    status.relay = relay
+    publish()
+    if (relay.spent && !video.paused) {
+      intentionalPause = true
+      video.pause()
+    }
+    if (relay.spent && !announcedSpend) {
+      announcedSpend = true
+      broadcast({ t: 'relay', spent: true, bytes: relay.bytes, limit: relay.limit })
+    }
+  })
 
   const sendCtrl = (peer: Peer, message: CtrlMessage) => {
     if (peer.ctrl.readyState === 'open') peer.ctrl.send(JSON.stringify(message))
@@ -313,7 +338,8 @@ export function createHost(
   })
 
   async function openPeer(id: string) {
-    const pc = new RTCPeerConnection({ iceServers: await iceServers() })
+    const pc = new RTCPeerConnection(await peerConfiguration())
+    cost.watch(pc)
     const ctrl = pc.createDataChannel('ctrl', { ordered: true })
     const bulk = pc.createDataChannel('bulk', { ordered: true })
     bulk.bufferedAmountLowThreshold = BULK_LOW_WATER
@@ -341,6 +367,7 @@ export function createHost(
       if (stat) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
       // A late viewer needs the transport state before the next heartbeat.
       sendCtrl(peer, { t: video.paused ? 'pause' : 'play', position: video.currentTime, sentAt: localNow() })
+      if (status.relay.spent) sendCtrl(peer, { t: 'relay', spent: true, bytes: status.relay.bytes, limit: status.relay.limit })
       startSync()
     }
     ctrl.onclose = () => dropPeer(id)
@@ -377,7 +404,7 @@ export function createHost(
     const offer = await pc.createOffer()
     await pc.setLocalDescription(offer)
     trace('host: offer sent')
-    signal.send({ t: 'offer', to: id, sdp: offer.sdp ?? '' })
+    signal.send({ t: 'offer', to: id, from: HOST_ID, sdp: offer.sdp ?? '' })
   }
 
   function dropPeer(id: string) {
@@ -475,6 +502,7 @@ export function createHost(
     },
     stop() {
       stopping = true
+      cost.stop()
       teardown()
       signal.close()
       video.pause()

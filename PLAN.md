@@ -254,8 +254,13 @@ session, which is acceptable: rooms are temporary by design.
 
 ### 8.5 Rate limits
 
-Per connection: 10 chat messages per 10s, 1 typing event per 2s, 20 signaling messages per 10s.
+Per connection: 10 chat messages per 10s, 1 typing event per 2s, 60 signaling messages per 10s.
 Exceeding a limit drops the message silently (no error UI for spam).
+
+Signalling is 60 and not 20 because a full room is four connections per tab — a movie connection
+and a voice connection to each of the other two seats (§14.1) — and ICE answers each of them with a
+burst of candidates inside one second. A dropped candidate is a pair that never forms, so the limit
+is sized for the burst (§28.22).
 
 ---
 
@@ -339,7 +344,7 @@ host never re-seeks a paused viewer.
 The ICE servers in step 4 are **required, not a nicety**. A secure page hides its host candidates
 behind mDNS names, and where those names do not resolve, a connection created with no ICE servers
 never leaves `new` — even between two tabs of one browser on one machine (§28.8). Every
-`RTCPeerConnection` is created with `engine/ice.ts`'s `iceServers()`, which returns `ICE_SERVERS`
+`RTCPeerConnection` is created with `engine/ice.ts`'s `peerConfiguration()`, which returns `ICE_SERVERS`
 from `packages/protocol` and appends the TURN entries the room service's `/turn` route hands out.
 Those credentials are configured on the service instead of being fetched from the relay's own API
 at request time, because that API cannot be reached from a Worker (§28.21); a service with none
@@ -359,6 +364,10 @@ configured answers 204 and the tab connects on STUN alone.
 - Detect with `getStats()`: find the selected candidate pair and check the candidate types.
 - Relayed sessions are announced in the UI (§20) and are subject to the byte cap (§10.4).
 
+**Built (2026-12-01):** `engine/relay.ts` samples `getStats()` every second, takes the nominated
+succeeded candidate pair, and checks the `candidateType` of both ends. A relayed session is labelled
+**Relayed** in the player header; a direct one says nothing. Measured in a forced-relay run (§28.22).
+
 ### 10.4 Relay byte cap
 
 - Counter maintained from `getStats()` byte totals, in the page, per session.
@@ -368,6 +377,14 @@ configured answers 204 and the tab connects on STUN alone.
 - The pre-flight check (§13) reports the relay's remaining allowance when relayed, and refuses
   to start a file whose bitrate would exceed it within 30 minutes.
 - Optional monthly counter in the companion app's config with a warning at 16 GB.
+
+**Built (2026-12-01):** the counter lives in `engine/relay.ts` and is fed by the same sample that
+§10.3 uses: the nominated pair's `bytesSent + bytesReceived` whenever both ends are on the relay, so
+the figure is what the provider meters for that pair. A different pair starts a new baseline instead
+of adding a foreign total. At 80% a toast says so once; at 100% the host pauses playback and both
+sides show `relay-cap` (§20), the viewer from the host's pause and from its own count. Full cap: **6 GB**.
+Measured against a lowered cap (§28.22); the pre-flight allowance report (§13) and the companion's
+monthly counter are not built.
 
 ### 10.5 Service Worker range serving
 
@@ -581,7 +598,9 @@ Run before playback starts, every time.
 **Built (2026-11-30):** a second `RTCPeerConnection` per pair carrying one Opus track each way,
 32 kbps, signalled as `voice`-tagged messages on the room socket, with push-to-talk on `V` and on
 the mic button. The microphone is not opened until the first hold, and a window that loses focus
-releases it. Measured on one machine with Chrome's fake capture device (§28.20). **Not built:**
+releases it. Measured on one machine with Chrome's fake capture device (§28.20), with a full room's
+three connections — host↔guest and guest↔guest — since §14.1's "per pair" is three pairs at capacity.
+**Not built:**
 the open-mic toggle, input device selection, the §14.2 mixing (separate voice volume, ducking,
 per-person mute), and camera (§14.3).
 
@@ -801,7 +820,11 @@ Tone: plain, specific, never cute. No exclamation marks. No "Oops".
 | `file-unreadable` | "Couldn't read that file. Check permissions." |
 | `too-slow` | "This needs about {need} Mbps. The connection is giving {have}. Playback will keep stopping." |
 | `relay-cap` | "Relay limit reached for this session. Playback stops here rather than running up a bill." |
+| `relay-warn` | "The relay is at 80% of this session's limit. Playback stops at 100%." |
 | `buffering-long` | "Waiting for Sam's connection." |
+
+A relayed session is labelled **Relayed** in the player header, next to the room code (§10.3). It is
+a label and not an error: nothing is wrong, the session is the one that costs.
 
 ### 20.3 Voice
 
@@ -946,9 +969,10 @@ over a real network — two machines, a real path — which the loopback runs ca
 **M2 — direct connection.** Data channel + Service Worker range serving, reconnect, voice with
 push-to-talk (all three built and measured on one machine: §28.19, §28.20), and a relay: Metered's
 TURN server is offered by every peer connection and a relay-only connection was proven over it,
-locally and against the deployed room service (§28.21). *Left:* §10.3's announcement of a relayed
-session and §10.4's 6 GB stop — the cap is the next thing to build, and the only thing between this
-and an unbounded 20 GB/month.
+locally and against the deployed room service (§28.21). §10.3's announcement and §10.4's cap are
+built and measured with a forced-relay movie run (§28.22), so a relayed session now says so and stops
+itself at 6 GB instead of running up a 20 GB/month bill. *Left:* the §10.4 pre-flight allowance report
+(§13) and the companion's monthly counter, and §22.2's pass over a real network.
 
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass.
@@ -1015,7 +1039,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
-| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees |
+| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees |
 | Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN` |
 | wrangler | present | 4.169.0 as a root dev dependency, with `@cloudflare/workers-types` for the worker's typecheck. Runs the room service locally (`npm run room`, workerd on `127.0.0.1:8787`). Never shipped and never in the site's bundle |
 | Cloudflare account | free plan, **in use** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The account holds one Worker and its `Room` namespace (`cineden-room`, §28.19), created after `wrangler login` on 2026-11-28 and nothing else. That login is still the only setup step that needs a person; it is done, and deployments from here run unattended under the stored auth |
@@ -1849,11 +1873,38 @@ remote description now wait in a queue and are flushed the moment it exists. Aft
 first offer connected in both directions with no retry: the host's connection came up 3.2 s after
 it offered, and the viewer's 0.3 s after it answered.
 
+**The third seat (2026-12-01).** §14.1 says one connection per pair, and a full room (§15.3) has
+three pairs, so the host is not the only peer once a second guest arrives — the guests have to reach
+each other. The first build could not: the viewer answered only offers addressed to it and filed
+every candidate under `host`, so a guest offering to a guest would have answered into the host's
+connection. Offers now carry their sender (`offer{to, from, sdp}`; additive, so `PROTOCOL_VERSION`
+does not move), and all three seats run the same rules: a `join` is offered to by whoever is already
+in the room, the arrival only answers (which is what keeps two offers from racing for one pair), and
+offers, answers and candidates are filed under the seat that sent them. The guest↔guest connection
+also had nowhere to fit in `SIGNAL_LIMIT`: four connections per tab (a movie and a voice connection
+to each of two other seats) turn ICE gathering into a burst of thirty-odd frames, so §8.5's limit is
+60 per 10 s (§28.22).
+
+**The measurement, extended.** `12-voice.mjs` now opens three windows — a host and two guests — and
+passed **38/38** twice. The host and both guests each reported `connected: 2`, and the traces show
+the first guest
+offering to the third's seat id directly, not through the host. With the third guest holding `V`,
+the host's inbound peak was 0.0156 and **the other guest's was 0.0156 too** — the pair that never
+involves the host carried speech — and both went back to 0 on release. The two-window assertions all
+still pass in the same run, so the mesh did not disturb the pair it replaced.
+
+**Reviewed with fresh eyes, one simplification and two corrections.** The remote-audio element had
+two ways of being created — `element(id)` at peer setup and a fallback branch in `attachRemote` that
+re-parented and re-styled a second one — and the fallback was unreachable, since every peer is built
+with its element; it now reuses `peer.audio` or asks for the cached element and does nothing else.
+The corrections were the two above: an offer that did not say who sent it, and a viewer's ask loop
+that stopped as soon as the host answered, leaving a lost guest↔guest offer unrepaired.
+
 **What was not verified.** The microphone was Chrome's test tone, not a real device, and no relay
-was involved: packets never left the machine. Only two windows were used, so three-way voice, a
-host talking to two guests at once, and the §14.2 mixing (separate voice volume, ducking, per-person
-mute), the open-mic toggle, input device selection and §14.3's camera are unbuilt, as §14.1 says.
-Speech clarity over a real network is §22.2's business, not this run's.
+was involved: packets never left the machine. Three seats were measured in one browser on one
+machine, which is a mesh of three connections but not three networks (§22.2). §14.2's mixing
+(separate voice volume, ducking, per-person mute), the open-mic toggle, input device selection and
+§14.3's camera are unbuilt, as §14.1 says.
 
 **A note for the dev server.** Vite's hot reload can hand a tab a second copy of a module, and one
 run's host trace showed two offers for two different seat ids with only one live viewer in the room.
@@ -1902,5 +1953,73 @@ still unbuilt — the relay is offered and used, but nothing counts the bytes, s
 session draws on the account's 20 GB without a warning or a floor. That is the next piece of M2, and
 it is now measurable because the relay exists. §22.2's forced-relay pass on a real network (block
 UDP so TURN is the only path) is still the second machine's job. The published preview site was not
-republished: it still runs the old bundle, so the relay is live on the room service but not yet in
-the deployed page.
+republished at this point, so for a few hours the relay was live on the room service while the
+deployed page still ran the old bundle; that was closed the next day (§28.22).
+
+## 28.22 The relay's cap, and a room that talks (2026-12-01)
+
+§10.3's announcement and §10.4's cap, the last of M2, plus the voice the third seat needed.
+
+**What was built.** `engine/relay.ts` samples `getStats()` once a second, takes the *nominated
+succeeded* candidate pair, and asks both ends' `candidateType`. Any relayed pair makes the session
+relayed, which puts **Relayed** in the player header (§20) and switches the counting on: the bytes
+added are the pair's `bytesSent + bytesReceived`, which is what the provider meters for that pair,
+because the other end's egress is this end's ingress. A pair change starts a new baseline rather than
+adding a foreign total. At 80% of 6 GB the page says so once, with `relay-warn`; at 100% the host
+pauses and both sides show `relay-cap`. The budget is the host's (A3): it is where the session's spend
+is known, its pause is what the viewers already follow (§12.6), and it tells them the reason with one
+`ctrl` frame (`relay{spent, bytes, limit}`, additive) so a viewer is never paused by something it
+cannot name. The viewer keeps its own budget as a backstop — the two counts differ only by the frames
+in flight — and its own cap is never the one that decides a 6 GB session.
+
+**The harness, and the four things it forced.** `14-relay-cap.mjs` runs a real movie through the
+relay: both pages get `iceTransportPolicy: 'relay'`, so nothing but TURN can connect. It passes
+**23/23**, twice. Each of the four failures before that was a real defect:
+
+- The cap override was lost on the host. An `evaluate` sets globals in the current document, and the
+  pairing screen hands over to the lobby with a full page load, so the host ran with 6 GB while the
+  viewer ran with the harness's figure. `cdp.mjs`'s `window()` now takes an init script
+  (`Page.addScriptToEvaluateOnNewDocument`), and the run asserts the flags survived the hand-over.
+- The "Relayed" label did not read as `Relayed`. It was styled `uppercase`, and `innerText` returns
+  text as rendered, so the page said RELAYED while §20's copy says Relayed. The transform is gone.
+- A cap under the first prefetch stops the movie before it plays. At 8 MB the viewer's first media
+  windows spent the budget during the initial fill, the host paused, and the viewer never reached a
+  playing state. The cap is now lowered *after* playback starts, to the bytes already counted plus
+  1.5 MB, because the relay's throughput also swung by more than an order of magnitude between runs:
+  an absolute figure either landed inside the prefetch or was never reached.
+- The viewer could not say why it had stopped. With the host's cap lowered, the viewer's own budget
+  stayed at 6 GB, so its overlay never appeared — the pause arrived with no reason. Hence the `relay`
+  control frame above; the run asserts the viewer's own cap was *not* the one that fired.
+
+**The measurement.** Both ends report `mode: "relayed"` and the 6 GB default before anything is
+touched (`6000000000/6000000000`); bytes accrue with playback. The two runs that carry the result:
+cap **11,894,378** warned at 11,676,082 and stopped at 12,823,526; cap **7,812,212** warned at
+7,349,146 and stopped at 8,346,456. Both warned with `spent` false and no stop copy on screen, then
+stopped with the host's element paused and "Relay limit reached for this session…" on both pages.
+The percentages are high — 98% and 94% where §10.4 says 80% — because the count moves in whole media
+windows: one poll can carry it across both lines, and here it crossed 80% and 98% in the same tick.
+At the product's 6 GB one window is 0.13% of the cap, so the two threshold crossings are minutes
+apart; the harness tolerates the coincidence only when the count really is past the cap.
+The viewer's copy came over `ctrl`, not from a cap of its own.
+
+**What the relayed movie costs.** Through the free tier from this machine the film ran at roughly
+0.7 Mbit/s against the file's 2.2 Mbit/s — a single 30 MB cap attempt moved 15.3 MB in three minutes
+— so a relayed session is slower as well as metered. That figure is throughput observed at the app's
+own range requests, not a controlled benchmark: nothing here varies the path or the window size.
+
+**Also changed, and why.** §8.5's signalling limit is 60 per 10 s instead of 20: a full room is four
+connections per tab (a movie and a voice connection to each of the other two seats) and ICE answers
+each with a burst of candidates, so the old figure silently dropped pairs. `12-voice.mjs` grew a
+third window for the same reason and passes **38/38** (§28.20). The room service was redeployed
+(version `585a4146-d86e-481b-aaa5-f43680545331`, same `/turn` secrets) and the preview site was
+republished from a bundle built with `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev`;
+the deployed chunk carries the relay module, the page loads with no console errors, and its assets
+all answer 200.
+
+**What was not verified, and what is not built.** No session actually spent 6 GB: the run lowers the
+cap and exercises the same comparison, not the same number. Nothing relaying a *voice* connection was
+counted separately — voice is 32 kbps and rides the same budget by intent, but §10.4's figure is
+about the movie in practice. §13's pre-flight "this file will exceed the relay's remaining allowance
+within 30 minutes" and the companion's optional monthly counter are unbuilt, so the cap is a session
+floor and not a monthly one. §22.2's forced-relay pass on a real network is still the second
+machine's job, and the relayed movie was never driven at a second real network's latency.

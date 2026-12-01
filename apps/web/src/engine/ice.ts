@@ -15,6 +15,20 @@ export type IceServers = RTCIceServer[]
 
 let cached: IceServers | null = null
 
+/**
+ * §22.4's forced-relay run sets this before the room mounts: with `relay`, host
+ * and server-reflexive candidates are never gathered, so a connection proves
+ * the relay carried it. Nothing but evidence sets it.
+ */
+function transportPolicy(): RTCIceTransportPolicy {
+  return (window as unknown as { __cinedenForceRelay?: unknown }).__cinedenForceRelay ? 'relay' : 'all'
+}
+
+/** Every `RTCPeerConnection` in the app is created with this (§10.1). */
+export async function peerConfiguration(): Promise<RTCConfiguration> {
+  return { iceServers: await iceServers(), iceTransportPolicy: transportPolicy() }
+}
+
 export async function iceServers(): Promise<IceServers> {
   if (cached) return cached
   try {

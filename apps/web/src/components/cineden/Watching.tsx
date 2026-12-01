@@ -55,6 +55,10 @@ type Props = {
   onMovieEnded: () => void
 }
 
+/** PLAN §20.2's relay copy (§10.4). */
+const RELAY_WARN = 'The relay is at 80% of this session\'s limit. Playback stops at 100%.'
+const RELAY_CAP = 'Relay limit reached for this session. Playback stops here rather than running up a bill.'
+
 /**
  * PLAN §20.2: an unsupported file says so instead of showing a black screen.
  * Chromium reports the same code for a container it cannot demux and a codec it
@@ -107,6 +111,7 @@ export function Watching({
   const [idle, setIdle] = useState(false)
   const seen = useRef(msgs.length)
   const shownVoiceError = useRef<string | null>(null)
+  const shownRelayWarning = useRef(false)
 
   // §14.1: voice is its own connection and belongs to the screen, not to the
   // file transport — a host whose companion has gone can still talk. It mounts
@@ -231,6 +236,14 @@ export function Watching({
     }
   }, [])
 
+  // §10.4: the 80% notice is said once per session, not on every status tick.
+  useEffect(() => {
+    const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
+    if (!relay?.warned || shownRelayWarning.current) return
+    shownRelayWarning.current = true
+    toast(RELAY_WARN)
+  }, [isHost, hostStatus?.relay, viewerStatus?.relay])
+
   // A blocked microphone is said once, not on every status tick.
   useEffect(() => {
     const message = voiceStatus?.state === 'blocked' ? voiceStatus.error : null
@@ -270,7 +283,11 @@ export function Watching({
 
   const talking = voiceStatus?.state === 'talking'
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
-  const blocked = error ?? (hostUnreachable ? "The companion app isn't running. Open it, then try again." : null)
+  const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
+  const blocked =
+    error ??
+    (relay?.spent ? RELAY_CAP : null) ??
+    (hostUnreachable ? "The companion app isn't running. Open it, then try again." : null)
 
   const pct = dur ? (time / dur) * 100 : 0
   const hostPct =
@@ -306,6 +323,15 @@ export function Watching({
           {code}
         </Button>
         <span className="hidden text-xs text-muted-foreground sm:inline">{hostName || me} hosting</span>
+        {/* §10.3: a relayed session is announced, because it is the one that costs. */}
+        {relay?.mode === 'relayed' && (
+          <span
+            className="rounded-full border border-butter/60 px-2 py-0.5 font-mono text-[10px] tracking-wide text-butter"
+            title="This session is going through a relay server"
+          >
+            Relayed
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {members.slice(0, 3).map((member) => (
             <span key={member.id} title={member.name}>
