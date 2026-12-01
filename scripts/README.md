@@ -66,7 +66,7 @@ which are designed to run in two different tabs at once.
 | §28.21 | The relay relays: credentials served, relay-only candidates both sides, a data channel across it | `evidence/13-relay.mjs` | `npm run dev` and a room service with TURN configured (or `CINEDEN_ROOM=<deployed origin>`); no companion, no room, no second machine |
 | §28.22 | The relay's cap: a forced-relay movie announces "Relayed", counts its bytes, warns at 80% and stops at 100% | `evidence/14-relay-cap.mjs` | two Chrome profiles; `npm run dev`, `npm run room` with TURN configured, and the companion must be up (a relayed movie is slow: expect a few minutes) |
 | §28.25 | §13.6's refusal: a forced-relay room with a 20 MB allowance is refused before it plays, and nothing starts | `evidence/15-preflight.mjs` | same as `14`: two Chrome profiles, `npm run dev`, a room service with TURN, the companion |
-| §28.28 | §13.5's `slow` verdict: a 0.6 Mbit/s emulated data channel measures a low rate, the panel offers **Start anyway**, and the movie starts when the host takes it | `evidence/16-preflight-slow.mjs` | two Chrome profiles, `npm run dev`, `npm run room`, the companion (a direct session: TURN is not needed) |
+| §28.28 | §13.5's `slow` verdict: a 0.6 Mbit/s emulated data channel produces the panel, **Start anyway** appears, and the movie starts only when the host takes it | `evidence/16-preflight-slow.mjs` | two Chrome profiles, `npm run dev`, `npm run room`, the companion (a direct session: TURN is not needed) |
 
 Drift, end to end:
 
@@ -222,6 +222,12 @@ CINEDEN_PAIR=<port>.<token> node scripts/evidence/16-preflight-slow.mjs   # 24 a
 The first two runs failed 22/24 on one product bug: the click on **Start anyway** bubbled into the
 stage's click-to-play handler, which paused the movie the button had just started (§28.28).
 
+**What it does not test.** The probe's own arithmetic, deliberately: it measures **0.5993 Mbps** on
+the probe as committed and **0.5991** on the simpler probe §28.28's review restored, because
+`bytes − queued` cancels the buffer whatever depth the sender picks. So this harness is evidence for
+the verdict mapping, the panel and the click — never for the probe's rate, which only a real
+connection can settle (§22.2).
+
 ## The relay proof
 
 `evidence/13-relay.mjs` is the one thing a direct path cannot test. It asks the room service for the
@@ -267,9 +273,10 @@ configured, which the script reports as a failure rather than a pass.
 - **Checked:** `16-preflight-slow.mjs` passed **24/24** on 2026-12-01 — a 0.6 Mbit/s emulated link
   measured **0.599 Mbps**, `verdict: "slow"` on a direct session with −1.68 Mbps headroom, the
   sentence on screen, **Start anyway** offered and the host paused at `0:00` five seconds later, then
-  playing with the guest following after the click. `15-preflight.mjs` re-passed **21/21** (measuring
-  **0.263 Mbps** on the relayed path where the old probe read nothing) and `09-two-windows.mjs`
-  **27/27** afterwards. What it cannot show: any real network's capacity.
+  playing with the guest following after the click. `15-preflight.mjs` re-passed **21/21** and
+  `09-two-windows.mjs` **27/27** afterwards. What it cannot show: any real network's capacity — and,
+  on the forced-relay path, `15` has now reported **0**, **0.263** and **8.31 Mbps** for the same
+  loopback pair across three builds, so that figure is an order of magnitude, not a measurement.
 - **Checked:** `12-voice.mjs` passed **38/38** twice on 2026-12-01 with a host and two guests: each tab
   reported `connected: 2`, and with the third guest holding `V` both the host and the *other guest*
   heard it (inbound peak 0.0156 on each, 0 after release), which a host-star topology could not do.
