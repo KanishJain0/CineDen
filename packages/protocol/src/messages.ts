@@ -32,10 +32,10 @@ export type CtrlMessage =
   | { t: 'clockRes'; t1: number; t2: number }
   // Heartbeat: position, transport state and rate for drift measurement only (§12.3).
   | { t: 'sync'; position: number; playing: boolean; rate: number; sentAt: number }
-  // §10.4: the host stopped the session because the relay's allowance is spent.
-  // The budget is the host's (RULES A3), so the viewer is told the reason rather
-  // than inferring one from a pause it cannot explain.
-  | { t: 'relay'; spent: boolean; bytes: number; limit: number }
+  // §10.3/§10.4: the host's relay state. It counts the bytes (RULES A3), and a
+  // viewer is told both what the session is and why it stopped, rather than
+  // keeping a second count or inferring a reason from a pause it cannot explain.
+  | { t: 'relay'; mode: 'unknown' | 'direct' | 'relayed'; spent: boolean; bytes: number; limit: number }
 
 /** Server and companion responses, kept beside the frames that trigger them. */
 export type CompanionHealth = {

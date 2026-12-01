@@ -109,13 +109,11 @@ export function createHost(
   let syncTimer: number | null = null
 
   /**
-   * §10.4: the host is where the session's spend is known, so it is where the
-   * stop happens. The viewers are paused by the host's own pause event, which
-   * they already follow (§12.6); their budgets count the same bytes and are a
-   * backstop, not a second opinion.
+   * §10.4: the host is where the session's spend is known (A3), so it is the one
+   * place that counts. Viewers are told what it decides — relayed or direct, and
+   * why a stop happened — and never keep a second count of their own.
    */
-  /** §10.4: said once, when the allowance runs out, to every viewer at once. */
-  let announcedSpend = false
+  let relaySent = ''
   const cost = createRelayBudget((relay) => {
     status.relay = relay
     publish()
@@ -123,9 +121,10 @@ export function createHost(
       intentionalPause = true
       video.pause()
     }
-    if (relay.spent && !announcedSpend) {
-      announcedSpend = true
-      broadcast({ t: 'relay', spent: true, bytes: relay.bytes, limit: relay.limit })
+    const key = `${relay.mode}|${relay.spent}`
+    if (key !== relaySent) {
+      relaySent = key
+      broadcast({ t: 'relay', mode: relay.mode, spent: relay.spent, bytes: relay.bytes, limit: relay.limit })
     }
   })
 
@@ -367,7 +366,9 @@ export function createHost(
       if (stat) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
       // A late viewer needs the transport state before the next heartbeat.
       sendCtrl(peer, { t: video.paused ? 'pause' : 'play', position: video.currentTime, sentAt: localNow() })
-      if (status.relay.spent) sendCtrl(peer, { t: 'relay', spent: true, bytes: status.relay.bytes, limit: status.relay.limit })
+      if (status.relay.mode !== 'unknown') {
+        sendCtrl(peer, { t: 'relay', mode: status.relay.mode, spent: status.relay.spent, bytes: status.relay.bytes, limit: status.relay.limit })
+      }
       startSync()
     }
     ctrl.onclose = () => dropPeer(id)
