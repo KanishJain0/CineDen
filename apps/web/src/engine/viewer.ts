@@ -1,6 +1,6 @@
 import { MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
 import { peerConfiguration } from './ice'
-import { EMPTY_RELAY, createRelayBudget, type RelayState } from './relay'
+import { EMPTY_RELAY, type RelayState } from './relay'
 import { createClockSync, localNow } from './clock'
 import { unpackFrame } from './framing'
 import { describe } from './loopback'
@@ -136,17 +136,6 @@ export function createViewer(
     status.heapNow = heapBytes()
     onStatus({ ...status })
   }
-
-  /**
-   * §10.4's budget as this side sees it. The host owns the stop; a viewer that
-   * reaches the cap first — the two counts only differ by the frames in flight —
-   * stops itself rather than waiting to be told.
-   */
-  const cost = createRelayBudget((relay) => {
-    status.relay = relay
-    publish()
-    if (relay.spent) video.pause()
-  })
 
   let pc: RTCPeerConnection | null = null
   let ctrl: RTCDataChannel | null = null
@@ -473,7 +462,6 @@ export function createViewer(
     }
 
     const connection = new RTCPeerConnection(await peerConfiguration())
-    cost.watch(connection)
     pc = connection
     status.state = 'waiting for the host'
     publish()
@@ -524,8 +512,8 @@ export function createViewer(
         } else if (message.t === 'pause') {
           applyPause()
         } else if (message.t === 'relay') {
-          // §10.4: the host owns the session's budget; this is why it stopped.
-          status.relay = { ...status.relay, spent: message.spent, bytes: message.bytes, limit: message.limit }
+          // §10.3/§10.4: the host's count, not a second one kept here.
+          status.relay = { mode: message.mode, bytes: message.bytes, limit: message.limit, warned: false, spent: message.spent }
           if (message.spent) video.pause()
           publish()
         } else if (message.t === 'seek') {
@@ -664,7 +652,6 @@ export function createViewer(
     },
     stop() {
       stopped = true
-      cost.stop()
       if (retryTimer !== null) window.clearTimeout(retryTimer)
       if (bufferTimer !== null) window.clearInterval(bufferTimer)
       retryTimer = null

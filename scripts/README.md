@@ -178,7 +178,7 @@ asserts the warning arrives before the cap, that the warning alone did not stop 
 host pauses at 100%, and that the viewer shows the reason it was told over `ctrl`.
 
 ```sh
-CINEDEN_PAIR=<port>.<token> node scripts/evidence/14-relay-cap.mjs   # 23 assertions, exit 0 or 1
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/14-relay-cap.mjs   # 22 assertions, exit 0 or 1
 ```
 
 The measured figure is honest but short: this is the mechanism with a lowered cap, not 6 GB of
@@ -215,10 +215,11 @@ configured, which the script reports as a failure rather than a pass.
   both sides, a data channel opened across the pair and `getStats()` naming a relay↔relay nominated
   pair. That is the TURN path itself; the app's own movie path was re-run after the client change
   (`09-two-windows.mjs`, **27/27**, median drift 58 ms).
-- **Checked:** `14-relay-cap.mjs` passed **23/23** on 2026-12-01 — a movie forced through TURN,
+- **Checked:** `14-relay-cap.mjs` passed **22/22** on 2026-12-01 — a movie forced through TURN,
   `mode: "relayed"` on both ends, the 6 GB default in force before the harness lowered it, bytes
   counted as it played, the 80% notice shown with the session still running, and the host's pause at
-  100% with `relay-cap` on both pages, the viewer's copy arriving over `ctrl`. The relayed movie ran
+  100% with `relay-cap` on both pages, the viewer's copy arriving over `ctrl` and its own page holding
+  no byte count at all. The relayed movie ran
   at roughly 0.7 Mbit/s against the file's 2.2 Mbit/s, so these runs take minutes, not seconds.
 - **Checked:** `12-voice.mjs` passed **38/38** twice on 2026-12-01 with a host and two guests: each tab
   reported `connected: 2`, and with the third guest holding `V` both the host and the *other guest*

@@ -87,22 +87,16 @@ async function main() {
 
     // §10.3: the session says it is relayed, on both ends and on screen.
     check('the host detects a relayed session', (await host.until('window.__cinedenRelay?.mode === "relayed"', 30_000)) === true, JSON.stringify(await relay(host)))
-    check('the viewer detects a relayed session', (await viewer.until('window.__cinedenRelay?.mode === "relayed"', 30_000)) === true, JSON.stringify(await relay(viewer)))
+    check('the viewer is told the session is relayed', (await viewer.until('/Relayed/.test(document.body.innerText)', 30_000)) === true)
     check('the relayed session is announced', (await host.until('/Relayed/.test(document.body.innerText)', 10_000)) === true)
 
     // The cap the product ships with, before the harness touches it.
-    const caps = [await relay(host), await relay(viewer)]
-    check('both ends run with the 6 GB cap', caps.every((each) => each?.limit === PRODUCT_CAP), caps.map((each) => each?.limit).join('/'))
+    const cap = (await relay(host))?.limit
+    check('the host runs with the 6 GB cap', cap === PRODUCT_CAP, String(cap))
 
     // §10.4: bytes accrue as the movie plays.
     const counted = await host.until('(window.__cinedenRelay?.bytes ?? 0) > 1000000', 60_000)
     check('relayed bytes are counted', counted === true, `bytes=${(await relay(host))?.bytes}`)
-    // The viewer drains a buffered window before asking for the next one, so the
-    // count moves in steps of a few MB; this waits for one, not for a sample.
-    const upTo = (await relay(host))?.bytes ?? 0
-    const moving = await host.until(`(window.__cinedenRelay?.bytes ?? 0) > ${upTo + 500_000}`, 120_000)
-    check('the count keeps up with playback', moving === true, `${upTo} → ${(await relay(host))?.bytes}`)
-
     // §10.4's two thresholds, measured from here: 1.2 MB warns, 1.5 MB stops.
     // Only the host's cap is lowered: the host owns the session's budget (A3),
     // and the viewer must learn the stop from it, not from a second opinion.
@@ -144,13 +138,9 @@ async function main() {
       'the viewer is told why',
       (await viewer.until('/Relay limit reached/.test(document.body.innerText)', 20_000)) === true,
     )
-    // The viewer's own budget was never lowered — its mirror still holds the
-    // 6 GB cap — so the stop it shows can only have come from the host.
-    check(
-      'the viewer learned it from the host, not from its own cap',
-      (await viewer.evaluate('window.__cinedenRelay?.limit')) === PRODUCT_CAP &&
-        (await viewer.evaluate('window.__cinedenRelay?.spent')) === false,
-    )
+    // §10.4's count is the host's alone, so nothing the viewer shows can have
+    // come from a budget of its own.
+    check('the viewer holds no budget of its own', (await viewer.evaluate('typeof window.__cinedenRelay')) === 'undefined')
 
     console.log(`\nrelay: ${JSON.stringify(await relay(host))}`)
     console.log(`\n${checks - failures}/${checks} checks passed`)

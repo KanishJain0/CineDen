@@ -29,7 +29,7 @@ export async function peerConfiguration(): Promise<RTCConfiguration> {
   return { iceServers: await iceServers(), iceTransportPolicy: transportPolicy() }
 }
 
-export async function iceServers(): Promise<IceServers> {
+async function iceServers(): Promise<IceServers> {
   if (cached) return cached
   try {
     const response = await fetch(`${roomServiceOrigin()}/turn`, { headers: { accept: 'application/json' } })

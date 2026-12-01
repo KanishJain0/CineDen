@@ -258,9 +258,11 @@ Per connection: 10 chat messages per 10s, 1 typing event per 2s, 60 signaling me
 Exceeding a limit drops the message silently (no error UI for spam).
 
 Signalling is 60 and not 20 because a full room is four connections per tab — a movie connection
-and a voice connection to each of the other two seats (§14.1) — and ICE answers each of them with a
-burst of candidates inside one second. A dropped candidate is a pair that never forms, so the limit
-is sized for the burst (§28.22).
+and a voice connection to each of the other two seats (§14.1). Measured on 2026-12-01, one connection
+gathers 9 candidates (2 host, 1 srflx, 6 relay) from the ICE list the room service serves, and each is
+its own frame, so the burst is 4 × (1 offer + 9) = 40 from the host, 52 with one retried offer,
+before the viewers' repair asks. 60 is that plus one more retry — a limit below the burst silently
+drops candidates, and a dropped candidate is a pair that never forms (§28.22).
 
 ---
 
@@ -382,7 +384,8 @@ succeeded candidate pair, and checks the `candidateType` of both ends. A relayed
 §10.3 uses: the nominated pair's `bytesSent + bytesReceived` whenever both ends are on the relay, so
 the figure is what the provider meters for that pair. A different pair starts a new baseline instead
 of adding a foreign total. At 80% a toast says so once; at 100% the host pauses playback and both
-sides show `relay-cap` (§20), the viewer from the host's pause and from its own count. Full cap: **6 GB**.
+sides show `relay-cap` (§20) — the viewer because the host told it, not because it counted. Full
+cap: **6 GB**.
 Measured against a lowered cap (§28.22); the pre-flight allowance report (§13) and the companion's
 monthly counter are not built.
 
@@ -1969,12 +1972,15 @@ adding a foreign total. At 80% of 6 GB the page says so once, with `relay-warn`;
 pauses and both sides show `relay-cap`. The budget is the host's (A3): it is where the session's spend
 is known, its pause is what the viewers already follow (§12.6), and it tells them the reason with one
 `ctrl` frame (`relay{spent, bytes, limit}`, additive) so a viewer is never paused by something it
-cannot name. The viewer keeps its own budget as a backstop — the two counts differ only by the frames
-in flight — and its own cap is never the one that decides a 6 GB session.
+cannot name. Viewers keep no count of their own: one `relay{mode, spent, bytes, limit}` frame when
+the mode changes, again when the allowance runs out, and to each peer that joins late. That was not
+the first design — a viewer budget ran in parallel as a backstop — and it was cut after the run
+showed the two paths only ever agreed, which is a second timer and a second source of truth for
+nothing.
 
 **The harness, and the four things it forced.** `14-relay-cap.mjs` runs a real movie through the
 relay: both pages get `iceTransportPolicy: 'relay'`, so nothing but TURN can connect. It passes
-**23/23**, twice. Each of the four failures before that was a real defect:
+**22/22**, twice. Each of the four failures before that was a real defect:
 
 - The cap override was lost on the host. An `evaluate` sets globals in the current document, and the
   pairing screen hands over to the lobby with a full page load, so the host ran with 6 GB while the
@@ -1991,25 +1997,30 @@ relay: both pages get `iceTransportPolicy: 'relay'`, so nothing but TURN can con
   stayed at 6 GB, so its overlay never appeared — the pause arrived with no reason. Hence the `relay`
   control frame above; the run asserts the viewer's own cap was *not* the one that fired.
 
-**The measurement.** Both ends report `mode: "relayed"` and the 6 GB default before anything is
-touched (`6000000000/6000000000`); bytes accrue with playback. The two runs that carry the result:
-cap **11,894,378** warned at 11,676,082 and stopped at 12,823,526; cap **7,812,212** warned at
-7,349,146 and stopped at 8,346,456. Both warned with `spent` false and no stop copy on screen, then
-stopped with the host's element paused and "Relay limit reached for this session…" on both pages.
-The percentages are high — 98% and 94% where §10.4 says 80% — because the count moves in whole media
-windows: one poll can carry it across both lines, and here it crossed 80% and 98% in the same tick.
-At the product's 6 GB one window is 0.13% of the cap, so the two threshold crossings are minutes
-apart; the harness tolerates the coincidence only when the count really is past the cap.
-The viewer's copy came over `ctrl`, not from a cap of its own.
+**The measurement.** The host reports `mode: "relayed"` and the 6 GB default before anything is
+touched, the viewer shows Relayed from the host's frame, and bytes accrue with playback. The two runs
+that carry the result: cap **2,837,736** warned at 2,362,070 (83%) with `spent` false and no stop copy
+on screen, then stopped at 3,374,120; cap **6,241,006** had one poll carry the count past both lines
+at 6,986,738, which the run accepts only because the count really is past the cap. Both stops paused
+the host and put "Relay limit reached for this session…" on both pages, the viewer's copy arriving
+over `ctrl`.
+
+The percentages are not tidy because the count moves in whole media windows: a single poll can cross
+80% and 100% together, which is what happened in one of the two runs. At the product's 6 GB one
+window is 0.13% of the cap, so there the two crossings are minutes apart; the harness tolerates the
+fused case only when the count is past the cap.
 
 **What the relayed movie costs.** Through the free tier from this machine the film ran at roughly
 0.7 Mbit/s against the file's 2.2 Mbit/s — a single 30 MB cap attempt moved 15.3 MB in three minutes
 — so a relayed session is slower as well as metered. That figure is throughput observed at the app's
 own range requests, not a controlled benchmark: nothing here varies the path or the window size.
 
-**Also changed, and why.** §8.5's signalling limit is 60 per 10 s instead of 20: a full room is four
-connections per tab (a movie and a voice connection to each of the other two seats) and ICE answers
-each with a burst of candidates, so the old figure silently dropped pairs. `12-voice.mjs` grew a
+**Also changed, and why.** §8.5's signalling limit is 60 per 10 s instead of 20, and the figure is
+measured rather than guessed: one connection created with the ICE list the room service serves gathers
+**9 candidates** (2 host, 1 srflx, 6 relay) in this network, each of them its own frame, so a full
+room's host spends 4 × (1 offer + 9) = 40 frames in the connection burst and 52 if one offer is
+retried, before the viewers' repair asks. 20 provably dropped candidates — and a dropped candidate is
+a pair that never forms — while 60 covers that burst with one retry to spare. `12-voice.mjs` grew a
 third window for the same reason and passes **38/38** (§28.20). The room service was redeployed
 (version `585a4146-d86e-481b-aaa5-f43680545331`, same `/turn` secrets) and the preview site was
 republished from a bundle built with `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev`;

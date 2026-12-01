@@ -100,11 +100,14 @@ export const ROOM_ALARM_MS = 60_000
 export const CHAT_LIMIT = { count: 10, windowMs: 10_000 } as const
 export const TYPING_LIMIT = { count: 1, windowMs: 2000 } as const
 /**
- * 60, not 20: a full room is four connections per tab — a movie connection and
- * a voice connection to each of the two other seats (§14.1) — and ICE turns
- * each of them into a burst of candidates within a second of connecting. A
- * dropped candidate is a pair that never forms, so this has to fit the burst,
- * not the average.
+ * 60, not 20. A full room is four connections per tab — a movie connection and
+ * a voice connection to each of the other two seats (§14.1) — and one
+ * connection gathers **9 candidates** (2 host, 1 srflx, 6 relay) with the ICE
+ * list the room service hands out; each candidate is its own frame. The burst is
+ * therefore 4 × (1 offer + 9) = 40 from the host and 52 if one of those offers is
+ * retried, before the viewers' repair asks and joins. A dropped candidate is a
+ * pair that never forms, so the limit is sized for the burst rather than the
+ * average: 60 leaves one retry in hand.
  */
 export const SIGNAL_LIMIT = { count: 60, windowMs: 10_000 } as const
 
