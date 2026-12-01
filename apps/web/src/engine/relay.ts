@@ -2,10 +2,11 @@
  * The relay budget (PLAN §10.3, §10.4).
  *
  * A relayed session is a paid session: Metered's free tier is 20 GB/month, and a
- * pair that cannot see each other has no cheaper path. So every connection a
- * session opens is watched here, the selected candidate pair says whether the
+ * pair that cannot see each other has no cheaper path. So the movie connection
+ * to each viewer is watched here, the selected candidate pair says whether the
  * traffic is going through the relay, and the bytes that cross a relayed pair
- * are counted as the provider counts them — both directions.
+ * are counted as the provider counts them — both directions. Voice is not
+ * counted, and §10.4 says so plainly.
  *
  * The count is per page, which is the same number as per pair: this side's
  * `bytesSent + bytesReceived` on a relayed pair is what the provider meters for
