@@ -184,6 +184,10 @@ export function Watching({
         setPreflight(result)
         if (result.verdict === 'relay-short') {
           setCheck('refused')
+          // §13.2's viewer half is not built, so nothing has told the guests to
+          // expect the movie. Without this line they sit in front of a paused
+          // player at 0:00 with no reason on their screens.
+          notify(`${me} stopped before starting: ${preflightMessage(result)}`)
           return
         }
         if (result.verdict === 'slow') {

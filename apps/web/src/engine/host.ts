@@ -635,8 +635,11 @@ export function createHost(
       const result = judge({ mbps, bitrate, viewers: channels, relay: status.relay })
       trace(`preflight: ${result.verdict} ${mbps.toFixed(2)} Mbps for ${bitrate.toFixed(2)} Mbps × ${result.viewers}`)
       ;(window as unknown as { __cinedenPreflight?: Preflight }).__cinedenPreflight = result
-      // Measured, so the viewers may have the movie.
-      releaseStat()
+      // Measured, so the viewers may have the movie — unless §13.6 refused it.
+      // Releasing `stat` on a refusal would have every viewer prefetch 8 MiB of
+      // a movie that is never going to start, through the relay that is the
+      // reason for the refusal.
+      if (result.verdict !== 'relay-short') releaseStat()
       return result
     },
     async startPlayback(at = 0) {
