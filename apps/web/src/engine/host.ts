@@ -86,6 +86,19 @@ const BULK_DRAIN_MS = 5000
  */
 const PROBE_MS = 3000
 /**
+ * §13.1's probe may have this much queued, starting small and growing with what
+ * the path has already proved it can take. A movie-sized queue (1 MiB) is right
+ * for streaming and wrong for measuring: three seconds of a slow link carries
+ * less than that buffer, so subtracting everything still queued left 0 Mbps —
+ * "nothing measured" for a link that was merely slow (§28.28).
+ */
+const PROBE_AHEAD_MIN = 64 * 1024
+const PROBE_AHEAD_MAX = BULK_HIGH_WATER
+/** Once the window closes, the last queued bytes get this long to cross. */
+const PROBE_FLUSH_MS = 500
+/** Below this the queue is close enough to empty to stop waiting for it. */
+const PROBE_FLUSH_LOW = 8 * 1024
+/**
  * The probe's frame id. A viewer numbers its ranges from 1, so 0 is never one:
  * the far side drops bytes for an id it did not ask for, which is what makes the
  * probe free of side effects.
@@ -209,32 +222,14 @@ export function createHost(
     })
   }
 
-  /** Holds until a channel has drained below its low-water mark, or 100 ms. */
-  function drain(targets: Peer[]): Promise<void> {
-    return new Promise((resolve) => {
-      const off: (() => void)[] = []
-      const done = () => {
-        window.clearTimeout(timer)
-        for (const stop of off) stop()
-        resolve()
-      }
-      const timer = window.setTimeout(done, 100)
-      for (const peer of targets) {
-        const onLow = () => done()
-        peer.bulk.addEventListener('bufferedamountlow', onLow)
-        off.push(() => peer.bulk.removeEventListener('bufferedamountlow', onLow))
-      }
-    })
-  }
-
   /**
    * §13.1: push data through the `bulk` channels and measure goodput. Every
    * viewer is measured at once because that is how the movie is sent: the
    * number this returns is the aggregate the host can actually spend, not one
    * channel's share of a shared uplink.
    *
-   * Bytes are counted when they are queued and the clock runs until the queues
-   * drain, so a path that stalls is charged for the stall instead of being
+   * Bytes are counted when they are queued and what is still queued is
+   * subtracted, so a path that stalls is charged for the stall instead of being
    * credited with what the sender could produce. Random payload, as §13.1 says,
    * so no compression along the way can flatter the figure.
    */
@@ -245,29 +240,42 @@ export function createHost(
     crypto.getRandomValues(chunk)
     const started = performance.now()
     let bytes = 0
+    let ahead = PROBE_AHEAD_MIN
     for (;;) {
       const elapsed = performance.now() - started
       if (elapsed >= PROBE_MS) break
       let queued = 0
       for (const peer of targets) {
-        while (peer.bulk.readyState === 'open' && peer.bulk.bufferedAmount <= BULK_HIGH_WATER) {
+        let room = ahead - peer.bulk.bufferedAmount
+        while (room >= CHUNK_SIZE && peer.bulk.readyState === 'open' && performance.now() - started < PROBE_MS) {
           peer.bulk.send(packFrame(PROBE_ID, chunk))
           bytes += chunk.byteLength
+          room -= CHUNK_SIZE
           queued += 1
-          if (performance.now() - started >= PROBE_MS) break
         }
       }
-      // Nothing could be queued: the path is the limit. Waiting for the queue
-      // to drop is what turns a full buffer into a measured rate.
-      if (queued === 0) await drain(targets)
-      else await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+      // Nothing could be queued: the path, not the sender, is the limit. The
+      // low-water event is no guide here — it fires at the streaming mark, far
+      // above a shallow probe queue — so this waits and looks again.
+      if (queued === 0) await new Promise<void>((resolve) => window.setTimeout(resolve, 10))
+      // Some did fit: there is room behind it, so the queue may grow.
+      else ahead = Math.min(PROBE_AHEAD_MAX, ahead * 2)
+    }
+    // The window closed with a queue that was still refilling; give it a bounded
+    // moment to cross, so the figure is the path's rate and not the sender's.
+    // Bounded, because a stalled path is a verdict too.
+    const flushUntil = performance.now() + PROBE_FLUSH_MS
+    let queued = 0
+    for (;;) {
+      queued = 0
+      for (const peer of targets) queued += peer.bulk.bufferedAmount
+      if (queued <= PROBE_FLUSH_LOW || performance.now() >= flushUntil) break
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 20))
     }
     const seconds = (performance.now() - started) / 1000
     // Bytes still sitting in a channel's queue have not crossed the connection:
     // counting them would credit the probe with whatever the buffer happens to
     // hold when the clock stops.
-    let queued = 0
-    for (const peer of targets) queued += peer.bulk.bufferedAmount
     const flowed = Math.max(0, bytes - queued)
     trace(`host: probe ${flowed} bytes in ${Math.round(seconds * 1000)} ms (${queued} still queued)`)
     return { mbps: seconds > 0 ? (flowed * 8) / seconds / 1e6 : 0, channels: targets.length }

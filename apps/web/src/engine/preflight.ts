@@ -64,8 +64,14 @@ export function movieBitrate(sizeBytes: number, durationSeconds: number): number
  * and "18 Mbps" is not less true than "18.3 Mbps".
  */
 export function fmtMbps(value: number): string {
-  if (!Number.isFinite(value)) return '0'
-  return Math.abs(value) >= 10 ? String(Math.round(value)) : value.toFixed(1)
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  if (value >= 10) return String(Math.round(value))
+  // One decimal rounds a slow link's 0.05 Mbps to "0.0", which reads as no
+  // measurement at all — the one thing the panel must never say about a link
+  // that is merely slow (§28.28).
+  if (value >= 1) return value.toFixed(1)
+  const small = value.toFixed(2)
+  return small === '0.00' ? '<0.01' : small
 }
 
 /**
@@ -103,7 +109,11 @@ export function judge(input: {
   // hour, instead of falling through to `unknown` and starting (§28.25).
   let verdict: PreflightVerdict
   if (relaySeconds !== null && relaySeconds < RELAY_MINIMUM_SECONDS) verdict = 'relay-short'
-  else if (!(mbps > 0) || !(bitrate > 0) || viewers === 0) verdict = 'unknown'
+  // No bitrate, or no channel to measure, is nothing measured. A rate of zero
+  // with a viewer on the other end is not: the probe ran and three seconds
+  // crossed nothing, which is the worst connection there is and §13.5's
+  // `slow`, not a reason to start the movie (§28.28).
+  else if (!(bitrate > 0) || viewers === 0) verdict = 'unknown'
   else if (mbps >= need * SMOOTH) verdict = 'smooth'
   else if (mbps >= need * TIGHT) verdict = 'tight'
   else verdict = 'slow'
