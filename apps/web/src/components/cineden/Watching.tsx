@@ -26,6 +26,7 @@ import { pairing } from '@/lib/pairing'
 import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
 import { createVoice, type Voice, type VoiceStatus } from '@/engine/voice'
+import { preflightLine, preflightMessage, type Preflight } from '@/engine/preflight'
 import type { ChatMessage, Member, RoomLink } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
 import { trace } from '@/lib/trace'
@@ -112,6 +113,11 @@ export function Watching({
   const seen = useRef(msgs.length)
   const shownVoiceError = useRef<string | null>(null)
   const shownRelayWarning = useRef(false)
+  // §13: the host measures before anything plays. `slow` waits for the host's
+  // choice, `refused` does not start at all, `done` means the movie is running.
+  const [check, setCheck] = useState<'idle' | 'running' | 'slow' | 'refused' | 'done'>('idle')
+  const [preflight, setPreflight] = useState<Preflight | null>(null)
+  const checked = useRef(false)
 
   // §14.1: voice is its own connection and belongs to the screen, not to the
   // file transport — a host whose companion has gone can still talk. It mounts
@@ -157,10 +163,45 @@ export function Watching({
   }, [vol, muted])
 
   // The host is the authority (RULES A3): playback starts once the file metadata
-  // is in, from the click that created this screen.
+  // is in, from the click that created this screen — and after §13's pre-flight
+  // has measured the connection, unless the room was already running.
   useEffect(() => {
-    if (!isHost || !hostStatus?.ready) return
-    void engine.current?.startPlayback(startAt).catch(() => undefined)
+    if (!isHost || !hostStatus?.ready || checked.current) return
+    checked.current = true
+    // `isHost` above is what put a Host in this ref.
+    const host = engine.current as Host | null
+    if (!host) return
+    // A host that reloaded mid-movie has nothing to decide: everyone is watching
+    // and stopping to re-measure would cost them the scene.
+    if (startAt > 0) {
+      void host.startPlayback(startAt).catch(() => undefined)
+      return
+    }
+    setCheck('running')
+    void host
+      .preflight()
+      .then((result) => {
+        setPreflight(result)
+        if (result.verdict === 'relay-short') {
+          setCheck('refused')
+          return
+        }
+        if (result.verdict === 'slow') {
+          setCheck('slow')
+          return
+        }
+        setCheck('done')
+        if (result.verdict !== 'unknown') {
+          toast(preflightMessage(result), { description: preflightLine(result) })
+        }
+        void host.startPlayback(startAt).catch(() => undefined)
+      })
+      .catch(() => {
+        // A probe that breaks is not a reason to refuse the movie: the verdict
+        // is advice, and §12.5 still protects the viewer during playback.
+        setCheck('done')
+        void host.startPlayback(startAt).catch(() => undefined)
+      })
   }, [isHost, hostStatus?.ready, startAt])
 
   // The room keeps the viewer's last playhead so a host that reloads can pick
@@ -296,6 +337,9 @@ export function Watching({
       : null
   const other = members.find((member) => member.id !== meId && member.role !== (isHost ? 'host' : 'viewer'))?.name ?? hostName
   // §12.5: the host is the one who has to say who it is holding the movie for.
+  // The pre-flight panels own the stage while they are up: a "waiting for" box
+  // behind them would say the movie is about to start when it is not.
+  const waitOver = check === 'running' || check === 'slow' || check === 'refused'
   const waitingLine = blocked
     ? null
     : isHost && hostStatus?.waitingFor
@@ -323,6 +367,12 @@ export function Watching({
           {code}
         </Button>
         <span className="hidden text-xs text-muted-foreground sm:inline">{hostName || me} hosting</span>
+        {/* §13.7: the split in plain numbers, where the host can see it again. */}
+        {preflight && preflight.verdict !== 'unknown' && (
+          <span className="hidden font-mono text-[10px] text-muted-foreground lg:inline" title="Measured before playback started">
+            {preflightLine(preflight)}
+          </span>
+        )}
         {/* §10.3: a relayed session is announced, because it is the one that costs. */}
         {relay?.mode === 'relayed' && (
           <span
@@ -387,7 +437,48 @@ export function Watching({
               </span>
             )}
 
-            {waitingLine && (
+            {check === 'running' && (
+              <div
+                role="status"
+                className="pointer-events-none absolute left-1/2 top-1/2 w-64 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border bg-card text-center text-sm"
+              >
+                <p className="px-4 py-3">Checking the connection…</p>
+                <div className="h-0.5 bg-border">
+                  <div className="h-full w-1/3 animate-indeterminate bg-primary" />
+                </div>
+              </div>
+            )}
+
+            {/* §13.5/§13.6: the verdict that stops the movie instead of starting
+                one that will not survive it. */}
+            {(check === 'slow' || check === 'refused') && preflight && (
+              <div className="absolute inset-0 z-20 grid place-items-center bg-background/90 px-6 text-center">
+                <div className="max-w-sm">
+                  <Film className="mx-auto mb-4 size-8 text-muted-foreground" />
+                  <p className="text-sm">{preflightMessage(preflight)}</p>
+                  <p className="mt-3 font-mono text-xs text-muted-foreground">{preflightLine(preflight)}</p>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                    {check === 'slow' && (
+                      <Button
+                        variant="hero"
+                        size="sm"
+                        onClick={() => {
+                          setCheck('done')
+                          void engine.current?.startPlayback(startAt).catch(() => undefined)
+                        }}
+                      >
+                        Start anyway
+                      </Button>
+                    )}
+                    <Button variant="secondary" size="sm" onClick={onEnd}>
+                      Back to start
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {waitingLine && !waitOver && (
               <div className="absolute left-1/2 top-1/2 w-64 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border bg-card text-center text-sm">
                 <p className="px-4 py-3">{waitingLine}</p>
                 <div className="h-0.5 bg-border">

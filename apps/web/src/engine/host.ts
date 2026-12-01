@@ -16,6 +16,7 @@ import {
 } from '@cineden/protocol'
 import { peerConfiguration } from './ice'
 import { EMPTY_RELAY, createRelayBudget, type RelayState } from './relay'
+import { judge, movieBitrate, type Preflight } from './preflight'
 import { companionBase, type Pair } from './pair'
 import { localNow } from './clock'
 import { packFrame } from './framing'
@@ -41,6 +42,8 @@ export type Host = {
   /** `at` resumes a room that was already running, for a host that reloaded. */
   startPlayback(at?: number): Promise<void>
   pausePlayback(): void
+  /** §13: measure what this connection gives before anything plays. */
+  preflight(): Promise<Preflight>
 }
 
 type Peer = {
@@ -76,6 +79,20 @@ const BUFFER_FRESH_MS = 2500
  * ceiling on how long one dead range can hold a viewer up.
  */
 const BULK_DRAIN_MS = 5000
+/**
+ * §13.1: three seconds of data through the real channels. The 3 s is the plan's
+ * figure, not a tuning knob: long enough to fill the queue and see the path's
+ * own rate, short enough that nobody waits for it.
+ */
+const PROBE_MS = 3000
+/**
+ * The probe's frame id. A viewer numbers its ranges from 1, so 0 is never one:
+ * the far side drops bytes for an id it did not ask for, which is what makes the
+ * probe free of side effects.
+ */
+const PROBE_ID = 0
+/** §13.4: the bitrate is measured from the file, so its duration has to arrive. */
+const METADATA_MS = 5000
 
 export function createHost(
   pair: Pair,
@@ -97,6 +114,16 @@ export function createHost(
 
   const peers = new Map<string, Peer>()
   let stat: CompanionStat | null = null
+  /**
+   * §13.1's probe shares the `bulk` channel with the movie, and a viewer that
+   * has been told the file's size starts filling that channel at once — 8 MiB
+   * windows queued ahead of the probe, so the probe measures that backlog's
+   * drain, not the connection. So `stat` is held until the pre-flight is done:
+   * there is nothing to fetch before it, and the measurement gets an idle
+   * channel. `startPlayback` releases it too, for a host that resumed a room
+   * without a pre-flight.
+   */
+  let statReleased = false
   let stopping = false
   /** Set when the host itself asked to pause, so a hidden-tab pause stays distinguishable. */
   let intentionalPause = false
@@ -167,6 +194,116 @@ export function createHost(
       }
     })()
   }, room)
+
+  /** Waits for the element to know its duration, or gives up quietly. */
+  function readMetadata(): Promise<void> {
+    if (video.readyState >= 1 && Number.isFinite(video.duration)) return Promise.resolve()
+    return new Promise((resolve) => {
+      const done = () => {
+        window.clearTimeout(timer)
+        video.removeEventListener('loadedmetadata', done)
+        resolve()
+      }
+      const timer = window.setTimeout(done, METADATA_MS)
+      video.addEventListener('loadedmetadata', done)
+    })
+  }
+
+  /** Holds until a channel has drained below its low-water mark, or 100 ms. */
+  function drain(targets: Peer[]): Promise<void> {
+    return new Promise((resolve) => {
+      const off: (() => void)[] = []
+      const done = () => {
+        window.clearTimeout(timer)
+        for (const stop of off) stop()
+        resolve()
+      }
+      const timer = window.setTimeout(done, 100)
+      for (const peer of targets) {
+        const onLow = () => done()
+        peer.bulk.addEventListener('bufferedamountlow', onLow)
+        off.push(() => peer.bulk.removeEventListener('bufferedamountlow', onLow))
+      }
+    })
+  }
+
+  /**
+   * §13.1: push data through the `bulk` channels and measure goodput. Every
+   * viewer is measured at once because that is how the movie is sent: the
+   * number this returns is the aggregate the host can actually spend, not one
+   * channel's share of a shared uplink.
+   *
+   * Bytes are counted when they are queued and the clock runs until the queues
+   * drain, so a path that stalls is charged for the stall instead of being
+   * credited with what the sender could produce. Random payload, as §13.1 says,
+   * so no compression along the way can flatter the figure.
+   */
+  async function measure(): Promise<{ mbps: number; channels: number }> {
+    const targets = [...peers.values()].filter((peer) => peer.bulk.readyState === 'open')
+    if (targets.length === 0) return { mbps: 0, channels: 0 }
+    const chunk = new Uint8Array(CHUNK_SIZE)
+    crypto.getRandomValues(chunk)
+    const started = performance.now()
+    let bytes = 0
+    for (;;) {
+      const elapsed = performance.now() - started
+      if (elapsed >= PROBE_MS) break
+      let queued = 0
+      for (const peer of targets) {
+        while (peer.bulk.readyState === 'open' && peer.bulk.bufferedAmount <= BULK_HIGH_WATER) {
+          peer.bulk.send(packFrame(PROBE_ID, chunk))
+          bytes += chunk.byteLength
+          queued += 1
+          if (performance.now() - started >= PROBE_MS) break
+        }
+      }
+      // Nothing could be queued: the path is the limit. Waiting for the queue
+      // to drop is what turns a full buffer into a measured rate.
+      if (queued === 0) await drain(targets)
+      else await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+    }
+    const seconds = (performance.now() - started) / 1000
+    // Bytes still sitting in a channel's queue have not crossed the connection:
+    // counting them would credit the probe with whatever the buffer happens to
+    // hold when the clock stops.
+    let queued = 0
+    for (const peer of targets) queued += peer.bulk.bufferedAmount
+    const flowed = Math.max(0, bytes - queued)
+    trace(`host: probe ${flowed} bytes in ${Math.round(seconds * 1000)} ms (${queued} still queued)`)
+    return { mbps: seconds > 0 ? (flowed * 8) / seconds / 1e6 : 0, channels: targets.length }
+  }
+
+  /**
+   * The screen reports `ready` as soon as the file's metadata answers, which on
+   * a fresh room is before the first viewer has finished connecting. Probing
+   * then measures nothing at all, so this waits for every peer the room already
+   * knows about to have its channel, rather than assuming they are up.
+   */
+  function waitForChannels(timeoutMs = 10000): Promise<void> {
+    // Non-empty matters: `every` on no peers is true, and the room learns about
+    // its first viewer a moment after this screen opens.
+    const allOpen = () => {
+      const live = [...peers.values()]
+      return live.length > 0 && live.every((peer) => peer.bulk.readyState === 'open')
+    }
+    if (allOpen()) return Promise.resolve()
+    return new Promise((resolve) => {
+      const started = performance.now()
+      const timer = window.setInterval(() => {
+        if (allOpen() || performance.now() - started > timeoutMs) {
+          window.clearInterval(timer)
+          resolve()
+        }
+      }, 100)
+    })
+  }
+
+  /** Hands every peer the file's size once, before anything can ask for bytes. */
+  function releaseStat() {
+    if (statReleased || !stat) return
+    statReleased = true
+    for (const peer of peers.values()) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
+  }
 
   async function sendBulk(peer: Peer, id: number, payload: Uint8Array) {
     if (peer.closed) throw new Error('viewer disconnected')
@@ -363,7 +500,7 @@ export function createHost(
       status.state = peers.size === 1 ? '1 viewer connected' : `${peers.size} viewers connected`
       publish()
       sendCtrl(peer, { t: 'hello', protocol: PROTOCOL_VERSION, role: 'host' })
-      if (stat) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
+      if (statReleased && stat) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
       // A late viewer needs the transport state before the next heartbeat.
       sendCtrl(peer, { t: video.paused ? 'pause' : 'play', position: video.currentTime, sentAt: localNow() })
       if (status.relay.mode !== 'unknown') {
@@ -478,7 +615,32 @@ export function createHost(
   })()
 
   return {
+    async preflight() {
+      // §13.4's bitrate needs the element's duration, and that comes from the
+      // first range the browser asks for — so this is done before the probe, not
+      // during it, or the metadata fetch would be charged to the measurement.
+      await readMetadata()
+      await waitForChannels()
+      const { mbps, channels } = await measure()
+      // The nominated pair decides §13.6, and it may be nominated a moment after
+      // the channels open. A few hundred milliseconds is enough to know which
+      // question is being asked; unknown is treated as direct, and the cap still
+      // stops the session later if it turns out to be relayed.
+      for (let attempt = 0; attempt < 20 && status.relay.mode === 'unknown'; attempt += 1) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 100))
+      }
+      const bitrate = movieBitrate(stat?.size ?? 0, video.duration)
+      // `channels` and not `peers.size`: a viewer still connecting was not
+      // measured, so its share must not be counted as one the connection covers.
+      const result = judge({ mbps, bitrate, viewers: channels, relay: status.relay })
+      trace(`preflight: ${result.verdict} ${mbps.toFixed(2)} Mbps for ${bitrate.toFixed(2)} Mbps × ${result.viewers}`)
+      ;(window as unknown as { __cinedenPreflight?: Preflight }).__cinedenPreflight = result
+      // Measured, so the viewers may have the movie.
+      releaseStat()
+      return result
+    },
     async startPlayback(at = 0) {
+      releaseStat()
       // Muting is the player's business, not the engine's: the host hears the
       // movie, and the viewer starts muted only because autoplay requires it.
       waitingForBuffering = false
