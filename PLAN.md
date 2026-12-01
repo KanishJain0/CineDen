@@ -2270,21 +2270,12 @@ run.
 
 ---
 
-## 28.28 A slow link measures slow, and says so (2026-12-01)
+## 28.28 A slow link is called slow, and the notice stops covering the player (2026-12-01)
 
 §28.25 recorded the `slow` verdict as the one §13 path nothing had reached, and the owner's phone
 test showed why it was hard to reach: the panel reported **0 Mbps** on a link that was slow rather
-than absent. Three separate faults produced that one symptom.
-
-**The probe erased a slow path's bytes.** It queued up to the movie's own 1 MiB high-water mark,
-then subtracted everything still queued when the three seconds ran out. Three seconds of a slow
-link carries less than 1 MiB, so the subtraction could leave nothing — a measurement of the sender's
-buffer, reported as a measurement of the connection. The probe now keeps a shallow queue that grows
-only with what the path has already taken: **64 KiB** at first, doubling after every burst that fit,
-up to the streaming mark of 1 MiB. A slow link is therefore never buried under a buffer it could not
-fill, and a fast one is not slowed by a small queue on a long round trip. When the three seconds are
-up the last queue gets **500 ms** to cross before the clock stops, so the figure is still the path's
-rate and not the sender's.
+than absent. Two faults produced that symptom; a third change made in the same commit did not, and
+was cut on review.
 
 **Zero was read as "nothing measured".** `judge` treated `mbps === 0` as `unknown`, and `unknown`
 starts the movie. A zero rate with a viewer on the other end is not an absence of measurement: it is
@@ -2296,13 +2287,36 @@ file.
 50 kbit/s read as zero. Below 1 Mbps it now keeps two decimals, and a figure under 0.005 prints as
 `<0.01` rather than a zero that cannot be told from no measurement.
 
-**How it was checked.** `scripts/evidence/16-preflight-slow.mjs`, **24/24** on the third run. No real
+**The probe was changed, then changed back.** The first version of this entry claimed the probe
+"erased a slow path's bytes": it queued up to the film's 1 MiB high-water mark and subtracted
+whatever was still queued after three seconds, and the claim was that three seconds of a slow link
+is smaller than that buffer, so the subtraction could leave nothing. That was wrong, and the fix
+rested on it. What is queued was also counted in what was sent, so `bytes − queued` is the bytes
+that crossed at *any* queue depth: a shallow queue does not make a slow link measurable and a deep
+one does not hide it. A second version gave the probe a 64 KiB queue that doubled with what the path
+accepted, plus a 500 ms flush for the tail; both were removed on review, and the probe is the simple
+one again.
+
+**Why the evidence could not settle it.** `16-preflight-slow.mjs` passes on either probe: it measured
+**0.5993 Mbps** before the review and **0.5991 Mbps** after, because the emulated queue drains at the
+same rate whichever depth the sender chooses. The forced-relay path is the only place the two builds
+differed, and it is the one place where the figure cannot be trusted: the same loopback TURN pair
+measured **0** (the version §28.25 describes), **0.263** with the shallow queue, and **8.31 Mbps**
+with the plain probe after the revert — three numbers for one path, none of them validated against a
+known rate. The relay's verdict comes from its allowance, not its rate, so nothing in the product
+depends on that figure; §22.2's real-network pass is what can say whether the probe is right. Until
+then the simpler probe is the one that ships.
+
+**How it was checked.** `scripts/evidence/16-preflight-slow.mjs`, **24/24** (three times, and once
+23/24 — see below). No real
 slow link exists on this machine, so the harness emulates the transport's queue: `bufferedAmount` is
 reported as bytes sent minus what a **0.6 Mbit/s** link would have carried, which is exactly what a
 slow `RTCDataChannel` shows its sender, and the emulation ends the moment `__cinedenPreflight` is
 recorded so the movie itself crosses the real path. It first asserts the two decisions against the
 shipped module — `judge` with a zero rate and one viewer is `slow`, with no viewer is `unknown`, and
-`fmtMbps(0.048)` is `"0.05"` — then runs a two-tab room on the local film. It measured **0.599 Mbps**
+`fmtMbps(0.048)` is `"0.05"` — then runs a two-tab room on the local film. What it proves is the
+verdict, the panel and the click; the probe's arithmetic is the same before and after the review, so
+this harness is not evidence for it. It measured **0.599 Mbps**
 against a 0.6 Mbit/s emulated link, `verdict: "slow"`, `mode: "direct"`, need 2.22 Mbps and
 **−1.68 Mbps** headroom; the panel read "This needs about 2.2 Mbps. The connection is giving 0.6.
 Playback will keep stopping.", **Start anyway** was offered, the host stayed paused at `0:00` five
@@ -2314,8 +2328,11 @@ click-to-play area, and the click on **Start anyway** bubbled into it: the butto
 and the stage's handler paused it in the same click, so the room chat said "Alex paused at 0:00." and
 the panel's decision appeared to do nothing. The stage now ignores clicks that come from a `button`,
 `a`, `input` or `textarea`. The first two runs failed 22/24 on exactly this; `15-preflight.mjs`
-re-passed **21/21** afterwards — and, on that forced-relay path, measured **0.263 Mbps** where the
-old probe had left nothing to read — and `09-two-windows.mjs` re-passed **27/27**.
+re-passed **21/21** afterwards and `09-two-windows.mjs` re-passed **27/27**, so neither the reordered
+verdict nor the click fix cost the ordinary start. One `16` run failed 23/24 with the *viewer's* own
+`<video>` reporting `PIPELINE_ERROR_READ` at 13.7 s — a media pipeline error, not a pre-flight
+result — and the next run was clean. It has been seen once and is not explained; it is recorded here
+rather than dismissed.
 
 **The iOS notice had nowhere to be.** §28.26's line was fixed to the bottom of the page on the
 argument that nothing below it was a target. At phone widths the player's controls are: a 390×844
@@ -2330,8 +2347,10 @@ The landing page and the lobby, scrolled to its bottom, were measured the same w
 That check was a temporary script; the numbers above are what it printed.
 
 **What was not verified.** A real slow connection: the 0.6 Mbit/s link is a queue model, so what is
-proven is the app's arithmetic, its panels and its clicks — not any network's capacity. The 64 KiB
-opening window was only ever measured against that emulation and the loopback relay, so a real
-4G link's round trip has not told us whether it understates it. The phone notice was measured in
-desktop Chrome with the agent and viewport overridden, not on an iPhone, and the safe-area inset at
-the bottom of a real screen is still untested.
+proven is the verdict's mapping, the panel, the click and the notice — not any network's capacity.
+The probe's absolute figure on a relayed path has ranged from 0 to 8.31 Mbps across builds of the
+same code path and has never been checked against a known rate; that is what §22.2's pass is for, and
+until it runs the number should be read as an order of magnitude, not a measurement. The phone
+notice was measured in desktop Chrome with the agent and viewport overridden, not on an iPhone, and
+the safe-area inset at the bottom of a real screen is still untested. The single
+`PIPELINE_ERROR_READ` above is one observation, not a diagnosis.

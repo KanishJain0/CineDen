@@ -7,6 +7,11 @@
  * "0.0" and `judge` read as `unknown` — the movie started, which is precisely
  * the outcome §13 exists to prevent (§28.28).
  *
+ * What this run is evidence for is the verdict, the panel and the click. It is
+ * not evidence for the probe: the emulated queue drains at the same rate
+ * whatever depth the sender chooses, so the harness measured 0.5993 Mbps on the
+ * committed probe and 0.5991 on the simpler one §28.28's review restored.
+ *
  * No real slow link is available on this machine, so the harness emulates one
  * the way a congested transport behaves: `RTCDataChannel`'s queue is reported as
  * drained at a fixed 0.6 Mbit/s, so the host's probe sees the same
