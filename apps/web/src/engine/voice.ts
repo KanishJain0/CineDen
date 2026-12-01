@@ -10,7 +10,7 @@
  * one Opus track in each direction and nothing else.
  */
 import { describe } from './loopback'
-import { iceServers } from './ice'
+import { peerConfiguration } from './ice'
 import { HOST_ID, openSignal, seatId, type PeerId } from './signal'
 import { trace } from '@/lib/trace'
 
@@ -87,6 +87,12 @@ export function createVoice(
   let holding = false
   let stopped = false
   const me = seatId()
+  /**
+   * The name this tab answers to on the wire. Viewers address the host as
+   * `host` — they never learn its seat id — so an offer, an answer or an ICE
+   * candidate carries this, and every side keys its peers by it.
+   */
+  const identity = role === 'host' ? HOST_ID : me
 
   const publish = () => {
     // Evidence reads this, exactly as it reads `__cinedenTrace` (§22.4).
@@ -132,14 +138,10 @@ export function createVoice(
 
   function attachRemote(peer: Peer, track: MediaStreamTrack) {
     if (stopped) return
-    const audio = peer.audio ?? new Audio()
-    audio.autoplay = true
+    // The element is made with the peer and outlives it, so a reconnecting pair
+    // reuses the one the browser has already allowed to play.
+    const audio = peer.audio ?? element(peer.id)
     audio.srcObject = new MediaStream([track])
-    if (!peer.audio) {
-      audio.style.display = 'none'
-      document.body.appendChild(audio)
-      peer.audio = audio
-    }
     void audio.play().catch(() => trace('voice: remote audio is waiting for a click'))
     trace('voice: remote track')
   }
@@ -192,7 +194,12 @@ export function createVoice(
     }
   }
 
-  /** Host: one offer per viewer seat, as soon as that seat says it is here. */
+  /**
+   * Offer to a seat that has just announced itself (§14.1: one connection per
+   * pair, so in a full room there are three of these). Only seats already in the
+   * room offer; the arrival never does, which is what keeps two offers from
+   * racing for one pair.
+   */
   async function offerTo(id: PeerId) {
     const existing = peers.get(id)
     if (existing) {
@@ -201,28 +208,28 @@ export function createVoice(
       if (state === 'connected' || pending) return
     }
     closePeer(id)
-    const pc = new RTCPeerConnection({ iceServers: await iceServers() })
+    const pc = new RTCPeerConnection(await peerConfiguration())
     // The transceiver is created before the offer, so a mic that arrives later
     // is attached with `replaceTrack` and needs no second negotiation.
     const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv' })
     const peer: Peer = { id, pc, sender: transceiver.sender, audio: element(id), offeredAt: Date.now(), pending: [] }
     peers.set(id, peer)
-    wireCandidates(peer, HOST_ID)
+    wireCandidates(peer, identity)
     if (mic) await peer.sender?.replaceTrack(mic).catch(() => undefined)
     await tune(peer.sender)
     const offer = await pc.createOffer()
     await pc.setLocalDescription(offer)
-    signal.send({ t: 'offer', to: id, sdp: offer.sdp ?? '', tag: 'voice' })
+    signal.send({ t: 'offer', to: id, from: identity, sdp: offer.sdp ?? '', tag: 'voice' })
     trace(`voice: offer to ${id.slice(0, 8)}`)
   }
 
-  /** Viewer: answer the host's voice offer, and offer its own mic back. */
-  async function acceptOffer(sdp: string) {
-    closePeer(HOST_ID)
-    const pc = new RTCPeerConnection({ iceServers: await iceServers() })
-    const peer: Peer = { id: HOST_ID, pc, sender: null, audio: element(HOST_ID), offeredAt: Date.now(), pending: [] }
-    peers.set(HOST_ID, peer)
-    wireCandidates(peer, me)
+  /** Answer an offer from any seat, and offer this tab's mic back. */
+  async function acceptOffer(from: PeerId, sdp: string) {
+    closePeer(from)
+    const pc = new RTCPeerConnection(await peerConfiguration())
+    const peer: Peer = { id: from, pc, sender: null, audio: element(from), offeredAt: Date.now(), pending: [] }
+    peers.set(from, peer)
+    wireCandidates(peer, identity)
     await pc.setRemoteDescription({ type: 'offer', sdp })
     await flushIce(peer)
     const transceiver = pc.getTransceivers()[0]
@@ -237,31 +244,30 @@ export function createVoice(
     const answer = await pc.createAnswer()
     await pc.setLocalDescription(answer)
     signal.send({ t: 'answer', from: me, sdp: answer.sdp ?? '', tag: 'voice' })
-    trace('voice: answered the host')
+    trace(`voice: answered ${from.slice(0, 8)}`)
   }
 
   const signal = openSignal((message) => {
     void (async () => {
       const tag = 'tag' in message ? message.tag : undefined
       try {
-        if (role === 'host') {
-          if (message.t === 'join') await offerTo(message.id)
-          else if (message.t === 'answer' && tag === 'voice') {
-            const peer = peers.get(message.from)
-            if (peer && peer.pc.signalingState === 'have-local-offer') {
-              await peer.pc.setRemoteDescription({ type: 'answer', sdp: message.sdp })
-              await flushIce(peer)
-            }
-          } else if (message.t === 'ice' && tag === 'voice') {
-            const peer = peers.get(message.from)
-            if (peer) await addIce(peer, message.candidate)
+        // Every seat behaves the same way, whatever its role: an arrival is
+        // offered to, an offer is answered, and answers and candidates are
+        // filed under the seat that sent them. With three people that is one
+        // connection per pair (§14.1), host↔guest and guest↔guest alike.
+        if (message.t === 'join') {
+          if (message.id !== identity) await offerTo(message.id)
+        } else if (message.t === 'answer' && tag === 'voice') {
+          const peer = peers.get(message.from)
+          if (peer && peer.pc.signalingState === 'have-local-offer') {
+            await peer.pc.setRemoteDescription({ type: 'answer', sdp: message.sdp })
+            await flushIce(peer)
           }
-        } else {
-          if (message.t === 'offer' && tag === 'voice' && message.to === me) await acceptOffer(message.sdp)
-          else if (message.t === 'ice' && tag === 'voice' && message.from === HOST_ID) {
-            const peer = peers.get(HOST_ID)
-            if (peer) await addIce(peer, message.candidate)
-          }
+        } else if (message.t === 'ice' && tag === 'voice') {
+          const peer = peers.get(message.from)
+          if (peer) await addIce(peer, message.candidate)
+        } else if (message.t === 'offer' && tag === 'voice' && message.to === identity) {
+          await acceptOffer(message.from, message.sdp)
         }
       } catch (error) {
         trace(`voice: signal failed: ${describe(error)}`)
@@ -331,11 +337,9 @@ export function createVoice(
   let asks = 0
   const ask = () => {
     if (stopped || role !== 'viewer') return
-    const peer = peers.get(HOST_ID)
-    if (peer?.pc.connectionState === 'connected') {
-      window.clearInterval(askTimer)
-      return
-    }
+    // Asked for the whole minute even after the host answers: in a full room a
+    // lost offer from the other guest is repaired by the next of these, and
+    // every seat treats an ask it cannot use as a no-op.
     if (asks >= 20) {
       window.clearInterval(askTimer)
       return

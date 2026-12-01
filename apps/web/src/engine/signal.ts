@@ -33,7 +33,10 @@ export type SignalTag = 'voice'
 
 export type SignalMessage =
   | { t: 'join'; id: PeerId; tag?: SignalTag }
-  | { t: 'offer'; to: PeerId; sdp: string; tag?: SignalTag }
+  // `from` is what lets a seat hold more than one connection: with three people
+  // the host is offered to by nobody but viewers offer to each other (§14.1), so
+  // an offer has to say whose it is. Additive; PROTOCOL_VERSION does not move.
+  | { t: 'offer'; to: PeerId; from: PeerId; sdp: string; tag?: SignalTag }
   | { t: 'answer'; from: PeerId; sdp: string; tag?: SignalTag }
   | { t: 'ice'; from: PeerId; candidate: RTCIceCandidateInit; tag?: SignalTag }
 

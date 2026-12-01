@@ -62,8 +62,9 @@ which are designed to run in two different tabs at once.
 | §28.19 | Join page says a stopped service is unreachable, and an empty room has ended | `evidence/09b-join-offline.mjs` | same, with `CINEDEN_EXPECT=unreachable\|gone` |
 | §28.19 | Dropped room socket: unreachable, then rejoin, movie and chat without a reload — in the lobby, mid-movie, and with one tab offline | `evidence/10-reconnect.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (the script starts and stops 8787 itself) |
 | §28.19 | A socket that goes silent without closing: the 12 s watchdog's indicator, and the room coming back | `evidence/11-silent-socket.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (it starts the service on 8788 and a proxy on 8787) |
-| §28.20 | Push-to-talk voice: no mic before the first key, audio both ways, silence on release, movie untouched | `evidence/12-voice.mjs` | two Chrome profiles with the fake capture device; `npm run dev`, `npm run room` and the companion must be up |
+| §28.20 | Push-to-talk voice: no mic before the first key, audio both ways, silence on release, movie untouched — in a host and two guests, so guest↔guest is heard too | `evidence/12-voice.mjs` | three Chrome profiles with the fake capture device; `npm run dev`, `npm run room` and the companion must be up |
 | §28.21 | The relay relays: credentials served, relay-only candidates both sides, a data channel across it | `evidence/13-relay.mjs` | `npm run dev` and a room service with TURN configured (or `CINEDEN_ROOM=<deployed origin>`); no companion, no room, no second machine |
+| §28.22 | The relay's cap: a forced-relay movie announces "Relayed", counts its bytes, warns at 80% and stops at 100% | `evidence/14-relay-cap.mjs` | two Chrome profiles; `npm run dev`, `npm run room` with TURN configured, and the companion must be up (a relayed movie is slow: expect a few minutes) |
 
 Drift, end to end:
 
@@ -148,19 +149,41 @@ service tree.
 
 ## The voice proof
 
-`evidence/12-voice.mjs` is §14.1's voice end to end: the same two visible windows as `09`, launched
-with Chrome's fake capture device so `getUserMedia` resolves without a person (the flags are passed
-through `cdp.mjs`'s `window()`), then push-to-talk driven by real key events dispatched into each
-page. It reads each tab's `window.__cinedenVoice` — state, connection count and the inbound
-`audioLevel` from `getStats()` — and checks that no microphone is opened before the first key, that
-holding `V` on either side is audible on the other, that releasing it brings the level back to
-silence, and that both playheads kept moving while the two talked.
+`evidence/12-voice.mjs` is §14.1's voice end to end: the same visible windows as `09`, plus a
+second guest to fill the room (§15.3), launched with Chrome's fake capture device so `getUserMedia`
+resolves without a person (the flags are passed through `cdp.mjs`'s `window()`), then push-to-talk
+driven by real key events dispatched into each page. It reads each tab's `window.__cinedenVoice` —
+state, connection count and the inbound `audioLevel` from `getStats()` — and checks that no
+microphone is opened before the first key, that holding `V` on either side is audible on the other,
+that releasing it brings the level back to silence, that both playheads kept moving while two
+talked, and — with three seats — that a guest holding `V` is heard by **both** the host and the other
+guest, which is §14.1's one-connection-per-pair and not a star through the host.
 
 ```sh
-CINEDEN_PAIR=<port>.<token> node scripts/evidence/12-voice.mjs   # 27 assertions, exit 0 or 1
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/12-voice.mjs   # 38 assertions, exit 0 or 1
 ```
 
 It needs `npm run room` running (unlike `10` and `11`, it uses the service rather than owning it).
+
+## The relay cap proof
+
+`evidence/14-relay-cap.mjs` is the only run where the movie itself goes through TURN, and the only
+one that reaches §10.4's two edges. It forces the relay on both pages (`__cinedenForceRelay`, set
+before each document loads so the pairing screen's hand-over cannot drop it) and checks that both
+ends report `mode: "relayed"` from `getStats()` and that the page says **Relayed**. Once the movie is
+playing it lowers the host's cap to *the bytes already counted plus 1.5 MB* — 1.2 MB of that is
+80%, and the rest is the stop — because a real 6 GB cap is hours of relayed playback and an
+absolute cap either landed under the viewer's first prefetch or was never reached at all. The run
+asserts the warning arrives before the cap, that the warning alone did not stop anything, that the
+host pauses at 100%, and that the viewer shows the reason it was told over `ctrl`.
+
+```sh
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/14-relay-cap.mjs   # 23 assertions, exit 0 or 1
+```
+
+The measured figure is honest but short: this is the mechanism with a lowered cap, not 6 GB of
+traffic. Nothing here invents a speedup — the relayed movie ran at roughly a fifth of the file's
+bitrate from this machine, which is why the run has minutes of patience.
 
 ## The relay proof
 
@@ -192,6 +215,14 @@ configured, which the script reports as a failure rather than a pass.
   both sides, a data channel opened across the pair and `getStats()` naming a relay↔relay nominated
   pair. That is the TURN path itself; the app's own movie path was re-run after the client change
   (`09-two-windows.mjs`, **27/27**, median drift 58 ms).
+- **Checked:** `14-relay-cap.mjs` passed **23/23** on 2026-12-01 — a movie forced through TURN,
+  `mode: "relayed"` on both ends, the 6 GB default in force before the harness lowered it, bytes
+  counted as it played, the 80% notice shown with the session still running, and the host's pause at
+  100% with `relay-cap` on both pages, the viewer's copy arriving over `ctrl`. The relayed movie ran
+  at roughly 0.7 Mbit/s against the file's 2.2 Mbit/s, so these runs take minutes, not seconds.
+- **Checked:** `12-voice.mjs` passed **38/38** twice on 2026-12-01 with a host and two guests: each tab
+  reported `connected: 2`, and with the third guest holding `V` both the host and the *other guest*
+  heard it (inbound peak 0.0156 on each, 0 after release), which a host-star topology could not do.
 - **Sample drift:** the file on this machine is a re-encode (§28.18), not the one the older §28
   rows read. §28.7 was re-taken against it. If you regenerate the file again, §28.7's offsets and
   hashes have to be re-taken too — `ranges :` on the companion's startup line prints the three it
