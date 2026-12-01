@@ -590,6 +590,29 @@ Run before playback starts, every time.
 7. Report the split in plain numbers while the camera is on:
    `movie 14 Mbps · camera 2 Mbps · 4 Mbps headroom`.
 
+**Built (2026-12-01):** `engine/preflight.ts` turns two numbers into a verdict; the measurement itself
+is `createHost().preflight()` in `engine/host.ts`, because the channels it probes belong to the host.
+In order: wait for the element's duration (§13.4 measures the bitrate from the file, not a guess),
+wait until every peer the room knows about has its `bulk` channel open, push 16 KiB frames of random
+bytes through those channels for three seconds (§13.1), count only the bytes that left the queue, and
+judge. Verdicts are §13.5's three bands plus §13.6's refusal plus `unknown` for a room that could not
+be measured. The host sees §13.7's split in the header and gets the verdict as a toast when it starts;
+a `slow` verdict puts a panel over the stage with **Start anyway** and **Back to start**, and a
+`relay-short` one has no start button, because the file is the problem, not the connection.
+
+The probe's number is *what the movie's own channel can push*, not a speed test: it goes through the
+same `bulk` channel under the same 1 MiB backpressure rule of §10.2, so it includes the queue policy
+the movie will actually be sent under. That has one consequence worth stating — the host holds
+`stat` until the probe is done. A viewer that knows the file's size starts filling the channel at
+once with 8 MiB windows, and the probe would then measure that backlog draining rather than the
+connection (§28.24). `startPlayback` releases `stat` too, so a host that resumed a room without a
+pre-flight still hands the file over.
+
+**Not built, and not verified.** §13.2's viewer-side half: only the host measures, and a viewer is
+protected by §12.5's pause instead of its own pre-flight. §13.3's camera reservation is 0 because
+§14.3 is unbuilt, so §13.7's split has no camera term. `rate` and `ended` re-checks (§12.6) are
+still M3. The loopback figures (§28.24) are a floor observed with one tab hidden, not a benchmark.
+
 ---
 
 ## 14. Voice and camera
@@ -834,6 +857,10 @@ Tone: plain, specific, never cute. No exclamation marks. No "Oops".
 | `too-slow` | "This needs about {need} Mbps. The connection is giving {have}. Playback will keep stopping." |
 | `relay-cap` | "Relay limit reached for this session. Playback stops here rather than running up a bill." |
 | `relay-warn` | "The relay is at 80% of this session's limit. Playback stops at 100%." |
+| `relay-short` | "The relay has about {minutes} minutes of this file left. Playback stops at that limit, so it won't start." |
+| `preflight-ok` | "Plays smoothly." |
+| `preflight-tight` | "Will play, may stutter at busy moments." |
+| `preflight-split` | "movie {bitrate} Mbps{ × viewers} · voice {x} · connection {y} Mbps · {z} Mbps headroom" |
 | `buffering-long` | "Waiting for Sam's connection." |
 
 A relayed session is labelled **Relayed** in the player header, next to the room code (§10.3). It is
@@ -988,8 +1015,11 @@ push-to-talk (all three built and measured on one machine: §28.19, §28.20), an
 TURN server is offered by every peer connection and a relay-only connection was proven over it,
 locally and against the deployed room service (§28.21). §10.3's announcement and §10.4's cap are
 built and measured with a forced-relay movie run (§28.22), so a relayed session now says so and stops
-itself at 6 GB instead of running up a 20 GB/month bill. *Left:* the §10.4 pre-flight allowance report
-(§13) and the companion's monthly counter, and §22.2's pass over a real network.
+itself at 6 GB instead of running up a 20 GB/month bill. §13's pre-flight is built too (§28.24): the
+host measures the channel before anything plays, reports the split in plain numbers, refuses a file
+that would spend a relayed session's allowance inside 30 minutes, and lets the host start anyway past
+a "will keep stopping" verdict. *Left:* the companion's optional monthly counter and §22.2's pass over
+a real network — the pre-flight has not seen a link whose capacity is actually tested by a movie.
 
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass.
@@ -2082,3 +2112,48 @@ the only test that covers iOS's own engine rather than a spoofed agent string.
 
 **What this does not change.** No behaviour in the relay path moved, so §28.22's 22/22 and the movie
 runs stand.
+
+## 28.24 Before anything plays: the pre-flight (2026-12-01)
+
+§13, the last automatic gate before M2 can be called done.
+
+**What it does.** The host's screen enters, and before the movie starts it measures the connection,
+reads the film's bitrate, and decides. The measurement is three seconds of random 16 KiB frames pushed
+through the same `bulk` channels the movie uses, under the same §10.2 backpressure rule, so the figure
+describes the path the movie will actually travel rather than what a speed test says about the ISP.
+The judging is pure arithmetic in `engine/preflight.ts`: `need = bitrate × viewers`, headroom is that
+and voice subtracted from the measured rate, the bands are §13.5's 1.5× and 1.0×, and §13.6 replaces
+the whole question when the session is relayed — remaining allowance ÷ (bitrate × viewers) under 30
+minutes is a refusal, not a warning, because a session that stops at the cap stops in the middle of
+the film.
+
+**Three defects the first runs found.** All three were silent, and all three would have shipped:
+
+- **The probe measured nothing at all.** `ready` arrives when the companion answers `/stat`, which on
+a fresh room is before the first viewer has a channel, and `every()` on an empty peer map is true, so
+the wait returned immediately and the verdict was `unknown` with `mbps: 0`. The wait now requires a
+non-empty set of open channels and gives up after 10 s.
+- **The probe measured the movie, not the connection.** The host sent `stat` the moment `ctrl` opened,
+so the viewer started filling the same channel with 8 MiB windows and the probe queued behind that
+backlog. Measured on loopback: **4.0 Mbps** before, **7.7 Mbps** after holding `stat` until the probe
+finished, with the same film and the same machine. `stat` is now released by the pre-flight or by
+`startPlayback`, whichever comes first, and a late joiner gets it on `ctrl` open as before.
+- **The probe credited itself with queued bytes.** Bytes still sitting in the channel's buffer have
+not crossed the connection; the count now subtracts `bufferedAmount` at the end.
+
+**The measurement.** A two-tab room on this machine, the 480 s / 127 MB film at **2.22 Mbps**, one
+viewer: verdict `smooth`, header `movie 2.2 Mbps · voice 0.1 · connection 5.8 Mbps · 3.6 Mbps
+headroom`, toast "Plays smoothly.", and the movie playing and in sync 16 s later. A second run of the
+same build measured **7.7 Mbps** with the same verdict. Those figures are a floor, not a benchmark:
+the viewer tab was hidden behind the host tab, and §22.4 already says a hidden tab stops serving; a
+fresh local data channel with the same send loop moved **32.6 MB in 3.0 s (86.7 Mbps, all of it
+arriving)**, so the gap is the harness's visibility, not the path. A real number needs the phone
+and a real network.
+
+**What was not verified.** The refusal path: no run has been through `relay-short`, because forcing a
+relayed session with a cap small enough to fail the 30-minute rule needs the forced-relay harness of
+§28.22 wired to the pre-flight's projection, and that is not built. The `slow` verdict and its **Start
+anyway** button have not been seen on screen either — both are the same arithmetic and the same panel
+as the paths that were exercised, but they are unexercised. §13.2's viewer-side half, §13.3's camera
+reservation and §13.7's camera term are not built (§13). Nothing here was measured on a connection
+whose capacity a movie actually strains, which is what §22.2's pass is for.
