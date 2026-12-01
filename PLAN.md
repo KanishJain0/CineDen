@@ -606,12 +606,14 @@ the movie will actually be sent under. That has one consequence worth stating �
 `stat` until the probe is done. A viewer that knows the file's size starts filling the channel at
 once with 8 MiB windows, and the probe would then measure that backlog draining rather than the
 connection (§28.24). `startPlayback` releases `stat` too, so a host that resumed a room without a
-pre-flight still hands the file over.
+pre-flight still hands the file over. A refusal does not: `relay-short` keeps `stat` held, so no
+viewer prefetches a movie that will not start (§28.25).
 
 **Not built, and not verified.** §13.2's viewer-side half: only the host measures, and a viewer is
 protected by §12.5's pause instead of its own pre-flight. §13.3's camera reservation is 0 because
 §14.3 is unbuilt, so §13.7's split has no camera term. `rate` and `ended` re-checks (§12.6) are
 still M3. The loopback figures (§28.24) are a floor observed with one tab hidden, not a benchmark.
+§13.6's refusal is now exercised end to end (§28.25); §13.5's `slow` panel still is not.
 
 ---
 
@@ -882,8 +884,13 @@ a label and not an error: nothing is wrong, the session is the one that costs.
 | `safari` | "Safari isn't supported yet." then, smaller: "Open CineDen on a Windows PC in Chrome, Edge or Firefox." |
 
 `safari` is not an error a screen recovers from, so it is shown in place of the whole app, before the
-router mounts (§28.23). It covers every browser on iOS as well as desktop Safari: Chrome and Firefox
-on an iPhone are wrappers around Safari's engine, so the icon changes and the gap does not.
+router mounts (§28.23). It is said for Safari itself, on the desktop and on an iPhone alike.
+
+An iOS browser that is *not* Safari — CriOS, FxiOS, EdgiOS, OPiOS — is let in with a one-line notice
+instead (§28.26): "iPhone and iPad aren't tested yet — the movie may not play." Every icon on iOS runs
+WebKit, so the engine is the same and the notice is not claiming otherwise; it says what is true,
+that the app has not been tried on it. Banning the browser someone installed reads as a bug, which
+is how the owner met it. The seat that is known to work is still named in the notice.
 
 ---
 
@@ -2150,10 +2157,107 @@ fresh local data channel with the same send loop moved **32.6 MB in 3.0 s (86.7 
 arriving)**, so the gap is the harness's visibility, not the path. A real number needs the phone
 and a real network.
 
-**What was not verified.** The refusal path: no run has been through `relay-short`, because forcing a
-relayed session with a cap small enough to fail the 30-minute rule needs the forced-relay harness of
-§28.22 wired to the pre-flight's projection, and that is not built. The `slow` verdict and its **Start
-anyway** button have not been seen on screen either — both are the same arithmetic and the same panel
-as the paths that were exercised, but they are unexercised. §13.2's viewer-side half, §13.3's camera
-reservation and §13.7's camera term are not built (§13). Nothing here was measured on a connection
-whose capacity a movie actually strains, which is what §22.2's pass is for.
+**What was not verified, at the time.** The refusal path: forcing a relayed session with a cap small
+enough to fail the 30-minute rule needed the forced-relay harness of §28.22 wired to the pre-flight's
+projection, and that was not built. It was built the same day and the refusal is now measured (§28.25),
+which is how a defect that stopped the refusal from ever firing was found. Still unexercised: the
+`slow` verdict and its **Start anyway** button, §13.2's viewer-side half, §13.3's camera reservation
+and §13.7's camera term (§13). Nothing here was measured on a connection whose capacity a movie
+actually strains, which is what §22.2's pass is for.
+
+---
+
+## 28.25 §13.6's refusal, and the four defects in the way (2026-12-01)
+
+§28.24 could measure a connection that was fast enough and a connection that was not; it could not
+reach the one verdict that stops the movie outright. `scripts/evidence/15-preflight.mjs` reaches it
+with nothing new in the product: `__cinedenForceRelay` puts both pages on `iceTransportPolicy: 'relay'`
+(§28.22) so the session is relayed and nothing else, and `__cinedenRelayCap` lowers the allowance to
+**20 MB** before either page mounts. At the film's 2.22 Mbit/s that is about a minute of playback, so
+§13.6's thirty-minute rule has to refuse it.
+
+**It did not, and the run is why.** Three defects and one missing sentence, all of them silent:
+
+- **The projection was off by a million.** `relaySecondsLeft` divided a byte allowance by a bitrate in
+  Mbit/s over eight — megabytes per second — and returned the allowance in *seconds* six orders of
+  magnitude too large. The first run's projection for 20 MB was **72,162,090 s**, which is two years
+  and four months, so `relay-short` could not fire for any allowance a real session would ever reach:
+  6 GB projected as 21,600,000 s. The bitrate is now converted to bytes per second in the same line,
+  with the conversion written down so it cannot quietly go away again.
+- **`unknown` had the first word.** The verdict chain began with "no measurable number means unknown",
+  so a relayed room whose probe moved nothing fell through to `unknown` and *started the movie* — the
+  one case where the relay question must decide. It can move nothing in three seconds because the
+  probe's grain is a 1 MiB chunk under a 1 MiB high-water mark: on a relay carrying 0.7 Mbit/s the
+  subtraction of queued bytes leaves zero. §13.6's question is about the allowance, not the rate, so
+  `relay-short` is now decided before the probe's number, and `unknown` covers the rest.
+- **A refusal handed the viewers the file.** `preflight()` released `stat` on its way out whatever the
+  verdict, so a refused room had its viewer open the media source and pull an 8 MiB window through
+  the same relay that was too small — 4.9 MB of it in the run that showed this. `stat` is now held on
+  `relay-short`; the only bytes the relay carries afterwards are the probe's own and its transport
+  overhead.
+- **Nobody told the guests.** The host saw the panel; the viewers saw **Following Alex**, `0:00 / 0:00`
+  and **Paused**, with no reason. §13.2's viewer-side half is not built, so the refusal now goes into
+  the room as a system line: "Alex stopped before starting: The relay has about 1 minute of this file
+  left. Playback stops at that limit, so it won't start."
+
+The copy also said "about 1 minutes" for a 67-second projection; the plural now follows the number.
+
+**The measurement.** `15-preflight.mjs`, **21/21**, twice (20/21, 20/21, then 21/21 as the fixes
+landed): the harness's allowance in force (`limit: 20000000`), `mode: "relayed"`, `verdict:
+"relay-short"` with **61–72 s** of playback left against §13.6's 1,800, the sentence on screen, **no
+Start anyway**, the host paused at `0:00` and still paused at `0:00` ten seconds later, the viewer's
+`<video>` with no `src` at all, and the room's chat carrying the reason to the guest. `09-two-windows`
+re-passed **27/27** afterwards, so the reordering and the held `stat` did not cost the ordinary start.
+
+**What was not verified.** A relay with a real six gigabytes behind it — this is the same code path at
+a cap small enough to reach inside one run (§22.4, as §28.22 did for the stop). The `slow` verdict is
+still unexercised, and no run has measured a link whose capacity a film strains.
+
+---
+
+## 28.26 Chrome on iOS is let in (2026-12-01)
+
+§28.23's gate keyed on the engine and refused every browser on iOS, because all of them are WebKit.
+The owner's phone is an iPhone, with Chrome, and met §20.4's "Safari isn't supported yet" while using
+a browser called Chrome: correct about the engine, wrong about the product, since it turns away an
+icon the visitor installed and has no way to say "this has never been tried".
+
+**What was built.** `lib/platform.ts` answers with three states instead of two. Safari — desktop, or
+iOS without CriOS/FxiOS/EdgiOS/OPiOS in the agent — is still `blocked` and still gets §20.4's copy in
+place of the app. An iOS browser that is not Safari is `untested`: the app loads, and one fixed line
+sits over the bottom of the page — "iPhone and iPad aren't tested yet — the movie may not play. A
+Windows PC in Chrome, Edge or Firefox is the supported seat." It is `pointer-events-none`, so it
+cannot swallow a tap. Everything else is `ok` and unchanged.
+
+**How it was checked.** Ten checks in real Chrome windows with the agent overridden on the command
+line, so the shipped check runs rather than a copy of it: an iPhone 17.5 **Safari** agent gets
+"Safari isn't supported yet" and no landing page; the same phone with **CriOS/126** gets the landing
+page, no Safari copy and the untested notice; desktop Chrome gets the landing page and no notice.
+
+**What was not verified.** A real iPhone in either app. Whether WebKit's Service Worker will feed a
+`<video>` the 206 of §10.5 is exactly what the notice does not promise, and the phone in the owner's
+hand is the only thing that can answer it.
+
+---
+
+## 28.27 The room code field says what was typed (2026-12-01)
+
+From the owner's phone test: typing the six-character code on a phone keyboard reset the field on
+every keystroke — typing a digit left only that digit. The field was controlled, and its `onChange`
+wrote a cleaned value back on each event. A phone keyboard holds a composition (autocorrect,
+predictive text) between keystrokes; rewriting the element's value underneath it makes the keyboard
+replace the field with the composition it was holding, which is the reported symptom.
+
+**The fix.** The field is uncontrolled — `defaultValue`, and React stops rewriting it — while the
+`code` state still carries the cleaned six characters that the **Join room** button and the route
+read. `autoCapitalize="characters"`, `autoCorrect="off"` and `spellCheck={false}` keep the keyboard
+from composing in the first place, and the text is tidied to upper case on blur, where no composition
+is in flight.
+
+**How it was checked.** Six keystrokes fed to the field one at a time in Chrome: the value grows
+`k`, `k7`, `k7m`, `k7m2`, `k7m2q`, `k7m2qf` — nothing is replaced — the Join button enables at six
+characters, and the field reads `K7M2QF` after blur.
+
+**What was not verified.** The phone keyboard that produced it. The change removes the rewrite that
+caused the symptom rather than reproducing the composition, so the confirmation is another phone
+run.

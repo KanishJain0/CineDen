@@ -65,6 +65,7 @@ which are designed to run in two different tabs at once.
 | §28.20 | Push-to-talk voice: no mic before the first key, audio both ways, silence on release, movie untouched — in a host and two guests, so guest↔guest is heard too | `evidence/12-voice.mjs` | three Chrome profiles with the fake capture device; `npm run dev`, `npm run room` and the companion must be up |
 | §28.21 | The relay relays: credentials served, relay-only candidates both sides, a data channel across it | `evidence/13-relay.mjs` | `npm run dev` and a room service with TURN configured (or `CINEDEN_ROOM=<deployed origin>`); no companion, no room, no second machine |
 | §28.22 | The relay's cap: a forced-relay movie announces "Relayed", counts its bytes, warns at 80% and stops at 100% | `evidence/14-relay-cap.mjs` | two Chrome profiles; `npm run dev`, `npm run room` with TURN configured, and the companion must be up (a relayed movie is slow: expect a few minutes) |
+| §28.25 | §13.6's refusal: a forced-relay room with a 20 MB allowance is refused before it plays, and nothing starts | `evidence/15-preflight.mjs` | same as `14`: two Chrome profiles, `npm run dev`, a room service with TURN, the companion |
 
 Drift, end to end:
 
@@ -185,6 +186,23 @@ The measured figure is honest but short: this is the mechanism with a lowered ca
 traffic. Nothing here invents a speedup — the relayed movie ran at roughly a fifth of the file's
 bitrate from this machine, which is why the run has minutes of patience.
 
+## The pre-flight's refusal
+
+`evidence/15-preflight.mjs` is the one run that reaches §13.6's `relay-short`. It uses the same
+forced relay as `14`, and lowers `__cinedenRelayCap` to **20 MB before either page mounts** — about a
+minute of a 2.2 Mbit/s film — so §13.6's thirty-minute rule has to refuse it. It checks the verdict
+in `window.__cinedenPreflight`, the projection against 1,800 s, the sentence on screen, that no
+**Start anyway** is offered, and that ten seconds later the host's clock has not moved, the viewer's
+`<video>` still has no `src`, and the guest has been told why in the room chat.
+
+```sh
+CINEDEN_PAIR=<port>.<token> node scripts/evidence/15-preflight.mjs   # 21 assertions, exit 0 or 1
+```
+
+The first runs of this script failed for three product reasons, not harness ones — a projection off
+by a factor of a million, `unknown` outranking the relay rule, and a refused room still releasing
+`stat` — all recorded in §28.25.
+
 ## The relay proof
 
 `evidence/13-relay.mjs` is the one thing a direct path cannot test. It asks the room service for the
@@ -221,6 +239,12 @@ configured, which the script reports as a failure rather than a pass.
   100% with `relay-cap` on both pages, the viewer's copy arriving over `ctrl` and its own page holding
   no byte count at all. The relayed movie ran
   at roughly 0.7 Mbit/s against the file's 2.2 Mbit/s, so these runs take minutes, not seconds.
+- **Checked:** `15-preflight.mjs` passed **21/21** on 2026-12-01 — a movie forced through TURN with
+  `limit: 20000000`, `verdict: "relay-short"`, 61–72 s projected against §13.6's 1,800, no **Start
+  anyway**, the host paused at `0:00` ten seconds later, the viewer's `<video>` with no `src`, and the
+  reason in the room chat. `09-two-windows.mjs` re-passed **27/27** after the fix, so the ordinary
+  start did not change. What it cannot show: a real 6 GB allowance, which needs three hours of
+  relayed playback.
 - **Checked:** `12-voice.mjs` passed **38/38** twice on 2026-12-01 with a host and two guests: each tab
   reported `connected: 2`, and with the third guest holding `V` both the host and the *other guest*
   heard it (inbound peak 0.0156 on each, 0 after release), which a host-star topology could not do.

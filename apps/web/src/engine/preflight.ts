@@ -76,7 +76,9 @@ export function fmtMbps(value: number): string {
  * about when *this session* stops, which is the number §10.4 acts on.
  */
 export function relaySecondsLeft(limit: number, bytes: number, bitrate: number, viewers: number): number | null {
-  const spendPerSecond = (bitrate * viewers) / 8
+  // Bitrate is Mbit/s and the allowance is bytes: the conversion has to be in
+  // this line or a 20 MB allowance reads as twenty years (§28.25).
+  const spendPerSecond = (bitrate * 1e6 * viewers) / 8
   if (!(spendPerSecond > 0) || !(limit > 0)) return null
   return Math.max(0, limit - bytes) / spendPerSecond
 }
@@ -94,9 +96,14 @@ export function judge(input: {
   const relaySeconds =
     relay.mode === 'relayed' ? relaySecondsLeft(relay.limit, relay.bytes, bitrate, viewers) : null
 
+  // §13.6 is asked first and answered without the probe: the allowance is a
+  // fact about the relay, not a rate. A relayed session whose probe moved
+  // nothing — which is what a slow relay does to a three-second probe — must
+  // still be refused when the file would spend the allowance inside half an
+  // hour, instead of falling through to `unknown` and starting (§28.25).
   let verdict: PreflightVerdict
-  if (!(mbps > 0) || !(bitrate > 0) || viewers === 0) verdict = 'unknown'
-  else if (relaySeconds !== null && relaySeconds < RELAY_MINIMUM_SECONDS) verdict = 'relay-short'
+  if (relaySeconds !== null && relaySeconds < RELAY_MINIMUM_SECONDS) verdict = 'relay-short'
+  else if (!(mbps > 0) || !(bitrate > 0) || viewers === 0) verdict = 'unknown'
   else if (mbps >= need * SMOOTH) verdict = 'smooth'
   else if (mbps >= need * TIGHT) verdict = 'tight'
   else verdict = 'slow'
@@ -113,8 +120,12 @@ export function preflightMessage(p: Preflight): string {
       return 'Will play, may stutter at busy moments.'
     case 'slow':
       return `This needs about ${fmtMbps(p.need)} Mbps. The connection is giving ${fmtMbps(p.mbps)}. Playback will keep stopping.`
-    case 'relay-short':
-      return `The relay has about ${Math.max(1, Math.floor((p.relaySeconds ?? 0) / 60))} minutes of this file left. Playback stops at that limit, so it won't start.`
+    case 'relay-short': {
+      // A test cap can buy less than two minutes, and "about 1 minutes" is how
+      // the refusal reads when it does (§28.24).
+      const minutes = Math.max(1, Math.floor((p.relaySeconds ?? 0) / 60))
+      return `The relay has about ${minutes} minute${minutes === 1 ? '' : 's'} of this file left. Playback stops at that limit, so it won't start.`
+    }
     default:
       return ''
   }

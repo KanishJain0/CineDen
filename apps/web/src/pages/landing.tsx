@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { APP_NAME } from '@cineden/protocol'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -13,7 +13,9 @@ export function Landing() {
   const [code, setCode] = useState('')
   const [asking, setAsking] = useState<null | 'join' | 'new'>(null)
   const [help, setHelp] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
   const ready = code.length === 6
+  const clean = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
 
   return (
     <div className="min-h-screen bg-background">
@@ -77,12 +79,24 @@ export function Landing() {
               Your six-character room code
             </label>
             <div className="flex gap-2">
+              {/* §28.27: not a controlled field. Writing the value back on every
+                  keystroke interrupted a phone keyboard mid-composition, and the
+                  composition then replaced what was already there — typing a
+                  digit left only that digit. The text stays as the keyboard
+                  wrote it; `code` and the tidy-up on blur are what the app reads. */}
               <input
                 id="code"
+                ref={field}
                 autoComplete="off"
-                value={code}
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
                 maxLength={6}
-                onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                defaultValue=""
+                onChange={(event) => setCode(clean(event.target.value))}
+                onBlur={() => {
+                  if (field.current) field.current.value = clean(field.current.value)
+                }}
                 placeholder="K7M2QF"
                 className="h-12 min-w-0 flex-1 rounded-md border border-foreground/30 bg-card px-4 font-mono text-lg uppercase placeholder:text-muted-foreground/60"
               />
