@@ -375,6 +375,14 @@ succeeded candidate pair, and checks the `candidateType` of both ends. A relayed
 - Counter maintained from `getStats()` byte totals, in the page, per session.
 - Hard cap: **6 GB of relayed traffic per session** (ingress + egress counted by the provider,
   so this is roughly 3 GB of movie).
+- **It counts the movie, not the voice.** The counter watches each movie connection to a viewer.
+  Voice is a separate `RTCPeerConnection` per pair (§14.1) and is **not counted**, so a relayed
+  session's voice sits outside its 6 GB, and a session the header calls **direct** can still relay
+  a little voice. That is deliberate and it is the small side: 32 kbps per stream against a 6 GB
+  cap is about 0.23 GB over four hours with every mic held down the whole time. Counting it would
+  mean every tab counting, because at capacity one voice connection (guest↔guest) never crosses
+  the host — the only tab that holds the budget (A3) — and a cap that silently misses traffic is
+  worse than a cap that states its scope.
 - At 80% of the cap, warn once. At 100%, playback pauses and the reason is shown (§20).
 - The pre-flight check (§13) reports the relay's remaining allowance when relayed, and refuses
   to start a file whose bitrate would exceed it within 30 minutes.
@@ -412,7 +420,8 @@ Rules:
 - The viewer's disk is never touched; nothing is written anywhere.
 
 Browser support for this pattern: Chrome/Edge/Firefox desktop are the v1 targets. Safari's
-Service Worker media streaming is unreliable, so Safari and macOS are out of scope for v1 (§25).
+Service Worker media streaming is unreliable, so Safari and macOS are out of scope for v1 (§25), and
+a browser outside the set is told so before anything loads (§20.4, §28.23).
 
 ### 10.6 Throughput reality
 
@@ -605,7 +614,8 @@ releases it. Measured on one machine with Chrome's fake capture device (§28.20)
 three connections — host↔guest and guest↔guest — since §14.1's "per pair" is three pairs at capacity.
 **Not built:**
 the open-mic toggle, input device selection, the §14.2 mixing (separate voice volume, ducking,
-per-person mute), and camera (§14.3).
+per-person mute), and camera (§14.3). These voice connections are not counted toward §10.4's relay
+cap; that cap's scope is stated there (§28.23).
 
 ### 14.2 Mixing
 
@@ -842,7 +852,11 @@ a label and not an error: nothing is wrong, the session is the one that costs.
 |---|---|
 | `no-webrtc` | "This browser can't make the connection this needs. Use Chrome, Edge or Firefox." |
 | `no-sw` | "This browser blocks a feature the player needs. Use Chrome, Edge or Firefox." |
-| `safari` | "Safari isn't supported yet." |
+| `safari` | "Safari isn't supported yet." then, smaller: "Open CineDen on a Windows PC in Chrome, Edge or Firefox." |
+
+`safari` is not an error a screen recovers from, so it is shown in place of the whole app, before the
+router mounts (§28.23). It covers every browser on iOS as well as desktop Safari: Chrome and Firefox
+on an iPhone are wrappers around Safari's engine, so the icon changes and the gap does not.
 
 ---
 
@@ -2028,9 +2042,43 @@ the deployed chunk carries the relay module, the page loads with no console erro
 all answer 200.
 
 **What was not verified, and what is not built.** No session actually spent 6 GB: the run lowers the
-cap and exercises the same comparison, not the same number. Nothing relaying a *voice* connection was
-counted separately — voice is 32 kbps and rides the same budget by intent, but §10.4's figure is
-about the movie in practice. §13's pre-flight "this file will exceed the relay's remaining allowance
+cap and exercises the same comparison, not the same number. The voice connections are **not** counted by §10.4, which the first draft of this note claimed they
+were: the budget watches the movie connection to each viewer, and voice is a separate
+`RTCPeerConnection` per pair (§14.1). §10.4 now says so plainly and sizes what is left out. §13's pre-flight "this file will exceed the relay's remaining allowance
 within 30 minutes" and the companion's optional monthly counter are unbuilt, so the cap is a session
 floor and not a monthly one. §22.2's forced-relay pass on a real network is still the second
 machine's job, and the relayed movie was never driven at a second real network's latency.
+
+## 28.23 Safari says so, and the cap states what it counts (2026-12-01)
+
+Two corrections, both about a claim the product made and did not keep.
+
+**The gate.** RULES J6 requires Safari to say it is unsupported. Until now nothing checked, so an
+iPhone that joined a room reached the player, got no `<video>` data through the Service Worker
+pattern of §10.5, and failed with no explanation. `lib/platform.ts` answers the question once, before
+anything renders, and `main.tsx` renders §20.4's `safari` copy in place of the router instead of the
+app. The check is on the engine and not the badge: every browser on iOS is WebKit — Chrome, Firefox
+and Edge there are wrappers — so Chrome on an iPhone is the same gap and says the same thing, and
+iPadOS 13's desktop-Safari agent is caught by the touch check. Desktop Safari is the only other
+engine carrying `Safari` without naming a Chromium or Firefox build. The second line says what to do
+instead, because a dead end with no next step is what the rule exists to prevent.
+
+**The count.** §10.4 said the 6 GB cap covers "relayed traffic", and §28.22 said voice "rides the
+same budget by intent". Neither was true: the budget watches each movie connection a host opens, and
+voice is a separate `RTCPeerConnection` per pair, so voice never entered the figure. The choice was
+to count it or to say it is not counted. It is not counted, and §10.4 now says so with the size of
+the omission (~0.23 GB over four hours at capacity with every mic open). Counting it properly would
+put a counter in every tab: at capacity, the guest↔guest voice connection never crosses the host,
+and the host is the only tab holding the session's budget (A3). A cap that misses a third of its
+connections is not more honest for trying.
+
+**How it was checked.** Not by a harness and not by a test file — by the deployed page, rendered in
+headless Chrome with the agent overridden, which exercises the shipped bundle rather than a copy of
+the check. With an iPhone 17.5 Safari agent the DOM holds `Safari isn't supported yet` and the second
+line and **no** landing page; with an Android 14 Chrome agent the landing page renders normally, so
+the Android seat is not gated by mistake. A desktop Chrome load of the same origin shows the landing
+page and logs no console errors. What is **not** verified: a real iPhone and a real Safari, which is
+the only test that covers iOS's own engine rather than a spoofed agent string.
+
+**What this does not change.** No behaviour in the relay path moved, so §28.22's 22/22 and the movie
+runs stand.
