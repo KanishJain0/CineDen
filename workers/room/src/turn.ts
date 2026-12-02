@@ -40,11 +40,8 @@ export type TurnEnv = {
 
 type IceServer = { urls: string; username?: string; credential?: string }
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'accept, x-cineden-turn',
-}
+/** A plain GET is a simple request: there is no preflight, so the origin is all a tab needs. */
+const CORS = { 'Access-Control-Allow-Origin': '*' }
 
 /**
  * The list a tab is given, or an empty one. STUN needs no account; every TURN
@@ -59,7 +56,9 @@ export function turnServers(env: TurnEnv, key: string | null): Response {
   if (secret === '') return noRelay()
   // Wrong key is not "forbidden" (which would confirm a relay exists): it is a
   // path this service does not have.
-  if (!sameKey(secret, (key ?? '').trim())) return notFound()
+  if ((key ?? '').trim() !== secret) {
+    return new Response('not found', { status: 404, headers: { ...CORS, 'Cache-Control': 'no-store' } })
+  }
   const servers = parse(env)
   // 204, not an error: the tab uses STUN and says nothing about it (§20).
   if (servers.length === 0) return noRelay()
@@ -70,20 +69,6 @@ export function turnServers(env: TurnEnv, key: string | null): Response {
 
 function noRelay(): Response {
   return new Response(null, { status: 204, headers: { ...CORS, 'Cache-Control': 'no-store' } })
-}
-
-function notFound(): Response {
-  return new Response('not found', { status: 404, headers: { ...CORS, 'Cache-Control': 'no-store' } })
-}
-
-/** Length and content both matter; the loop does not stop at the first mismatch. */
-function sameKey(secret: string, offered: string): boolean {
-  if (offered.length !== secret.length) return false
-  let difference = 0
-  for (let index = 0; index < secret.length; index += 1) {
-    difference |= secret.charCodeAt(index) ^ offered.charCodeAt(index)
-  }
-  return difference === 0
 }
 
 function parse(env: TurnEnv): IceServer[] {
