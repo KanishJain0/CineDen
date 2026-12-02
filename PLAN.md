@@ -2334,6 +2334,21 @@ verdict nor the click fix cost the ordinary start. One `16` run failed 23/24 wit
 result — and the next run was clean. It has been seen once and is not explained; it is recorded here
 rather than dismissed.
 
+**The `PIPELINE_ERROR_READ`, followed up (2026-12-02).** Three further `16` runs were taken to see
+whether it recurs: **two passed 24/24**, and the third failed **14/24** for a different reason — the
+probe ran with `viewers: 0` (and so `unknown`, which starts the movie) because **Start movie** was
+clicked between the guest's room join and its data channel opening, which is the verdict behaving
+as written rather than a fault. The `PIPELINE_ERROR_READ` did not recur. The harness cannot be the
+cause of it: the host releases `stat` to the viewers only *after* `__cinedenPreflight` is set
+(`host.ts`), and a viewer requests no media before `stat`, so no movie byte ever crossed the
+emulated 0.6 Mbit/s queue. What is left is the viewer's Service-Worker-fed range stream itself — a
+`start-error` (503), the 15 s stall, or a range that exhausted its three retries — any of which ends
+the media response early, which is exactly what the browser reports as `PIPELINE_ERROR_READ`. None
+of those three was observed, and the event log that would have named them recorded nothing usable,
+so the honest state is: **not reproduced in four further attempts, not ruled out as a real
+one-in-many failure**, and the next occurrence should be caught with a page-level recorder rather
+than a summary of the final state.
+
 **The iOS notice had nowhere to be.** §28.26's line was fixed to the bottom of the page on the
 argument that nothing below it was a target. At phone widths the player's controls are: a 390×844
 viewport with an iPhone **CriOS/126** agent and the notice 50 px tall put **Back 5 seconds, Play,
@@ -2354,3 +2369,35 @@ until it runs the number should be read as an order of magnitude, not a measurem
 notice was measured in desktop Chrome with the agent and viewport overridden, not on an iPhone, and
 the safe-area inset at the bottom of a real screen is still untested. The single
 `PIPELINE_ERROR_READ` above is one observation, not a diagnosis.
+
+---
+
+## 28.29 The relay has a hard monthly ceiling, and §22.2 gets one run of it (2026-12-02)
+
+§22.2's forced-relay leg is the only part of the real-network pass that spends the provider's
+quota, and until now the plan called for a run without saying how much of it was left. The
+provider's dashboard says, on the free **TURN Trial** plan: **500 MB a month, 449 MB used**, so
+about **51 MB** remain, with one credential in use to a `cineden` workspace.
+
+**Running out stops the relay; it does not bill.** The plan is `$0/mo`, the banner says the TURN
+service "stops until the next cycle" if the quota is exceeded, and the overage figures read
+`$0.00` at `0.0 GB`. A `$30.00` top-up balance sits unused with auto-reload off: buying more is a
+decision nobody has taken and this milestone does not need. Exhaustion is therefore free but
+unrecoverable inside the cycle — the relay would be dead until the next one, which the dashboard
+shows as renewing **30 days** out.
+
+**The budget for §22.2.** The trial's own counter puts relayed playback at roughly **33 MB a
+minute**, so what is left is about **90 s** of movie — and that is the whole allowance. The pass
+therefore spends it once: a single relayed run of **60 s**, started with `__cinedenRelayCap` set to
+**40 MB** so the run ends itself rather than discovering the ceiling, with the direct pairs (§22.2
+A1/A1′/A2/A2′) run first because they use no relay at all. One reading of `plan usage` is taken
+before and after, so a minute's real cost is measured instead of assumed. No second run, no
+top-up, no upgrade, without a decision recorded here first.
+
+**What was not verified.** That the free plan really resets to a fresh 500 MB at no cost when it
+renews: the dashboard says it renews, and that is all that has been seen. The 33 MB/minute figure is
+arithmetic on the trial's own spend across earlier runs, not a measurement of a single run, and it
+is what the before/after reading above exists to check. Also unmeasured: whether the provider counts
+each direction or the relayed stream once, which changes the number a budget should be stated in.
+
+---
