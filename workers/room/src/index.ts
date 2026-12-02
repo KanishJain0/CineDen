@@ -30,8 +30,7 @@ export default {
       if (request.method !== 'GET') return new Response('method not allowed', { status: 405 })
       // The key is a Worker secret (§28.30): without one this is 204 and the tab
       // uses STUN alone, which is what a public deployment is meant to do.
-      const key = url.searchParams.get('key') ?? request.headers.get('x-cineden-turn')
-      return turnServers(env, key)
+      return turnServers(env, url.searchParams.get('key'))
     }
 
     if (url.pathname !== ROOM_PATH) {

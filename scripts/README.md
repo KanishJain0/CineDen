@@ -243,10 +243,10 @@ node scripts/evidence/13-relay.mjs                                        # loca
 CINEDEN_ROOM=https://cineden-room.cineden.workers.dev node scripts/evidence/13-relay.mjs   # deployed
 ```
 
-The TURN credential itself is never printed. A 204 from `/turn` means the service has no relay (no
-`TURN_KEY`, or no credential), and a 404 means `CINEDEN_TURN_KEY` did not match it — see §28.30. The
-key is a Worker secret: locally it is `TURN_KEY` in `workers/room/.dev.vars`, never in a build. A 204 from `/turn` means the service has no relay
-configured, which the script reports as a failure rather than a pass.
+The TURN credential itself is never printed. `/turn` is gated by a Worker secret (§28.30): a 204
+means the service has no relay configured (no `TURN_KEY`, or no credential), and a 404 means
+`CINEDEN_TURN_KEY` did not match. Either way the script reports a failure rather than a pass. Locally
+the key is `TURN_KEY` in `workers/room/.dev.vars` — never in a bundle.
 
 ## What was and was not checked
 
