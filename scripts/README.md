@@ -63,7 +63,7 @@ which are designed to run in two different tabs at once.
 | §28.19 | Dropped room socket: unreachable, then rejoin, movie and chat without a reload — in the lobby, mid-movie, and with one tab offline | `evidence/10-reconnect.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (the script starts and stops 8787 itself) |
 | §28.19 | A socket that goes silent without closing: the 12 s watchdog's indicator, and the room coming back | `evidence/11-silent-socket.mjs` | two Chrome profiles; `npm run dev` and the companion up, **no** other `npm run room` (it starts the service on 8788 and a proxy on 8787) |
 | §28.20 | Push-to-talk voice: no mic before the first key, audio both ways, silence on release, movie untouched — in a host and two guests, so guest↔guest is heard too | `evidence/12-voice.mjs` | three Chrome profiles with the fake capture device; `npm run dev`, `npm run room` and the companion must be up |
-| §28.21 | The relay relays: credentials served, relay-only candidates both sides, a data channel across it | `evidence/13-relay.mjs` | `npm run dev` and a room service with TURN configured (or `CINEDEN_ROOM=<deployed origin>`); no companion, no room, no second machine |
+| §28.21 | The relay relays: credentials served, relay-only candidates both sides, a data channel across it | `evidence/13-relay.mjs` | `npm run dev` and a room service with TURN configured and `CINEDEN_TURN_KEY` set (or `CINEDEN_ROOM=<deployed origin>`); no companion, no room, no second machine |
 | §28.22 | The relay's cap: a forced-relay movie announces "Relayed", counts its bytes, warns at 80% and stops at 100% | `evidence/14-relay-cap.mjs` | two Chrome profiles; `npm run dev`, `npm run room` with TURN configured, and the companion must be up (a relayed movie is slow: expect a few minutes) |
 | §28.25 | §13.6's refusal: a forced-relay room with a 20 MB allowance is refused before it plays, and nothing starts | `evidence/15-preflight.mjs` | same as `14`: two Chrome profiles, `npm run dev`, a room service with TURN, the companion |
 | §28.28 | §13.5's `slow` verdict: a 0.6 Mbit/s emulated data channel produces the panel, **Start anyway** appears, and the movie starts only when the host takes it | `evidence/16-preflight-slow.mjs` | two Chrome profiles, `npm run dev`, `npm run room`, the companion (a direct session: TURN is not needed) |
@@ -243,7 +243,9 @@ node scripts/evidence/13-relay.mjs                                        # loca
 CINEDEN_ROOM=https://cineden-room.cineden.workers.dev node scripts/evidence/13-relay.mjs   # deployed
 ```
 
-The TURN credential itself is never printed. A 204 from `/turn` means the service has no relay
+The TURN credential itself is never printed. A 204 from `/turn` means the service has no relay (no
+`TURN_KEY`, or no credential), and a 404 means `CINEDEN_TURN_KEY` did not match it — see §28.30. The
+key is a Worker secret: locally it is `TURN_KEY` in `workers/room/.dev.vars`, never in a build. A 204 from `/turn` means the service has no relay
 configured, which the script reports as a failure rather than a pass.
 
 ## What was and was not checked

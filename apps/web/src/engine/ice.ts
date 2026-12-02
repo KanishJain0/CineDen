@@ -32,7 +32,17 @@ export async function peerConfiguration(): Promise<RTCConfiguration> {
 async function iceServers(): Promise<IceServers> {
   if (cached) return cached
   try {
-    const response = await fetch(`${roomServiceOrigin()}/turn`, { headers: { accept: 'application/json' } })
+    // §28.30: the room service serves the relay only to a caller with its key.
+    // The key exists in a development build (`VITE_TURN_KEY`, from the same value
+    // as the local worker's `TURN_KEY`); a deployed bundle has none, gets 204 and
+    // uses STUN alone.
+    const key = import.meta.env.DEV
+      ? (import.meta.env.VITE_TURN_KEY as string | undefined)?.trim()
+      : undefined
+    const query = key ? `?key=${encodeURIComponent(key)}` : ''
+    const response = await fetch(`${roomServiceOrigin()}/turn${query}`, {
+      headers: { accept: 'application/json' },
+    })
     // 204: this deployment has no relay configured. Nothing to report.
     if (response.status === 204) {
       cached = ICE_SERVERS

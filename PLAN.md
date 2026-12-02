@@ -2401,3 +2401,38 @@ is what the before/after reading above exists to check. Also unmeasured: whether
 each direction or the relayed stream once, which changes the number a budget should be stated in.
 
 ---
+
+---
+
+## 28.30 `/turn` is closed by default, and a public deployment has no relay (2026-12-02)
+
+The room service's `/turn` route answered every caller with the account's TURN username and
+credential. Measured before the change: `curl https://cineden-room.cineden.workers.dev/turn`
+returned **200**, from a machine that had never joined a room, with no key, no origin and no
+cookie — the credential is not per-tab, so anyone who asked could relay their own traffic through
+the meter this project pays for. Publishing the site in that state would have made the 51 MB
+remainder a public allowance, and a funded account a public bill.
+
+**What the service does now.** Serving the relay requires a **`TURN_KEY` Worker secret**. With no
+`TURN_KEY` the route answers **204** whatever else is configured, so an unconfigured or public
+deployment hands out STUN alone — the state the site had before the relay existed. A wrong key is a
+**404**, not a 403, so the route does not confirm that a relay exists. A correct key gets the list
+with `Cache-Control: no-store` (it was `public, max-age=3600`, which would have cached a credential
+by URL and served it to a caller that never had the key).
+
+**Local testing keeps its relay.** `workers/room/.dev.vars` carries `TURN_KEY` (untracked), the web
+dev server reads the same value as `VITE_TURN_KEY` from `apps/web/.env.local` (untracked, ignored by
+`.env*.local`), and the evidence scripts take `CINEDEN_TURN_KEY`. None of those values enter a
+production build: the deployed bundle has no `VITE_TURN_KEY`, so it sends no key, gets 204, and
+falls back to STUN as `ice.ts` already did.
+
+**What is still owed.** The deployed worker runs the old code until `npm run deploy` is run in
+`workers/room`, and its `TURN_USERNAME` / `TURN_CREDENTIAL` should then be deleted so a future
+misconfiguration cannot re-expose them (leaving them is now harmless: no `TURN_KEY`, no relay). The
+phone/PC network pass can run before either step — the direct legs use no relay — but the deployed
+`/turn` stays open until the deploy lands.
+
+**What was not verified.** That a browser cannot be made to send someone else's key: the key is a
+bearer value in a URL, so any page that learns it can use it, which is why it must never be in a
+public bundle. Also unverified: whether Metered meters each direction separately (§28.29 left the
+same question open) and any provider-side abuse response to a relayed session.
