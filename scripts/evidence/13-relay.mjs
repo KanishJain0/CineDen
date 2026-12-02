@@ -18,9 +18,14 @@
  *   npm run room           # the room service, with METERED_DOMAIN + METERED_KEY
  *   node scripts/evidence/13-relay.mjs
  *
+ * The room service only serves `/turn` to a caller that presents its key (§28.30),
+ * so this script sends `CINEDEN_TURN_KEY` when it is set. In development that is
+ * the `TURN_KEY` from `workers/room/.dev.vars`:
+ *   CINEDEN_TURN_KEY=<the local TURN_KEY> node scripts/evidence/13-relay.mjs
+ *
  * Against the deployed service:
  *   CINEDEN_SITE=https://<preview> CINEDEN_ROOM=https://cineden-room.cineden.workers.dev \
- *     node scripts/evidence/13-relay.mjs
+ *     CINEDEN_TURN_KEY=<that deployment's TURN_KEY> node scripts/evidence/13-relay.mjs
  */
 
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -29,6 +34,7 @@ import { join } from 'node:path'
 import { SITE, window } from './cdp.mjs'
 
 const ROOM = (process.env.CINEDEN_ROOM ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
+const KEY = (process.env.CINEDEN_TURN_KEY ?? '').trim()
 
 let failures = 0
 let checks = 0
@@ -45,7 +51,10 @@ function check(label, ok, detail = '') {
 
 /** The credentials, exactly as a tab receives them. Never printed: they are a TURN secret. */
 async function credentials() {
-  const response = await fetch(`${ROOM}/turn`, { headers: { accept: 'application/json' } }).catch(() => null)
+  const query = KEY ? `?key=${encodeURIComponent(KEY)}` : ''
+  const response = await fetch(`${ROOM}/turn${query}`, { headers: { accept: 'application/json' } }).catch(
+    () => null,
+  )
   if (!response) return { state: 'unreachable' }
   if (response.status === 204) return { state: 'unconfigured' }
   if (!response.ok) return { state: 'unavailable', status: response.status }
@@ -107,7 +116,8 @@ async function main() {
 
   if (relay.state !== 'ok') {
     const why = {
-      unconfigured: 'the room service answered 204: set METERED_DOMAIN and METERED_KEY on it',
+      unconfigured:
+        'the room service answered 404 (key did not match) or 204 (no relay or no TURN_KEY): see §28.30',
       unavailable: `the Metered call failed (HTTP ${relay.status})`,
       empty: 'the credential list came back empty',
       unreachable: `nothing answered at ${ROOM}`,
