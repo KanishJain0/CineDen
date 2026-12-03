@@ -27,6 +27,7 @@ import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
 import { createVoice, type Voice, type VoiceStatus } from '@/engine/voice'
 import { preflightLine, preflightMessage, type Preflight } from '@/engine/preflight'
+import { unlockRelay } from '@/engine/ice'
 import type { ChatMessage, Member, RoomLink } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
 import { trace } from '@/lib/trace'
@@ -59,6 +60,9 @@ type Props = {
 /** PLAN §20.2's relay copy (§10.4). */
 const RELAY_WARN = 'The relay is at 80% of this session\'s limit. Playback stops at 100%.'
 const RELAY_CAP = 'Relay limit reached for this session. Playback stops here rather than running up a bill.'
+/** §28.36: the free relay session, for a network that could not connect directly. */
+const RELAY_TIME = 'The free relay session is over. The movie stops here rather than spending the allowance.'
+const RELAY_SPENT = 'The relay\'s free sessions for this room are used up. If a direct connection cannot be made, a code lifts the limit.'
 
 /**
  * PLAN §20.2: an unsupported file says so instead of showing a black screen.
@@ -113,6 +117,14 @@ export function Watching({
   const seen = useRef(msgs.length)
   const shownVoiceError = useRef<string | null>(null)
   const shownRelayWarning = useRef(false)
+  // §28.36: the relay was needed for this connection, so the panel explains
+  // what that costs and what the alternatives are. `net` is the offer, `code`
+  // is the owner's six digits.
+  const [relayPrompt, setRelayPrompt] = useState<'net' | 'code' | null>(null)
+  const [unlockCode, setUnlockCode] = useState('')
+  const [unlockBusy, setUnlockBusy] = useState(false)
+  const [unlockNote, setUnlockNote] = useState<string | null>(null)
+  const promptedRelay = useRef(false)
   // §13: the host measures before anything plays. `slow` waits for the host's
   // choice, `refused` does not start at all, `done` means the movie is running.
   const [check, setCheck] = useState<'idle' | 'running' | 'slow' | 'refused' | 'done'>('idle')
@@ -289,6 +301,35 @@ export function Watching({
     toast(RELAY_WARN)
   }, [isHost, hostStatus?.relay, viewerStatus?.relay])
 
+  // §28.36: said once, when the relay first carries this session. ICE tried a
+  // direct pair first; this is the moment it gave up and took the paid path.
+  useEffect(() => {
+    const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
+    if (promptedRelay.current || relay?.mode !== 'relayed') return
+    promptedRelay.current = true
+    setRelayPrompt('net')
+  }, [isHost, hostStatus?.relay, viewerStatus?.relay])
+
+  const unlock = async () => {
+    setUnlockBusy(true)
+    const result = await unlockRelay(unlockCode)
+    setUnlockBusy(false)
+    if (result === 'ok') {
+      setUnlockCode('')
+      setUnlockNote(null)
+      setRelayPrompt(null)
+      toast('Relay unlocked')
+      return
+    }
+    setUnlockNote(
+      result === 'wrong'
+        ? "That code isn't right. It changes every 30 seconds, so try the current one."
+        : result === 'limited'
+          ? 'Too many tries from this network. Wait a few minutes, then try again.'
+          : "The room service couldn't check that code.",
+    )
+  }
+
   // A blocked microphone is said once, not on every status tick.
   useEffect(() => {
     const message = voiceStatus?.state === 'blocked' ? voiceStatus.error : null
@@ -329,10 +370,37 @@ export function Watching({
   const talking = voiceStatus?.state === 'talking'
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
+  const relayStopped = relay?.spent ? (relay.why === 'time' ? RELAY_TIME : RELAY_CAP) : null
   const blocked =
     error ??
-    (relay?.spent ? RELAY_CAP : null) ??
+    relayStopped ??
     (hostUnreachable ? "The companion app isn't running. Open it, then try again." : null)
+
+  /** §28.36: the one code box, in the offer and in the stopped panel. */
+  const codeEntry = (
+    <form
+      className="mt-4 flex flex-col items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (unlockCode.length === 6 && !unlockBusy) void unlock()
+      }}
+    >
+      <input
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        aria-label="Six-digit code"
+        placeholder="000000"
+        maxLength={6}
+        value={unlockCode}
+        onChange={(event) => setUnlockCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+        className="w-32 rounded-md border bg-background px-3 py-2 text-center font-mono text-lg tracking-[0.3em] text-foreground"
+      />
+      <Button variant="hero" size="sm" type="submit" disabled={unlockBusy || unlockCode.length !== 6}>
+        {unlockBusy ? 'Checking…' : 'Unlock'}
+      </Button>
+      {unlockNote && <p className="max-w-xs text-xs text-muted-foreground">{unlockNote}</p>}
+    </form>
+  )
 
   const pct = dur ? (time / dur) * 100 : 0
   const hostPct =
@@ -349,7 +417,9 @@ export function Watching({
     : isHost && hostStatus?.waitingFor
       ? `Waiting for ${hostStatus.waitingFor}.`
       : buffering
-        ? 'Waiting for the connection.'
+        ? relay?.allowance === 'refused'
+          ? RELAY_SPENT
+          : 'Waiting for the connection.'
         : null
 
   return (
@@ -502,11 +572,55 @@ export function Watching({
               </div>
             )}
 
+            {/* §28.36: the relay carried this connection, so say what that
+                means before the twenty minutes are up rather than after. */}
+            {relayPrompt && !blocked && (
+              <div className="absolute inset-0 z-20 grid place-items-center bg-background/90 px-6 text-center">
+                <div className="max-w-md">
+                  <Film className="mx-auto mb-4 size-8 text-muted-foreground" />
+                  <p className="text-sm">
+                    This network had to use the relay. The two devices could not find each other directly, so the movie is
+                    going through the one path that costs.
+                  </p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    It is free here for twenty minutes. Switching this device to another Wi-Fi, or to mobile data, and
+                    rejoining plays without the relay and without a limit.
+                  </p>
+                  {relayPrompt === 'code' ? (
+                    <>
+                      {codeEntry}
+                      <Button variant="quiet" size="sm" className="mt-2" onClick={() => setRelayPrompt('net')}>
+                        Back
+                      </Button>
+                    </>
+                  ) : (
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                      <Button variant="hero" size="sm" onClick={() => setRelayPrompt(null)}>
+                        Use the relay for 20 minutes
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>
+                        I've switched — rejoin
+                      </Button>
+                      <Button variant="quiet" size="sm" onClick={() => setRelayPrompt('code')}>
+                        I have a code
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {blocked && (
               <div className="absolute inset-0 grid place-items-center bg-background/90 px-6 text-center">
                 <div className="max-w-sm">
                   <Film className="mx-auto mb-4 size-8 text-muted-foreground" />
                   <p className="text-sm">{blocked}</p>
+                  {relay?.why === 'time' && relayPrompt !== 'code' && (
+                    <Button variant="hero" size="sm" className="mt-5" onClick={() => setRelayPrompt('code')}>
+                      I have a code
+                    </Button>
+                  )}
+                  {relay?.why === 'time' && relayPrompt === 'code' && codeEntry}
                   <Button variant="secondary" size="sm" className="mt-5" onClick={onEnd}>
                     Back to start
                   </Button>

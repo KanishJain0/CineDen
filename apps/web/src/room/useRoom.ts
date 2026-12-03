@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VIEWER_CAPACITY } from '@cineden/protocol'
+import { setRelayRoom } from '@/engine/ice'
 import { openRoom, type ChatMessage, type EndReason, type Member, type RoomFile, type Role, type RoomLink } from './bus'
 
 export type RoomPhase = 'waiting' | 'started' | 'ended' | 'full'
@@ -62,6 +63,9 @@ export function useRoom({ code, me, role, file }: Options) {
 
   useEffect(() => {
     if (!me) return
+    // §28.36: the relay is asked for per room, so it is told which room this is
+    // before any connection is made.
+    setRelayRoom(code)
     const room = openRoom(code)
     bus.current = room
     const offLink = room.onLink(setLink)

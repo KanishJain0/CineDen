@@ -44,11 +44,16 @@ const SIGNAL_TYPES = new Set(['join', 'offer', 'answer', 'ice'])
 
 export type Env = {
   ROOM: DurableObjectNamespace
+  /** §10.4/§28.36: the free-relay ledger, one object for every room. */
+  GATE?: DurableObjectNamespace
   /** The relay's ICE URLs, comma separated; a Worker var, not a secret (§10.1). */
   TURN_URLS?: string
   /** The relay credential the account issued; Worker secrets, never in the bundle (§10.1). */
   TURN_USERNAME?: string
   TURN_CREDENTIAL?: string
+  /** §28.36: base32 secrets for the six-digit unlock codes, current and next. */
+  TURN_UNLOCK?: string
+  TURN_UNLOCK_BACKUP?: string
 }
 
 export class Room {
