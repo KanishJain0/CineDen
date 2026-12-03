@@ -2436,3 +2436,37 @@ phone/PC network pass can run before either step — the direct legs use no rela
 bearer value in a URL, so any page that learns it can use it, which is why it must never be in a
 public bundle. Also unverified: whether Metered meters each direction separately (§28.29 left the
 same question open) and any provider-side abuse response to a relayed session.
+
+---
+
+---
+
+## 28.31 The 20 GB Open Relay allowance is not reachable without a card (2026-12-03)
+
+Measured by the owner on the account dashboard: switching the Open Relay app from the free trial to
+the **20 GB/month** allowance asks for a credit card. There is no card on this project, so that
+switch cannot be made. The account therefore stays on the **500 MB** trial, with the ~51 MB
+remainder §28.29 already budgets.
+
+Third-party reporting agrees with what the dashboard showed, which is why no amount of retrying is
+worthwhile: the free tier without a card is **0.5 GB/month**, and the 20 GB/month figure quoted on
+Open Relay's own page is the amount *after* a card is attached. Metered's pricing page lists the
+500 MB tier explicitly as "No credit card required". The 20 GB number in this project's earlier
+notes came from the marketing page, which does not state that condition — §28.29's ceiling stands.
+
+**Nothing changes in the code, and nothing needs deploying.** `wrangler.jsonc` already targets
+Metered's `global.relay.metered.ca` hosts, so a different allowance would have been two secrets
+with the same names. There is no second set of secrets to paste: the trial credentials already in
+the worker are the most this account can hold. The deployed `/turn` stays on **204** (no
+`TURN_KEY`), so the public site is STUN-only and cannot spend the remainder at all; the 51 MB stays
+reserved for the single 60 s relayed run planned in §28.29.
+
+**What is left open.** A larger zero-card allowance would mean a different provider, not a setting:
+Turnix advertises 10 GB/month without a card but hands out short-lived credentials from a REST call
+per session, so it needs a minting route inside this worker and an API token as a secret, rather
+than the two static secrets `/turn` serves today. That is a design change, deliberately not made
+here. Everything in §22.2 is direct-leg work and needs no relay.
+
+**What was not verified.** That the trial really does renew to a fresh 500 MB at no cost (§28.29
+left this open too), and whether any card-free provider's advertised volume survives an actual
+signup — only the marketing pages have been read.
