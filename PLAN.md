@@ -2586,7 +2586,8 @@ met.
 **Built with the origin baked in.** `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev
 npm run build` → exit 0, entry `index-C9nw11Nr.js`, and the literal hostname present in
 `assets/viewer-DB25EBT3.js`. Vite inlines it at build time, so this is a rebuild, not a setting: any
-later `npm run build` without the variable silently reverts the phone to `location.origin`.
+later `npm run build` without the variable would revert the phone to `location.origin` — which it
+can no longer do quietly, because that build now fails (§28.35).
 
 **Deployed, preview only.** `sites_deploy` → receipt `7cee2a8c-6233-444e-a66f-2c81c6adafff`,
 **succeeded**, 2026-12-03T13:43:59Z, environment `preview`, and `published: true` with
@@ -2616,3 +2617,42 @@ not to the room service.
 whether the preview loads and paints there is untested. Also unverified: that STUN-only ICE finds a
 path between the two devices, which is what the pass itself exists to measure, and whether the
 handset's browser honours the same `iceTransportPolicy` handling as desktop.
+
+---
+
+---
+
+## 28.35 A build without the room origin fails, and the pass has a sheet (2026-12-03)
+
+§28.34's build left the origin's absence as a convention — remember the variable, or ship a bundle
+that joins nothing. A convention is what already failed once. `apps/web/vite.config.ts` now carries a
+`cineden-room-origin` plugin with two checks, and the §22.2 legs have a sheet to be filled in during
+the run.
+
+**What the build refuses.** Without `VITE_ROOM_ORIGIN`, `npm run build` exits **1** before bundling,
+with the reason (assets-only Worker, 404 on `/ws`, nothing on screen says why) and the exact command
+for Git Bash and for `cmd.exe`. A non-`https` value exits **1** too: an https page cannot open a
+socket to an http origin, and a LAN `http` address is not an escape hatch because
+`crypto.randomUUID()` throws outside a secure context. Third, if the value is set but never reaches a
+chunk, `generateBundle` throws and names the chunks it emitted, so a refactor that stops reading
+`roomServiceOrigin()` is caught instead of shipped.
+
+**Measured, all three.** No variable → exit 1 with the message; `VITE_ROOM_ORIGIN=http://127.0.0.1:8787`
+→ exit 1 with the https reason; a throwaway config that defines the value as something else → exit 1
+naming the chunks (`sw.js, assets/index-…, assets/viewer-…`). With the right value → exit **0**,
+`index-C9nw11Nr.js` and `viewer-DB25EBT3.js`, the same two hashes the running preview is serving, and
+`npm run typecheck` exit 0. A refused build leaves `dist` untouched: the checks run before Rollup
+writes, and the directory still held the deployable bundle afterwards.
+
+**The sheet.** `scripts/evidence/22.2-record-sheet.md` defines the four direct legs (A1/A1′ across the
+internet, A2/A2′ on the same Wi-Fi, prime = reversed direction), then tables for ICE pair, time to
+first frame, throughput both ways, sync offset and console errors, and a per-leg arithmetic block for
+file bitrate, **C = min of the two throughputs**, and the ratio, with one worked example so the units
+cannot be read back wrong. It also records the Metered figure before and after, because direct legs
+should not move it (§28.33), and it says what to write when a leg produces no pair, a `relay` pair, or
+a `host` pair on a leg meant to cross the internet.
+
+**What was not verified.** That the guard survives a future change to how Vite defines
+`import.meta.env`: the post-build assertion reads the emitted code, which is the stable signal, but it
+has only been exercised against this Vite 7 build. Nothing here replaces the pass itself — the sheet
+is empty, and the numbers that decide §22.2 do not exist yet.
