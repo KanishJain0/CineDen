@@ -2513,4 +2513,50 @@ above were taken in Git Bash.
 
 **What is still owed.** The allowance's reset date and what each test costs can only be read on the
 owner's dashboard; they are not recorded here. §22.2's direct legs need no relay at all, and the
-deployment stays closed, so no public visitor can spend any of the 20 GB.
+deployment stays closed, so no public visitor can spend any of the 20 GB. **Read on 2026-12-03
+(§28.33):** plan **TURN FREE · 20 GB**, renews **Jan 3, 2027**, **449 MB** relayed in the 30-day
+window, **$0.00** charged.
+
+---
+
+---
+
+## 28.33 The allowance is 20 GB a month, and the meter is not a budget gauge (2026-12-03)
+
+Step 8 of the run plan was the one reading only the owner's dashboard can give: the plan, when it
+resets, what is left and what has been spent. Read on **2026-12-03** from
+`dashboard.metered.ca/v2/turn/dashboard` and `…/turn/analytics?range=30d`.
+
+**The plan.** `TURN FREE · 20 GB`, **`$0/mo`**, renews **Jan 3, 2027** ("in 31 days"). The banner
+under it repeats the ceiling in the form that decides spend: *"your TURN service stops when you
+reach 20 GB this cycle"* — the allowance **stops**, it does not bill, so no part of §22.2 can turn
+into an invoice.
+
+**What has been spent.** The 30-day window says **449 MB** relayed, peak day **365 MB**, **1**
+credential in use, all of it under the single project `Standalone`. Overages `0.0 GB`, overage
+amount **`$0.00`**, overage rate `$0.00/GB`. The top-up balance reads **`$30.00 USD`**, last top-up
+`$0.—`, **auto-reload Off** — a prepaid balance nobody has drawn on, and with a zero overage rate
+and a hard stop there is no path from a streamed movie to it.
+
+**The plan ring is not a budget gauge.** The same dashboard reads **`0 GB / 20 GB used`** while the
+analytics page reads 449 MB. The ring counts whole gigabytes, so almost a gigabyte can cross it
+without the number moving. Budget from **analytics**, not from the ring: the ring will say `0` right
+up until it says `1`.
+
+**What the 449 MB is not.** It is not what a probe costs. `13-relay.mjs`'s 4/4 (§28.32) moves a
+handful of frames; 365 MB on a single day is the shape of a relayed *session*, not of a probe. The
+dashboard does not break a day down by session, so which earlier run produced that peak is not
+established here. Also open: whether this 30-day window and the plan cycle are the same window (the
+cycle renews Jan 3, so plausibly it is), and which of `449 MB` / `0 GB` a budget should be stated in.
+
+**What it changes for §22.2.** Nothing for the direct legs, which use no relay and cost nothing. For
+the single relayed run §28.29 allows, the headroom is **20 GB − 449 MB ≈ 19.6 GB**, which at the
+trial's own ~33 MB per minute of relayed playback (§28.29) is around **ten hours** — three orders of
+magnitude more than one 60 s run needs. §28.29's before/after reading is now possible in the exact
+bytes it asked for: note 449 MB, run, note the new figure, subtract. That measurement is not taken
+here; it belongs with the run.
+
+**What was not verified.** That the allowance really renews to a fresh 20 GB at no cost on Jan 3 —
+the dashboard says it renews, and that is all that has been seen. Also unverified: whether Metered
+counts each direction or the relayed stream once (§28.29 and §28.30 left the same question open),
+and whether the free-tier servers' fewer locations and latency (§28.32) hold a 60 s stream.
