@@ -512,8 +512,17 @@ export function createViewer(
         } else if (message.t === 'pause') {
           applyPause()
         } else if (message.t === 'relay') {
-          // §10.3/§10.4: the host's count, not a second one kept here.
-          status.relay = { mode: message.mode, bytes: message.bytes, limit: message.limit, warned: false, spent: message.spent }
+          // §10.3/§10.4: the host's count, not a second one kept here. The
+          // allowance and the end time are this tab's own (§28.36): both asked
+          // `/turn` for themselves, so both know when the free session ends.
+          status.relay = {
+            ...status.relay,
+            mode: message.mode,
+            bytes: message.bytes,
+            limit: message.limit,
+            spent: message.spent || status.relay.spent,
+            why: status.relay.why ?? (message.spent ? (status.relay.until > 0 ? 'time' : 'bytes') : null),
+          }
           if (message.spent) video.pause()
           publish()
         } else if (message.t === 'seek') {

@@ -1,5 +1,7 @@
 node_modules/
 .dev.vars
+# §28.36: the six-digit unlock secret, kept out of the repository.
+.relay-unlock
 .env*.local
 apps/web/dist/
 companion/bin/

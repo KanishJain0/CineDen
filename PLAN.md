@@ -383,6 +383,9 @@ succeeded candidate pair, and checks the `candidateType` of both ends. A relayed
   mean every tab counting, because at capacity one voice connection (guest↔guest) never crosses
   the host — the only tab that holds the budget (A3) — and a cap that silently misses traffic is
   worse than a cap that states its scope.
+- **A relay the network needed is free for 20 minutes per room**, and three such sessions per visitor
+  IP per day (§28.36). The room service names the end time, both ends stop at it, and a six-digit code
+  from the owner's authenticator app lifts it and skips the ledger.
 - At 80% of the cap, warn once. At 100%, playback pauses and the reason is shown (§20).
 - The pre-flight check (§13) reports the relay's remaining allowance when relayed, and refuses
   to start a file whose bitrate would exceed it within 30 minutes.
@@ -396,6 +399,12 @@ sides show `relay-cap` (§20) — the viewer because the host told it, not becau
 cap: **6 GB**.
 Measured against a lowered cap (§28.22); the pre-flight allowance report (§13) and the companion's
 monthly counter are not built.
+
+**Built (2026-12-03): the free session and the code (§28.36).** A relay session the room service grants
+is a twenty-minute window, and the page stops at the end time that answer carried — not at a clock it
+chose itself, so both ends of the pair stop together. The ledger that grants it, the room-scoped
+`/turn`, and the six-digit code live in the room service; `TURN_KEY` is gone, because a key in the
+bundle was never a limit.
 
 ### 10.5 Service Worker range serving
 
@@ -2656,3 +2665,63 @@ a `host` pair on a leg meant to cross the internet.
 `import.meta.env`: the post-build assertion reads the emitted code, which is the stable signal, but it
 has only been exercised against this Vite 7 build. Nothing here replaces the pass itself — the sheet
 is empty, and the numbers that decide §22.2 do not exist yet.
+
+## 28.36 The relay is public in slices, and a code lifts the limit (2026-12-03)
+
+Applicant's design, in their words: try without the relay first; if the network really needs it, say so
+and offer another network; if the relay is used, twenty minutes; the dev's password lifts the twenty
+minutes. That is now what the room service does, on the account's own 20 GB (§28.33).
+
+**"Try without it first" needed no new machinery.** ICE already prefers a host or server-reflexive pair
+and only falls back to the relay when the two networks cannot meet (§10.3), so a person on a working
+network never spends a byte of the allowance. What was missing was not the attempt but the accounting
+and the words.
+
+**The ledger (`workers/room/src/gate.ts`).** One `RelayGate` Durable Object holds every counter, because
+the per-address number has to span rooms: `room:<CODE>` is a twenty-minute window from its first grant,
+and `ip:<address>` is a count of windows opened that day. Three a day per address, eight code attempts
+an hour. A second ask for the same room inside its window is the same session and gets the same end
+time — the host and the viewer each ask for themselves, and refusing the second would break the
+connection the first one paid for. A ledger that cannot answer refuses, so a broken counter cannot spend
+the allowance by accident.
+
+**`/turn` is per room now.** `GET /turn?room=CODE[&token=…]` answers `{relay:'free', servers, until}`,
+`{relay:'unlocked', servers}`, or `403 {relay:'refused', reason:'room'|'ip'}`; `204` still means this
+deployment has no relay. `TURN_KEY` is gone: a key shipped in a bundle was a lock with the key taped to
+it, and it gated nothing that mattered. `POST /unlock {room, code}` is the six-digit route.
+
+**The code is TOTP (RFC 6238), and it is local arithmetic.** The "thing provided by Google" is Google
+Authenticator, which stores a shared secret and computes a six-digit number from the clock every thirty
+seconds. `src/totp.ts` runs the same arithmetic in the Worker: HMAC-SHA1, dynamic truncation, six
+digits, one step of drift either way. No Google API, no account link, no cost. Two secrets are accepted
+(`TURN_UNLOCK`, `TURN_UNLOCK_BACKUP`) so a device can be rotated without locking the owner out, and what
+the code buys is a signed `v1.<expires>.<sig>` token for **that room**, good for twelve hours.
+
+**The panel (`Watching.tsx`).** When a connection is first nominated on a relay pair the page says so
+once: the two devices could not find each other directly, the relay is free here for twenty minutes,
+and switching to another Wi-Fi or to mobile data and rejoining plays without it. Three actions — *Use
+the relay for 20 minutes*, *I've switched — rejoin*, *I have a code* — and a code box that reports a
+wrong code, a rate limit, or an unreachable service as three different things. At the end time the movie
+stops with the same code box, rather than running into a bill.
+
+**Measured, against `wrangler dev` on 8788** with the RFC 6238 test secret and a throwaway ledger: first
+ask → `200 free` with `until`; the same room again → the **same** `until`; a wrong code → `401`; the
+right code → `200` and a token; that token on its own room → `unlocked`; the same token on another room
+→ `free` (the ledger applied, the token ignored); three rooms from one address → three grants, the
+fourth → `403 reason:'ip'`; a code that is not a code (4–8 characters is a code, §8) → treated as a
+room. Both packages typecheck clean.
+
+**What this cannot do, said plainly.** The credential is the **account's**, not the session's: Metered
+issues it once and it never expires, and its credential API is on an underscore host a Worker cannot
+resolve (§28.21). So a person who lifts the username and password out of a page can relay outside
+CineDen, and no ledger here sees it. What the twenty minutes do make real is the rule for everyone
+using the app: when the window closes the room service stops answering with a relay, and a reload asks
+the same question and gets the same no. The real expiry would need a provider that mints per session
+(Turnix, 10 GB, §28.36's rejected alternative) — the applicant chose the 20 GB they already have.
+
+**What was not verified.** Nothing was deployed: the live worker is still the one without a relay
+(§28.30), and deploying this makes the relay public-but-limited, which spends the allowance. No real
+relay session was run through the panel, so the stop at twenty minutes is measured in code and in the
+ledger, not in a browser; the panel's three branches have not been clicked. The owner's unlock secret is
+in `workers/room/.relay-unlock` (gitignored) and in `.dev.vars` for local runs; it must become a Worker
+secret before the deployment can check a code at all.

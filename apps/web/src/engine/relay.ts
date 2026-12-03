@@ -15,6 +15,7 @@
  * §10.4's figures: warn once at 80% of 6 GB, stop at 100%.
  */
 import { trace } from '@/lib/trace'
+import { relayAccess } from './ice'
 
 export type RelayState = {
   /** `unknown` until a candidate pair is nominated, `direct` if neither end is a relay. */
@@ -27,6 +28,12 @@ export type RelayState = {
   warned: boolean
   /** The allowance is spent: §10.4 says playback stops. */
   spent: boolean
+  /** Which allowance this is: a free session, or one a code lifted (§28.36). */
+  allowance: 'unavailable' | 'free' | 'unlocked' | 'refused'
+  /** When a free session ends, epoch ms; 0 when there is no time limit. */
+  until: number
+  /** Why playback stopped: the byte cap, or the twenty minutes. */
+  why: 'bytes' | 'time' | null
 }
 
 export type RelayBudget = {
@@ -42,7 +49,16 @@ const POLL_MS = 1000
 /** Publish when the count moves by a twentieth of the allowance, not every tick. */
 const PUBLISH_STEP = 0.05
 
-export const EMPTY_RELAY: RelayState = { mode: 'unknown', bytes: 0, limit: 0, warned: false, spent: false }
+export const EMPTY_RELAY: RelayState = {
+  mode: 'unknown',
+  bytes: 0,
+  limit: 0,
+  warned: false,
+  spent: false,
+  allowance: 'unavailable',
+  until: 0,
+  why: null,
+}
 
 /**
  * §22.4's harness lowers the cap so the stop can be measured inside one movie.
@@ -63,7 +79,16 @@ type PairStats = {
 }
 
 export function createRelayBudget(onChange: (state: RelayState) => void): RelayBudget {
-  const state: RelayState = { mode: 'unknown', bytes: 0, limit: configuredLimit(), warned: false, spent: false }
+  const state: RelayState = {
+    mode: 'unknown',
+    bytes: 0,
+    limit: configuredLimit(),
+    warned: false,
+    spent: false,
+    allowance: 'unavailable',
+    until: 0,
+    why: null,
+  }
   /** Every connection the session opened, and whether its live pair is relayed. */
   const connections = new Map<RTCPeerConnection, boolean>()
   /** The last totals seen on each connection's pair, so deltas can be added. */
@@ -73,7 +98,7 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
   const publish = () => {
     // Evidence reads this, exactly as it reads `__cinedenVoice` (§22.4).
     ;(window as unknown as { __cinedenRelay?: RelayState }).__cinedenRelay = { ...state }
-    const key = `${state.mode}|${state.limit}|${Math.floor(state.bytes / Math.max(1, state.limit) / PUBLISH_STEP)}|${state.warned}|${state.spent}`
+    const key = `${state.mode}|${state.limit}|${Math.floor(state.bytes / Math.max(1, state.limit) / PUBLISH_STEP)}|${state.warned}|${state.spent}|${state.allowance}|${state.until}|${state.why}`
     if (key === published) return
     published = key
     onChange({ ...state })
@@ -91,7 +116,33 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
     }
     if (state.bytes >= state.limit) {
       state.spent = true
+      state.why = 'bytes'
       trace('relay: allowance spent, stopping playback')
+    }
+  }
+
+  /**
+   * §28.36: the free session's twenty minutes, and the code that lifts it. The
+   * end time comes from the room service, so both ends of the connection stop
+   * at the same moment rather than each counting their own clock. An unlock
+   * clears the stop as soon as `/turn` is asked again — no renegotiation, the
+   * relay is already carrying the movie.
+   */
+  function checkTime() {
+    const access = relayAccess()
+    state.allowance = access.kind
+    state.until = access.kind === 'free' ? access.until : 0
+    if (state.mode !== 'relayed') return
+    if (state.spent && state.why === 'time' && access.kind !== 'free') {
+      state.spent = false
+      state.why = null
+      trace('relay: limit lifted')
+      return
+    }
+    if (access.kind === 'free' && Date.now() >= access.until && !state.spent) {
+      state.spent = true
+      state.why = 'time'
+      trace('relay: free session ended, stopping playback')
     }
   }
 
@@ -141,6 +192,7 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
       await sample(connection)
     }
     setMode()
+    checkTime()
     publish()
   }
 
