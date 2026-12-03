@@ -1,7 +1,7 @@
 /**
  * TURN credentials (PLAN §10.1, §10.4, §28.30).
  *
- * The relay is Metered's Open Relay on its free tier. The service hands a tab
+ * The relay is Metered's Open Relay, on the allowance the account holds (§28.32). The service hands a tab
  * the ICE servers and nothing else: the username and credential never sit in the
  * bundle, where anyone could lift them and spend the 20 GB/month on something
  * else (RULES C7 counts STUN/TURN as an allowed outbound call).
