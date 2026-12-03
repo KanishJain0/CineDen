@@ -8,8 +8,11 @@
   // PLAN §10.1: the relay's ICE URLs are not a secret and live here; the
   // username and credential that go with them are Worker secrets
   // (`wrangler secret put TURN_USERNAME` / `TURN_CREDENTIAL`).
+  // §28.32: the hosts are the account's own, `standard.relay.metered.ca`, not the
+  // `global.` host the marketing examples use — a credential is issued per host,
+  // so the two are not interchangeable.
   "vars": {
-    "TURN_URLS": "stun:stun.relay.metered.ca:80,turn:global.relay.metered.ca:80,turn:global.relay.metered.ca:80?transport=tcp,turn:global.relay.metered.ca:443,turns:global.relay.metered.ca:443?transport=tcp"
+    "TURN_URLS": "stun:stun.relay.metered.ca:80,turn:standard.relay.metered.ca:80,turn:standard.relay.metered.ca:80?transport=tcp,turn:standard.relay.metered.ca:443,turns:standard.relay.metered.ca:443?transport=tcp"
   },
   "durable_objects": {
     "bindings": [{ "name": "ROOM", "class_name": "Room" }]

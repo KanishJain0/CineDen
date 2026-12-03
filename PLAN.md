@@ -2441,7 +2441,11 @@ same question open) and any provider-side abuse response to a relayed session.
 
 ---
 
-## 28.31 The 20 GB Open Relay allowance is not reachable without a card (2026-12-03)
+## 28.31 The 20 GB Open Relay allowance asks for a card (2026-12-03)
+
+**Superseded in part (§28.32):** the owner later activated the 20 GB plan without one, by a route
+this section does not describe, so the allowance below is no longer the account's ceiling. What
+follows is what the dashboard showed on the first attempt.
 
 Measured by the owner on the account dashboard: switching the Open Relay app from the free trial to
 the **20 GB/month** allowance asks for a credit card. There is no card on this project, so that
@@ -2455,8 +2459,7 @@ Open Relay's own page is the amount *after* a card is attached. Metered's pricin
 notes came from the marketing page, which does not state that condition — §28.29's ceiling stands.
 
 **Nothing changes in the code, and nothing needs deploying.** `wrangler.jsonc` already targets
-Metered's `global.relay.metered.ca` hosts, so a different allowance would have been two secrets
-with the same names. There is no second set of secrets to paste: the trial credentials already in
+Metered's relay hosts, so a different allowance would have been two secrets with the same names. There is no second set of secrets to paste: the trial credentials already in
 the worker are the most this account can hold. The deployed `/turn` stays on **204** (no
 `TURN_KEY`), so the public site is STUN-only and cannot spend the remainder at all; the 51 MB stays
 reserved for the single 60 s relayed run planned in §28.29.
