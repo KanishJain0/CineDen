@@ -2473,3 +2473,44 @@ here. Everything in §22.2 is direct-leg work and needs no relay.
 **What was not verified.** That the trial really does renew to a fresh 500 MB at no cost (§28.29
 left this open too), and whether any card-free provider's advertised volume survives an actual
 signup — only the marketing pages have been read.
+
+---
+
+---
+
+## 28.32 The relay serves on `standard.`, and the 20 GB allowance is live (2026-12-03)
+
+§28.31 recorded that the 20 GB Open Relay allowance asked for a card. The owner then activated it
+anyway, and the account's ICE array named different hosts from the ones this project had
+configured: `stun:stun.relay.metered.ca:80` with `turn(s):standard.relay.metered.ca`. Metered issues
+the credential per host, so the `turn:global.relay.metered.ca` entries that `wrangler.jsonc` and
+`.dev.vars` carried would have been handed a username the relay does not recognise — a browser would
+then gather no relay candidate and say nothing about why. All four TURN entries now name
+`standard.relay.metered.ca`; the STUN entry is unchanged. The larger allowance needed no code at
+all: it is the same two secrets, a bigger meter.
+
+**Measured, deployed.** `npm run deploy` in `workers/room` → version
+`30f29e2a-f69f-4260-a5d2-881b1cf629ed` (100 %, 2026-12-03T11:31Z). Afterwards `/health` **200**,
+anonymous `/turn` **204** and `/turn?key=guess` **204**: the deployment still carries no `TURN_KEY`,
+so both are the closed, STUN-only shape §28.30 describes, and neither confirms a relay exists.
+
+**Measured, locally.** With `.dev.vars` on the `standard.` hosts and its `TURN_KEY` set: anonymous
+`/turn` **404**, `?key=guess` **404**, the matching key **200** with 5 entries — one STUN, four TURN,
+on `stun.relay.metered.ca` / `standard.relay.metered.ca` — under `Cache-Control: no-store`.
+
+**The relay really relays.** `13-relay.mjs` against that local pair connection, **4/4**: the room
+service handed out 5 entries, both sides gathered relay-only candidates (`local=relay
+remote=relay`), the data channel opened, and the nominated pair was `relay ↔ relay`. A connection
+under `iceTransportPolicy: 'relay'` cannot use host or server-reflexive candidates, so those frames
+crossed Metered's relay on the new hosts with the account's credential. It is a probe, not a movie:
+it does not show that the allowance holds a 60 s relayed stream at §22.2's rate (~51 MB by §28.29's
+arithmetic), only that the relay answers.
+
+**A note on the check itself.** The owner's `curl` in `cmd.exe` printed `wrongkey:000`. `000` is curl
+failing before it sent anything, not a status: `cmd.exe` does not treat `'…'` as quoting, so the URL
+arrived wrapped in literal apostrophes. Quote with `"…"` — `-w "code:%{http_code}"` — as the codes
+above were taken in Git Bash.
+
+**What is still owed.** The allowance's reset date and what each test costs can only be read on the
+owner's dashboard; they are not recorded here. §22.2's direct legs need no relay at all, and the
+deployment stays closed, so no public visitor can spend any of the 20 GB.
