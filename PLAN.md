@@ -2374,28 +2374,36 @@ the safe-area inset at the bottom of a real screen is still untested. The single
 
 ## 28.29 The relay has a hard monthly ceiling, and §22.2 gets one run of it (2026-12-02)
 
+**Superseded in part (§28.32, §28.33):** the ceiling described below was the **500 MB** trial. The
+account now holds **TURN FREE · 20 GB** (§28.32), and §28.33's reading — **449 MB** spent,
+**≈19.6 GB** left, renewing **Jan 3, 2027** — replaces every figure here. The section is kept as the
+reading that shaped the plan; the paragraph that spends the budget is corrected in place.
+
 §22.2's forced-relay leg is the only part of the real-network pass that spends the provider's
 quota, and until now the plan called for a run without saying how much of it was left. The
-provider's dashboard says, on the free **TURN Trial** plan: **500 MB a month, 449 MB used**, so
-about **51 MB** remain, with one credential in use to a `cineden` workspace.
+provider's dashboard said, on the free **TURN Trial** plan: **500 MB a month, 449 MB used**, so
+about **51 MB** remained, with one credential in use to a `cineden` workspace.
 
 **Running out stops the relay; it does not bill.** The plan is `$0/mo`, the banner says the TURN
 service "stops until the next cycle" if the quota is exceeded, and the overage figures read
 `$0.00` at `0.0 GB`. A `$30.00` top-up balance sits unused with auto-reload off: buying more is a
 decision nobody has taken and this milestone does not need. Exhaustion is therefore free but
 unrecoverable inside the cycle — the relay would be dead until the next one, which the dashboard
-shows as renewing **30 days** out.
+shows as renewing **Jan 3, 2027** (§28.33). On the 20 GB allowance that state is ~19.6 GB away, so
+it is a footnote here and not a constraint on the pass.
 
 **The budget for §22.2.** The trial's own counter puts relayed playback at roughly **33 MB a
-minute**, so what is left is about **90 s** of movie — and that is the whole allowance. The pass
-therefore spends it once: a single relayed run of **60 s**, started with `__cinedenRelayCap` set to
-**40 MB** so the run ends itself rather than discovering the ceiling, with the direct pairs (§22.2
-A1/A1′/A2/A2′) run first because they use no relay at all. One reading of `plan usage` is taken
-before and after, so a minute's real cost is measured instead of assumed. No second run, no
-top-up, no upgrade, without a decision recorded here first.
+minute**. Against **20 GB** less §28.33's 449 MB that is about **ten hours**, so the allowance no
+longer shapes the pass: the ~51 MB that forced a single 60 s run is 0.3 % of what the account now
+holds. The pass still makes **one** relayed run of **60 s**, because one run is all §22.2 asks for.
+It starts with `__cinedenRelayCap` set to **40 MB**, which is now a runaway guard rather than a
+spending ceiling, and the direct pairs (§22.2 A1/A1′/A2/A2′) still run first because they use no
+relay and cost nothing. The analytics figure is noted before and after (§28.33), so a minute's real
+cost is measured instead of assumed. No top-up and no upgrade without a decision recorded here
+first.
 
-**What was not verified.** That the free plan really resets to a fresh 500 MB at no cost when it
-renews: the dashboard says it renews, and that is all that has been seen. The 33 MB/minute figure is
+**What was not verified.** That the allowance really resets to a fresh **20 GB** at no cost when it
+renews on Jan 3, 2027: the dashboard says it renews, and that is all that has been seen (§28.33). The 33 MB/minute figure is
 arithmetic on the trial's own spend across earlier runs, not a measurement of a single run, and it
 is what the before/after reading above exists to check. Also unmeasured: whether the provider counts
 each direction or the relayed stream once, which changes the number a budget should be stated in.
@@ -2560,3 +2568,51 @@ here; it belongs with the run.
 the dashboard says it renews, and that is all that has been seen. Also unverified: whether Metered
 counts each direction or the relayed stream once (§28.29 and §28.30 left the same question open),
 and whether the free-tier servers' fewer locations and latency (§28.32) hold a 60 s stream.
+
+---
+
+---
+
+## 28.34 The preview carries the room origin, so the phone can join at all (2026-12-03)
+
+The phone leg was blocked on two things at once, and only one of them was the network. The app calls
+`crypto.randomUUID()` while its modules load (`engine/signal.ts`), and browsers expose that only in a
+**secure context** — so serving the dev server over the LAN as `http://192.168.29.238:5173` throws on
+load. The published preview is `https`, which fixes that; but its bundle had been built without
+`VITE_ROOM_ORIGIN`, so `roomServiceOrigin()` fell through to `location.origin` and sent `/ws` to the
+assets-only preview Worker, which answers 404 whatever runs on the phone. Neither device could have
+met.
+
+**Built with the origin baked in.** `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev
+npm run build` → exit 0, entry `index-C9nw11Nr.js`, and the literal hostname present in
+`assets/viewer-DB25EBT3.js`. Vite inlines it at build time, so this is a rebuild, not a setting: any
+later `npm run build` without the variable silently reverts the phone to `location.origin`.
+
+**Deployed, preview only.** `sites_deploy` → receipt `7cee2a8c-6233-444e-a66f-2c81c6adafff`,
+**succeeded**, 2026-12-03T13:43:59Z, environment `preview`, and `published: true` with
+`deployed_at` set and `unpublished_at` null. Production was not touched and stays unpublished.
+
+**Measured on the deployment.** `/` → **200** `text/html` naming `index-C9nw11Nr.js`; the previous
+bundle `assets/index-CYpkm_L1.js` → **404**; entry chunk, viewer chunk and CSS → **200** with
+`text/javascript` / `text/css`; `sw.js` → **200**; `/join/ABCD12` with `Accept: text/html` → **200**
+`text/html` through the Worker's navigation fallback, so a deep link is not a 404 on a phone. The
+room Worker is unchanged and still closed: `/health` **200**, `/turn` **204**.
+
+**The socket the phone needs.** A handshake against `wss://cineden-room.cineden.workers.dev/ws` with
+`Origin: https://cineden-m0-spike-nle2u2-preview.freebuff.site` → **101 Switching Protocols**; a bad
+code → **400**; a plain GET → **426**. The Worker has no Origin allowlist (the code checks `Upgrade`
+and the room-code pattern only), so a new origin is not refused — worth knowing, because the next
+deployment origin would otherwise need a code change before the phone could join.
+
+**The coupling this exposed, and a correction.** Rooms live in a Durable Object keyed by the code
+**inside whichever Worker serves `/ws`**. The phone's bundle now hardwires the deployed Worker, so
+the PC must point at the same one — `set "VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev"`
+before `npm run dev`. The earlier instruction to send the PC to `http://127.0.0.1:8787` puts the two
+devices in two different room services that never share a code, which looks exactly like a network
+failure and is not one. The companion is unaffected: it talks to the PC's page on `127.0.0.1:5173`,
+not to the room service.
+
+**What was not verified.** Anything rendered on the handset — no page on the phone has been seen, so
+whether the preview loads and paints there is untested. Also unverified: that STUN-only ICE finds a
+path between the two devices, which is what the pass itself exists to measure, and whether the
+handset's browser honours the same `iceTransportPolicy` handling as desktop.
