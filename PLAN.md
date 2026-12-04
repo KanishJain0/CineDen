@@ -617,12 +617,14 @@ a `slow` verdict puts a panel over the stage with **Start anyway** and **Back to
 
 The probe's number is *what the movie's own channel can push*, not a speed test: it goes through the
 same `bulk` channel under the same 1 MiB backpressure rule of §10.2, so it includes the queue policy
-the movie will actually be sent under. That has one consequence worth stating — the host holds
-`stat` until the probe is done. A viewer that knows the file's size starts filling the channel at
+the movie will actually be sent under. That has one consequence worth stating — the host holds the
+movie's *bytes* until the probe is done. A viewer that may fetch starts filling the channel at
 once with 8 MiB windows, and the probe would then measure that backlog draining rather than the
-connection (§28.24). `startPlayback` releases `stat` too, so a host that resumed a room without a
-pre-flight still hands the file over. A refusal does not: `relay-short` keeps `stat` held, so no
-viewer prefetches a movie that will not start (§28.25).
+connection (§28.24). The size and the type are not bytes and go out as soon as the companion
+answers, so a viewer joining during the pre-flight knows the movie it waits for (§28.44).
+`startPlayback` releases the bytes too, so a host that resumed a room without a pre-flight still
+hands the file over. A refusal does not: `relay-short` keeps them held, so no viewer prefetches a
+movie that will not start (§28.25).
 
 **Not built, and not verified.** §13.2's viewer-side half: only the host measures, and a viewer is
 protected by §12.5's pause instead of its own pre-flight. §13.3's camera reservation is 0 because
@@ -2939,3 +2941,26 @@ pass.
 
 **Not verified on a phone.** The failure needs the owner's device to reproduce; what was checked here
 is the 404 on the deployed origin, the codec of the test file, and the compile.
+
+## 28.44 The size and type go out before the pre-flight (2026-12-04)
+
+The metadata and the bytes were held together. `stat` — the file's size and type, and the only reason
+a viewer's element ever gets a source — was released by `releaseStat` once the pre-flight finished
+(§28.24), and a viewer's `play` from `ctrl` open was held against it (§28.43). A phone joining during
+that window therefore showed a waiting message and nothing else, with no way to tell a slow start from a
+broken player.
+
+The two are now separate. `stat` goes out as soon as the companion answers — to the peers already
+connected, and to every viewer on `ctrl` open — and an optional `go` says the bytes may be fetched.
+`go` is set only by `releaseBytes`, which the pre-flight and `startPlayback` call, so a `relay-short`
+refusal still sends nothing: no viewer prefetches a movie that will not start (§28.25). A viewer with
+metadata but no `go` says "waiting for the host's connection check" and names the movie's size in the
+waiting panel, instead of a bare 0:00 under "Following …".
+
+Additive on the wire: `stat` gains an optional field and `PROTOCOL_VERSION` does not move (§9.1). An
+older viewer ignores the field and, never being told to fetch, waits rather than fetching early — the
+probe stays idle, which is the behaviour §28.24 needs.
+
+**Not verified.** Typecheck and build only: no phone joined inside a pre-flight window, and the wording
+of the waiting panel has not been seen. The probe's figure has not been re-measured since `stat` moved,
+so §28.24's loopback numbers are what §13.1 rests on, not a new reading.
