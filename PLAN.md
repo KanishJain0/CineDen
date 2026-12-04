@@ -1110,7 +1110,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
 | Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees |
-| Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN` |
+| Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN`. Redeployed on 2026-12-04 (version `881e4093`) with §28.36/§28.37's relay: `TURN_UNLOCK` is a Worker secret, `TURN_KEY` is not deployed, and `/turn`, `/turn/start` and `/unlock` answer on that origin exactly as they do locally (§28.38) |
 | wrangler | present | 4.169.0 as a root dev dependency, with `@cloudflare/workers-types` for the worker's typecheck. Runs the room service locally (`npm run room`, workerd on `127.0.0.1:8787`). Never shipped and never in the site's bundle |
 | Cloudflare account | free plan, **in use** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The account holds one Worker and its `Room` namespace (`cineden-room`, §28.19), created after `wrangler login` on 2026-11-28 and nothing else. That login is still the only setup step that needs a person; it is done, and deployments from here run unattended under the stored auth |
 | TURN account | M2 | Metered Open Relay, free signup, email only, no card; 20 GB/mo, metered both ways (§10.4 caps a session below it) |
@@ -2768,3 +2768,32 @@ on the same room from a different address → the same `until` again (the room's
 three rooms started from one address → three windows, a fourth → `403 reason:'ip'`, and its `/turn` after
 that → the same `403`. Both packages typecheck clean. Nothing is deployed; the panel has not been
 clicked, and the expiry path is read, not observed.
+
+## 28.38 The relay is live, and it answers like the local one (2026-12-04)
+
+The relay went public on the owner's instruction, on the account they already have (§28.33). The
+Worker at `https://cineden-room.cineden.workers.dev` was redeployed as version
+`881e4093-6876-41e7-8644-4083249dc34e` after `TURN_UNLOCK` was uploaded as a Worker secret from
+`workers/room/.relay-unlock`; the secret's value was never printed or committed. `TURN_USERNAME` and
+`TURN_CREDENTIAL` were already there, and `TURN_KEY` — the deleted shared key (§28.30) — is not on the
+Worker at all.
+
+**Checked live, with `curl` only, against the deployment:** `/health` → `200 {ok:true,protocol:1}`; two
+fresh rooms asked `/turn` → `200 relay:'free'` with `until: 0`, so asking still spends no session; the
+first `POST /turn/start {room:'ZZZZ'}` → `200 free until:1796375091065`; a second start for the same
+room → the **same** timestamp; `/turn` for that room afterwards → the same timestamp; `GET
+/turn/start` → `405`, `POST /turn` → `405`, `/turn?room=hi` → `400`; `/unlock` with a wrong six-digit
+code → `401 {"error":"wrong code"}`; `/unlock` with the code the setup key produces → `200` with a
+`token` and an expiry twelve hours out; `/turn` with that token on its own room → `relay:'unlocked'`;
+the same token on another room → `free` with `until: 0`, the ledger applied and the token ignored. Every
+answer matches §28.37's `wrangler dev` run, including the shapes.
+
+**What the check cost.** The verifying address spent **1 of its 3** free sessions for the day and room
+`ZZZZ` opened its one window (twenty minutes from the start, no media sent, so no relayed bytes and no
+GB spent); two of the eight hourly code attempts were used. A deployed ledger has no reset button: a
+window is spent when it is started, and the daily count clears with the UTC day.
+
+**What was not verified.** No browser was opened while measuring this (§28.37's panel is still
+unclicked), no movie has gone through the relay on this deployment, and nothing here observes the
+stop at twenty minutes — that remains §22.2's forced-relay run. The account's public relay password is
+still handed to any valid room code (§28.36), so the ledger is a rule, not a wall.
