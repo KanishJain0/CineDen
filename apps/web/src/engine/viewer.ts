@@ -85,18 +85,31 @@ const RECONNECT_MS = 1500
  * rather than left dead; the count is what stops a file that cannot play.
  */
 const RECOVERY_DELAY_MS = 1000
-const MAX_RECOVERIES = 3
+const MAX_RECOVERIES = 2
 /** A healthy stretch between two errors makes the second one a new failure. */
 const HEALTHY_RESET_MS = 30_000
+/**
+ * §28.47: a recovered element asks for the file's head before it can be moved
+ * to the host's position, and that one request used to be answered with a full
+ * MEDIA_WINDOW — up to 8 MiB of movie nobody watches, fetched again on every
+ * attempt and paid by the host's uplink too. A megabyte covers the container
+ * header of a faststart MP4 many times over; if it does not, the element asks
+ * again in another megabyte rather than the whole file being pulled forward.
+ */
+const RECOVERY_HEAD_WINDOW = 1024 * 1024
 
 /**
  * Browsers ask for more than they need (`bytes=0-` means "all of it"). Every
  * answer is clamped to MEDIA_WINDOW so one response can never buffer the file.
  */
-function parseRangeHeader(header: string | null, size: number): { start: number; end: number } {
+function parseRangeHeader(
+  header: string | null,
+  size: number,
+  window = MEDIA_WINDOW,
+): { start: number; end: number } {
   const windowed = (start: number, requestedEnd: number) => ({
     start,
-    end: Math.min(requestedEnd, size - 1, start + MEDIA_WINDOW - 1),
+    end: Math.min(requestedEnd, size - 1, start + window - 1),
   })
 
   if (!header) return windowed(0, size - 1)
@@ -177,19 +190,18 @@ export function createViewer(
   let recovering = false
   let recoveries = 0
   let recoveryTimer: number | null = null
-  /** Where the new source starts, from the host: it is the authority (§12.3). */
+  /**
+   * Where the new source starts, from the host: it is the authority (§12.3).
+   * While it is set the source is still being put back, and every range it
+   * opens is answered small (§28.47).
+   */
   let recoverTo: number | null = null
   /** When the element last looked healthy, so a failure later counts as new. */
   let healthyAt = 0
+  /** §28.46: every listener this viewer registers, removed together on stop(). */
+  const listeners = new AbortController()
   /** This tab's seat in the room; the host addresses its offer to exactly this. */
   const peerId = seatId()
-  /**
-   * §28.46: this viewer's own top-level listeners. They are removed when it
-   * stops, because a stopped viewer left listening still answers the
-   * worker's opening question and sends its range nowhere.
-   */
-  let swOpen: ((event: MessageEvent<{ type?: string; range?: string | null }>) => void) | null = null
-  let swClaimed: (() => void) | null = null
   const signal = openSignal(
     (message) => {
       void (async () => {
@@ -275,7 +287,11 @@ export function createViewer(
 
     try {
       if (!status.size) throw new Error('no file size from the host yet')
-      const { start, end } = parseRangeHeader(header, status.size)
+      // §28.47: a source that is being put back is still reading its header, so
+      // the ranges it opens here are the cheap ones; the seek that follows is a
+      // normal window from the host's playhead.
+      const window = recoverTo !== null ? RECOVERY_HEAD_WINDOW : MEDIA_WINDOW
+      const { start, end } = parseRangeHeader(header, status.size, window)
       range.next = start
       range.end = end
       port.postMessage({ t: 'start', start, end, size: status.size, mime: status.mime })
@@ -397,12 +413,15 @@ export function createViewer(
 
     status.clockOffsetMs = offsetMs
     status.clockRttMs = clock.rttMs()
+    // Kept even while the element is dry: a recovery starts the new source at
+    // this figure, and an errored element reports no position of its own
+    // (§28.45, §28.47).
+    status.hostPosition = Math.max(0, expected)
 
     if (video.readyState < 2) return
 
     const drift = expected - video.currentTime
     if (message.playing && Math.abs(drift) <= DRIFT_SOFT) healthyAt = localNow()
-    status.hostPosition = Math.max(0, expected)
     status.position = video.currentTime
     status.driftNowMs = drift * 1000
     status.driftMaxMs = Math.max(status.driftMaxMs, Math.abs(drift) * 1000)
@@ -460,19 +479,27 @@ export function createViewer(
   // The host is the playback authority (RULES A3): nothing may keep this element
   // running while the host is paused, however it started. Local, so it does not
   // wait on a heartbeat that a backgrounded host tab is not sending.
-  video.addEventListener('play', () => {
-    if (hostPlaying === false) video.pause()
-  })
+  video.addEventListener(
+    'play',
+    () => {
+      if (hostPlaying === false) video.pause()
+    },
+    { signal: listeners.signal },
+  )
 
   // And nothing may keep it stopped while the host plays. Chromium pauses media
   // in a hidden tab with no `pause()` call from this side; the host undoes its
   // own pause the same way. Left to the heartbeat, every browser pause would
   // leave the viewer up to 500 ms behind before it even noticed.
-  video.addEventListener('pause', () => {
-    if (hostPlaying === true && !video.ended && video.src) {
-      void video.play().catch(() => undefined)
-    }
-  })
+  video.addEventListener(
+    'pause',
+    () => {
+      if (hostPlaying === true && !video.ended && video.src) {
+        void video.play().catch(() => undefined)
+      }
+    },
+    { signal: listeners.signal },
+  )
 
   /** The heap baseline only means something from the first playback on. */
   function beginSession() {
@@ -760,43 +787,58 @@ export function createViewer(
 
     // A claim that lands after the wait still has to be used: the movie may
     // already have arrived from the host while there was no source to put it in.
-    swClaimed = () => {
-      if (!navigator.serviceWorker.controller) return
-      status.state = `service worker ready (${registration.scope})`
-      if (status.fileReady) attachSource()
-      publish()
-    }
-    navigator.serviceWorker.addEventListener('controllerchange', swClaimed)
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => {
+        if (!navigator.serviceWorker.controller) return
+        status.state = `service worker ready (${registration.scope})`
+        if (status.fileReady) attachSource()
+        publish()
+      },
+      { signal: listeners.signal },
+    )
 
-    swOpen = (event) => {
-      if (event.data?.type !== 'sw:open') return
-      const port = event.ports[0]
-      if (!port) return
-      openSwRange(event.data.range ?? null, port)
-    }
-    navigator.serviceWorker.addEventListener('message', swOpen)
+    navigator.serviceWorker.addEventListener(
+      'message',
+      (event: MessageEvent<{ type?: string; range?: string | null }>) => {
+        if (event.data?.type !== 'sw:open') return
+        const port = event.ports[0]
+        if (!port) return
+        openSwRange(event.data.range ?? null, port)
+      },
+      { signal: listeners.signal },
+    )
 
     // §28.45: an error here is not a verdict on the file. The element is put
     // back together at the host's position instead of asking for a rejoin.
-    video.addEventListener('error', () => {
-      if (stopped || !video.src) return
-      recover()
-    })
+    video.addEventListener(
+      'error',
+      () => {
+        if (!video.src) return
+        recover()
+      },
+      { signal: listeners.signal },
+    )
     // A re-attached element starts at zero; the host's position is the only
-    // one that matters, so it goes there as soon as it has its metadata.
-    video.addEventListener('loadedmetadata', () => {
-      if (recoverTo === null) return
-      const position = recoverTo
-      recoverTo = null
-      video.currentTime = Math.max(0, position)
-      if (hostPlaying !== false) void video.play().catch(() => undefined)
-    })
+    // one that matters, so it goes there as soon as it has its metadata — then
+    // the ranges it opens are full windows again (§28.47).
+    video.addEventListener(
+      'loadedmetadata',
+      () => {
+        if (recoverTo === null) return
+        const position = recoverTo
+        recoverTo = null
+        video.currentTime = Math.max(0, position)
+        if (hostPlaying !== false) void video.play().catch(() => undefined)
+      },
+      { signal: listeners.signal },
+    )
 
     // A stall and a resume are exactly the moments the host needs to know about,
     // so they are reported at once as well as on the heartbeat.
-    video.addEventListener('waiting', reportBuffer)
-    video.addEventListener('playing', reportBuffer)
-    video.addEventListener('pause', reportBuffer)
+    video.addEventListener('waiting', reportBuffer, { signal: listeners.signal })
+    video.addEventListener('playing', reportBuffer, { signal: listeners.signal })
+    video.addEventListener('pause', reportBuffer, { signal: listeners.signal })
     bufferTimer = window.setInterval(reportBuffer, BUFFER_REPORT_MS)
 
     video.muted = true
@@ -835,16 +877,15 @@ export function createViewer(
       // question for the next viewer in the same page and sends its range
       // nowhere, so the new element is handed metadata and then no bytes:
       // the failure that looked like "the same error again" after leaving
-      // and rejoining without a reload.
-      if (swOpen !== null) navigator.serviceWorker.removeEventListener('message', swOpen)
-      if (swClaimed !== null) navigator.serviceWorker.removeEventListener('controllerchange', swClaimed)
-      swOpen = null
-      swClaimed = null
+      // and rejoining without a reload. One controller owns every listener
+      // this viewer added, so they all go at once.
+      listeners.abort()
       // §28.45/§28.46: the worker's streams for this element are closed too,
       // rather than left to time out, so a rejoin starts with no old range.
       for (const range of [...active.values()]) closeRange(range)
       held = null
       recovering = false
+      recoverTo = null
       clock.stop()
       signal.close()
       ctrl?.close()

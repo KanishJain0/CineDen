@@ -3009,3 +3009,38 @@ recovery design. `createViewer().connect()` registers `controllerchange` and `me
 clock and the signal but not those. `stop()` now removes them (and the claim listener finishes on
 either outcome), so one page can host any number of leave/rejoin cycles without an older viewer
 answering for the newest one.
+
+## 28.47 A recovery costs a megabyte, not a window (2026-12-04)
+
+§28.45 re-attached an errored element at the host's playhead, but the element still opens with a
+request for the start of the file, and that request was answered with a full `MEDIA_WINDOW`: up to
+8 MiB of movie that is never watched, fetched again on each attempt and paid by the host's uplink as
+well. Three attempts could spend ~24 MiB before the seek to the host's position even began.
+
+Two changes, both in `viewer.ts`:
+
+- The head request of a source that is still being put back is answered with `RECOVERY_HEAD_WINDOW`
+  (1 MiB) instead of the full window, and only while `recoverTo` is set: the first range after
+  `loadedmetadata` — the seek to the host's playhead — is a normal 8 MiB window. 1 MiB covers a
+  faststart MP4's container header many times over; a file whose header sits further in asks for
+  another megabyte rather than pulling the movie's start forward.
+- `MAX_RECOVERIES` is 2, not 3, and `status.hostPosition` is now updated even while the element is
+  dry, so a recovery starts at the host's real playhead rather than at a figure frozen when the tab
+  last had a readable element.
+
+The **fresh-eyes pass** over the whole viewer change (§28.43–§28.46) also removed the two hand-kept
+listener fields. Every listener the viewer registers — the element's and the service worker's — is
+added with one `AbortController`'s signal, and `stop()` aborts it once, instead of removing two named
+listeners and remembering to null them. That is §28.46's fix with nothing left to forget, and it
+covers the element's `error`, `loadedmetadata`, `play`, `pause`, `waiting` and `playing` handlers
+too, which were previously left attached across a leave/rejoin and guarded by a `stopped` flag.
+
+That also closes a latent race in `stop()`: the element's own `pause` handler used to run inside
+`stop()`'s `video.pause()` and call `play()` again, because `hostPlaying` was still `true` and the
+source was still attached at that moment. Aborting first means the handlers are gone before the
+source is.
+
+**Not verified.** Typecheck and build only. No media error was reproduced against the new cost: 1 MiB
+is chosen from the size of a faststart header, not measured against the test file's `moov` atom, and
+neither a phone nor a second PC has run it. The next run (the two-PC leg in
+`scripts/evidence/22.2-record-sheet.md`) is where the recovery wording and its cost get seen.
