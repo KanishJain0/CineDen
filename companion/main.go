@@ -134,7 +134,13 @@ func main() {
 	if len(ranges) > 0 {
 		fmt.Printf("ranges    : %s\n", ranges)
 	}
+	// PLAN §6.4: the product page reads the same `#pair=` fragment the spikes
+	// do, and it is the page a host actually needs. Printing only the spike
+	// links left a person assembling this URL by hand from the spike one, which
+	// reads as "the companion isn't running" when the fragment is missing
+	// (§28.42).
 	for _, site := range origins {
+		fmt.Printf("open      : %s/#%s\n", site, fragment)
 		fmt.Printf("spike 1   : %s/spike1.html#%s\n", site, fragment)
 		fmt.Printf("spike 2   : %s/spike2.html?role=host#%s\n", site, fragment)
 	}
