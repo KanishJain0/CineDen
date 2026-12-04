@@ -3040,7 +3040,63 @@ That also closes a latent race in `stop()`: the element's own `pause` handler us
 source was still attached at that moment. Aborting first means the handlers are gone before the
 source is.
 
-**Not verified.** Typecheck and build only. No media error was reproduced against the new cost: 1 MiB
-is chosen from the size of a faststart header, not measured against the test file's `moov` atom, and
-neither a phone nor a second PC has run it. The next run (the two-PC leg in
-`scripts/evidence/22.2-record-sheet.md`) is where the recovery wording and its cost get seen.
+**Partly verified on one PC.** The recovery path itself was run for real (§28.48). The 1 MiB figure
+is still the size chosen for a faststart header, not a measured read: Resource Timing reports 0 bytes
+for the Service Worker's responses, so the probe's cost was not observed from the page. No phone and
+no second PC have run it; the two-PC leg in `scripts/evidence/22.2-record-sheet.md` is still blank.
+
+## 28.48 A real media error, and what the recovery actually did (2026-12-04)
+
+§28.47's recovery was compile-checked only. This is the first time it ran against a media element
+that really failed. Setup: one machine, dev server on `127.0.0.1:5173`, host tab opened from the
+companion's `open :` link, viewer tab on `/join/NX893Z`, `avengers-1080p-h264-8min.mp4` (126.9 MB),
+direct pair, both elements at `readyState 4` and playing in sync.
+
+The fault was the companion process suspended with `NtSuspendProcess` — the bytes stop, the HTTP
+connections stay open, nothing in the app is touched. That is §28.45's "the stream stopped delivering"
+without a synthetic `dispatchEvent`.
+
+**First attempt: no media error at all, and a rewind loop instead.** At 55.02 s the host's element
+ran dry and paused; its heartbeat kept sending that frozen position, so every ~500 ms the viewer was
+hard-seeked back to 55.02, replayed the 1.8 s it had buffered, and was rewound again — a `seeking` /
+`waiting` / `playing` cycle every 6 s. Each seek cancelled the open range and opened a fresh one, so
+no range ever sat idle for the worker's 60 s stall timeout. `MEDIA_ERR_NETWORK` never fired, and when
+the companion was resumed 110 s later the session healed by itself: no error, no recovery, playback
+carried on from the frozen position. **A host that keeps a stale playhead turns a dead source into a
+picture that loops for ever, and recovery never gets a turn.**
+
+**Second attempt, with the element genuinely dry.** The host was paused at 97.95 s (so no seeks), the
+companion suspended again, and the viewer's element scrubbed to 200 s — past its buffered run
+(53.1–134 s), on a source that could not answer. The real error arrived **exactly 60.0 s** after the
+scrub (738 095 ms → 798 108 ms on the page's own clock): the worker's `STALL_TIMEOUT_MS`, delivered
+to the element as a failed response body. No `MediaError` code was readable afterwards because the
+recovery had already replaced the source.
+
+**What the recovery did.** One second after the error the element was given a new source (a new
+`/media/spike-…` URL) with no reload and no rejoin click. The companion was resumed ~48 s later
+(after the probe was already pending), and the element reached `readyState 4` at **97.95 s** — the
+host's paused playhead, to the hundredth — and stayed paused because the host was. That is the
+behaviour the fix was for: it re-attaches at the host's position, not at offset zero. When the host
+resumed, the viewer took ~10–20 s to be fully back in step (it played while ~9.5 s behind, then
+hard-seeked); a simultaneous read afterwards gave host 269.43 s and viewer 270.29 s 870 ms apart,
+which is no measurable drift.
+
+Three things this run found that the code does not do what §28.45/§28.47 say:
+
+1. **`MAX_RECOVERIES = 2` does not bound anything against a source that stays dead.** During the
+   110 s suspension the viewer re-attached about a dozen times — new media URLs 62 s apart — because
+each cycle's brief buffered playback updated `healthyAt`, and `recover()` resets the count whenever
+30 s have passed since then. The result is roughly one attempt per minute, for ever. The 1 MiB clamp
+did its job (each cycle costs ~1 MiB rather than ~8 MiB, which is why this was ~12 MiB over the run
+and not ~96 MiB), but the attempt count is fiction.
+2. **The error copy outlives the recovery when the host is paused.** After the element was whole
+   again at 97.95 s the page still read "The connection dropped while reading the movie. Leaving and
+   rejoining picks it up again." — the panel is only cleared by a `play` event, and no play happens
+   while the host is paused. A viewer that comes back to a paused room is told to rejoin a movie it
+   already has.
+3. **The probe's bytes were not measured.** Resource Timing reports `encodedBodySize: 0` for the
+   worker's responses; the two full windows after `loadedmetadata` reported 7.83 MB and 7.63 MB, as
+   expected, but the 1 MiB head request left no trace to read.
+
+**Not verified.** A phone has not run any of this, and none of it says anything about a slow or
+lossy link: the fault was a stalled local process, and the recovery had minutes to complete.
