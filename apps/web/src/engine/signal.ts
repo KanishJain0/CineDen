@@ -25,11 +25,12 @@ export function seatId(): PeerId {
 }
 
 /**
- * `tag` separates the two handshakes that travel the same socket: absent means
- * the movie's connection, `voice` means the audio-only one (§14.1). Every
- * message is additive, so `PROTOCOL_VERSION` does not move (§9.1).
+ * `tag` separates the handshakes that travel the same socket: absent means
+ * the movie's connection, `voice` means the audio-only one (§14.1), and `cam`
+ * means the optional camera (§14.3). Every message is additive, so
+ * `PROTOCOL_VERSION` does not move (§9.1).
  */
-export type SignalTag = 'voice'
+export type SignalTag = 'voice' | 'cam'
 
 export type SignalMessage =
   | { t: 'join'; id: PeerId; tag?: SignalTag }

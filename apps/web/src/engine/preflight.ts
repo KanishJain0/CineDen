@@ -14,14 +14,17 @@
  * spend it inside half an hour is refused, because a session that stops at the
  * cap stops in the middle of the film.
  *
- * The camera (§14.3) is not built, so §13.3's camera reservation is always 0 and
- * §13.7's split has no camera term. Voice is 32 kbps per stream (§14.1).
+ * §13.3's camera reservation is counted when a camera is on (§14.3), and the
+ * split names it; a split measured without one says nothing about a camera.
+ * Voice is 32 kbps per stream (§14.1).
  */
 
 /** §20.2 `relay-short` needs a number of minutes; §13.6 says thirty. */
 export const RELAY_MINIMUM_SECONDS = 30 * 60
-/** §13.3: voice ≈ 0.06 Mbps per stream. Camera's ≈2.0 Mbps is not built. */
+/** §13.3: voice ≈ 0.06 Mbps per stream. */
 const VOICE_MBPS = 0.06
+/** §13.3/§14.3: the camera's slot when it is on — a 1.8 Mbps send plus its share. */
+export const CAMERA_MBPS = 2.0
 /** §13.5's thresholds, as a multiple of what the movie needs. */
 const SMOOTH = 1.5
 export const TIGHT = 1.0
@@ -47,8 +50,10 @@ export type Preflight = {
   /** What the movie needs from this connection: bitrate × viewers, in Mbps. */
   need: number
   viewers: number
-  /** mbps − need − voice, in Mbps: what is left over, negative when short. */
+  /** mbps − need − voice − camera, in Mbps: what is left over, negative when short. */
   headroom: number
+  /** §13.3: whether a camera's 2 Mbps was reserved when this was measured. */
+  camera: boolean
   /** §13.6: seconds of playback the relay's remaining allowance buys, or null. */
   relaySeconds: number | null
 }
@@ -94,11 +99,14 @@ export function judge(input: {
   bitrate: number
   viewers: number
   relay: { mode: 'unknown' | 'direct' | 'relayed'; bytes: number; limit: number }
+  /** §13.3: a camera is on, so its 2 Mbps comes out of the headroom. */
+  camera?: boolean
 }): Preflight {
   const { mbps, bitrate, viewers, relay } = input
+  const camera = input.camera === true
   const need = bitrate * viewers
   const voice = VOICE_MBPS * viewers
-  const headroom = mbps - need - voice
+  const headroom = mbps - need - voice - (camera ? CAMERA_MBPS : 0)
   const relaySeconds =
     relay.mode === 'relayed' ? relaySecondsLeft(relay.limit, relay.bytes, bitrate, viewers) : null
 
@@ -118,7 +126,7 @@ export function judge(input: {
   else if (mbps >= need * TIGHT) verdict = 'tight'
   else verdict = 'slow'
 
-  return { verdict, mbps, bitrate, need, viewers, headroom, relaySeconds }
+  return { verdict, mbps, bitrate, need, viewers, headroom, camera, relaySeconds }
 }
 
 /** §13.5's and §20.2's sentences, verbatim. */
@@ -148,6 +156,7 @@ export function preflightMessage(p: Preflight): string {
 export function preflightLine(p: Preflight): string {
   const parts = [`movie ${fmtMbps(p.bitrate)} Mbps${p.viewers > 1 ? ` × ${p.viewers}` : ''}`]
   if (p.viewers > 0) parts.push(`voice ${fmtMbps(VOICE_MBPS * p.viewers)}`)
+  if (p.camera) parts.push(`camera ${fmtMbps(CAMERA_MBPS)}`)
   parts.push(`connection ${fmtMbps(p.mbps)} Mbps`)
   if (p.verdict !== 'unknown') parts.push(`${fmtMbps(Math.max(0, p.headroom))} Mbps headroom`)
   return parts.join(' · ')

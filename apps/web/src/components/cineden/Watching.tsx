@@ -13,6 +13,8 @@ import {
   MicOff,
   RotateCcw,
   RotateCw,
+  Video,
+  VideoOff,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -21,13 +23,16 @@ import { Slider } from '@/components/ui/slider'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Seat, Wordmark } from './Shell'
 import { LeaveButton } from './LeaveButton'
+import { CameraTile } from './CameraTile'
 import { formatTime } from '@/lib/format'
 import { pairing } from '@/lib/pairing'
 import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
 import { createVoice, type Voice, type VoiceStatus } from '@/engine/voice'
+import { createCamera, type Camera, type CameraQuality, type CameraStatus, type RemoteCamera } from '@/engine/camera'
 import { preflightLine, preflightMessage, type Preflight } from '@/engine/preflight'
 import { unlockRelay } from '@/engine/ice'
+import { HOST_ID } from '@/engine/signal'
 import type { ChatMessage, Member, RoomLink } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
 import { trace } from '@/lib/trace'
@@ -99,6 +104,7 @@ export function Watching({
   const video = useRef<HTMLVideoElement>(null)
   const engine = useRef<Host | Viewer | null>(null)
   const voice = useRef<Voice | null>(null)
+  const camera = useRef<Camera | null>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
@@ -113,6 +119,8 @@ export function Watching({
   const [error, setError] = useState<string | null>(null)
   const [buffering, setBuffering] = useState(false)
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
+  const [cameraStatus, setCameraStatus] = useState<CameraStatus | null>(null)
+  const [cams, setCams] = useState<RemoteCamera[]>([])
   const [idle, setIdle] = useState(false)
   const seen = useRef(msgs.length)
   const shownVoiceError = useRef<string | null>(null)
@@ -140,6 +148,25 @@ export function Watching({
     return () => {
       channel.stop()
       voice.current = null
+    }
+  }, [code, isHost])
+
+  // §14.3: the camera is its own connection as well, so turning it on or off
+  // never renegotiates the movie's channel or the voice one.
+  useEffect(() => {
+    const channel = createCamera(
+      { room: code, role: isHost ? 'host' : 'viewer' },
+      setCameraStatus,
+      (id, stream) =>
+        setCams((current) =>
+          stream ? [...current.filter((one) => one.id !== id), { id, stream }] : current.filter((one) => one.id !== id),
+        ),
+    )
+    camera.current = channel
+    return () => {
+      channel.stop()
+      camera.current = null
+      setCams([])
     }
   }, [code, isHost])
 
@@ -368,6 +395,46 @@ export function Watching({
   }
 
   const talking = voiceStatus?.state === 'talking'
+  const cameraLive = cameraStatus?.state === 'live'
+  // §14.3: 720p when the measured connection has room for it, 360p otherwise.
+  const cameraQuality: CameraQuality = preflight && preflight.headroom >= 3 ? 'wide' : 'small'
+  /**
+   * §14.3's gate: a camera is 2 Mbps that the movie does not get, so it is only
+   * offered when the pre-flight measured room for more than the film. A viewer
+   * has no pre-flight of its own (§13.2 is unbuilt), so it is not gated.
+   */
+  const cameraReason = (() => {
+    if (!isHost || !preflight || preflight.verdict === 'unknown') return null
+    if (preflight.verdict === 'relay-short') return 'The relay has no allowance to spare for a camera.'
+    if (preflight.verdict === 'slow') return 'The connection cannot keep up with the movie, so a camera is off the table.'
+    if (preflight.need > 0 && preflight.mbps < preflight.need * 1.3) {
+      return `The connection has ${preflight.mbps.toFixed(1)} Mbps and the movie needs about ${(preflight.need * 1.3).toFixed(1)} Mbps to make room for a camera.`
+    }
+    return null
+  })()
+
+  const toggleCamera = () => {
+    if (cameraLive) {
+      camera.current?.enable(false)
+      return
+    }
+    if (cameraReason) {
+      toast(cameraReason)
+      return
+    }
+    camera.current?.enable(true, cameraQuality)
+    // §14.3: turning it on re-runs the split, so the host sees the new numbers.
+    if (isHost) {
+      const host = engine.current as Host | null
+      void host
+        ?.preflight()
+        .then((result) => {
+          setPreflight(result)
+          toast('Camera on', { description: preflightLine({ ...result, camera: true }) })
+        })
+        .catch(() => undefined)
+    }
+  }
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
   const relayStopped = relay?.spent ? (relay.why === 'time' ? RELAY_TIME : RELAY_CAP) : null
@@ -444,7 +511,7 @@ export function Watching({
         {/* §13.7: the split in plain numbers, where the host can see it again. */}
         {preflight && preflight.verdict !== 'unknown' && (
           <span className="hidden font-mono text-[10px] text-muted-foreground lg:inline" title="Measured before playback started">
-            {preflightLine(preflight)}
+            {preflightLine({ ...preflight, camera: cameraLive })}
           </span>
         )}
         {/* §10.3: a relayed session is announced, because it is the one that costs. */}
@@ -505,6 +572,16 @@ export function Watching({
                 setError(mediaErrorText(event.currentTarget.error))
               }}
             />
+
+            {/* §14.3: each remote camera is a draggable picture-in-picture. */}
+            {cams.map((one, index) => (
+              <CameraTile
+                key={one.id}
+                stream={one.stream}
+                index={index}
+                name={one.id === HOST_ID ? hostName || 'Host' : (members.find((member) => member.id === one.id)?.name ?? 'Guest')}
+              />
+            ))}
 
             {link === 'unreachable' && (
               <div
@@ -735,6 +812,18 @@ export function Watching({
               onPointerCancel={() => voice.current?.hold(false)}
             >
               {voiceStatus?.state === 'blocked' ? <MicOff /> : <Mic />}
+            </Button>
+            {/* §14.3: the camera is optional, and says why when it is not offered. */}
+            <Button
+              variant={cameraLive ? 'hero' : 'quiet'}
+              size="icon"
+              aria-label={cameraLive ? 'Turn the camera off' : 'Turn the camera on'}
+              aria-pressed={cameraLive}
+              title={cameraReason ?? (cameraStatus?.state === 'blocked' ? (cameraStatus.error ?? 'Camera blocked') : 'Camera')}
+              className={cameraReason && !cameraLive ? 'opacity-50' : undefined}
+              onClick={toggleCamera}
+            >
+              {cameraLive ? <Video /> : <VideoOff />}
             </Button>
             <Button
               variant="quiet"
