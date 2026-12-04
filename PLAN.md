@@ -2964,3 +2964,48 @@ probe stays idle, which is the behaviour §28.24 needs.
 **Not verified.** Typecheck and build only: no phone joined inside a pre-flight window, and the wording
 of the waiting panel has not been seen. The probe's figure has not been re-measured since `stat` moved,
 so §28.24's loopback numbers are what §13.1 rests on, not a new reading.
+
+## 28.45 A backgrounded phone was told to rejoin, and rejoining did not work (2026-12-04)
+
+The owner left a room running and came back to "the connection is dropped, rejoining will restore
+the connection", again after rejoining, and then "this browser can't play this file's format". Three
+separate faults, each one making the next look unrelated.
+
+**A dead viewer answered the worker's question.** `connect()` added a `message` listener and a
+`controllerchange` listener to `navigator.serviceWorker` and `stop()` never removed them, so every
+viewer in the same page added another pair. The listener that answers the worker's `sw:open` also
+creates the range that fetches the bytes, and the *oldest* listener runs first: after leaving and
+rejoining without a reload, the stopped viewer answered first, asked the host through a closed
+channel, and got nothing. The worker held the stream for its stall timeout and the new element died
+with a network error. That is the "same error again", and only a full page reload cleared it.
+`stop()` now removes both listeners, closes the ranges the worker is still streaming, and the worker
+is answered `start-error` rather than left to time out when the viewer is already stopped.
+
+**An errored element was never reused.** A media element does not read again after any error, and
+these are not verdicts on the file: the worker's stream ends when a backgrounded page takes no
+chunks, a reconnecting connection stops them for longer than any wait, and a throttled page can miss
+the worker's opening question. The element now re-attaches itself at the host's playhead (§12.3)
+after a one-second beat, up to three times, with a healthy stretch in between counting as a fresh
+failure. `Watching` says "Reconnecting the movie…" instead of the media-error panel while that is
+going on, and the panel is cleared when the element plays again. Before this, "rejoining" was the
+only remedy the copy could offer, and it was the remedy that did not work.
+
+**The waits were shorter than a phone's sleep.** The worker errored a range after 15 s without a
+chunk and the host abandoned a non-draining buffer after 5 s. The stall is now 60 s, the worker's
+wait for the page's answer is 30 s, and the host's drain ceiling is 20 s, so a short sleep or a
+network handover is a buffer, not a failure. Longer gaps still reach an error, and the element
+recovery above picks them up.
+
+**Not verified.** Typecheck and build only. No phone was backgrounded here, no network was switched
+mid-session, and no real media error was reproduced with the new recovery; the counts and the
+one-second beat are chosen, not measured. The 8 MiB window a re-attach asks from offset zero before
+it seeks to the host's position is accepted spending, not a measured one.
+
+## 28.46 A stopped viewer stops listening (2026-12-04)
+
+The listener half of §28.45, recorded separately because it is a plain lifetime bug rather than a
+recovery design. `createViewer().connect()` registers `controllerchange` and `message` on
+`navigator.serviceWorker` — objects that outlive the engine — and `stop()` closed the peer, the
+clock and the signal but not those. `stop()` now removes them (and the claim listener finishes on
+either outcome), so one page can host any number of leave/rejoin cycles without an older viewer
+answering for the newest one.

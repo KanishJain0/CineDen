@@ -26,8 +26,13 @@ type SwScope = {
 type OpenMeta = { t: 'start'; start: number; end: number; size: number; mime?: string } | { t: 'start-error'; message: string }
 
 const sw = self as unknown as SwScope
-const OPEN_TIMEOUT_MS = 15_000
-const STALL_TIMEOUT_MS = 15_000
+/**
+ * §28.45: a backgrounded tab's tasks and timers are throttled, and a phone can
+ * sleep for a minute. These waits are the element's, not a verdict on the file,
+ * so they are long enough that a pause does not turn a range into an error.
+ */
+const OPEN_TIMEOUT_MS = 30_000
+const STALL_TIMEOUT_MS = 60_000
 
 sw.addEventListener('install', () => sw.skipWaiting())
 sw.addEventListener('activate', (event) => {
@@ -47,7 +52,10 @@ async function serve(event: any): Promise<Response> {
 
   const channel = new MessageChannel()
   const meta = await new Promise<OpenMeta>((resolve) => {
-    const timer = setTimeout(() => resolve({ t: 'start-error', message: 'the page did not answer in 15s' }), OPEN_TIMEOUT_MS)
+    const timer = setTimeout(
+      () => resolve({ t: 'start-error', message: `the page did not answer in ${OPEN_TIMEOUT_MS / 1000}s` }),
+      OPEN_TIMEOUT_MS,
+    )
     channel.port1.onmessage = (message) => {
       const data = message.data as OpenMeta
       if (data && data.t === 'start') {
@@ -87,7 +95,7 @@ async function serve(event: any): Promise<Response> {
   const armStall = () => {
     clearStall()
     stall = setTimeout(() => {
-      controller?.error(new Error('range stalled for 15s'))
+      controller?.error(new Error(`range stalled for ${STALL_TIMEOUT_MS / 1000}s`))
     }, STALL_TIMEOUT_MS)
   }
   armStall()
