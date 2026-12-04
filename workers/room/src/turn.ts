@@ -37,7 +37,7 @@
  * service serves the credential the account issued, and the twenty minutes are
  * kept by this ledger and by the page, which stops the movie when they end.
  */
-import type { Claim } from './gate'
+import { freeWindow, type Claim } from './gate'
 import { verifyTotp } from './totp'
 
 export type TurnEnv = {
@@ -51,6 +51,8 @@ export type TurnEnv = {
   TURN_UNLOCK_BACKUP?: string
   /** The free-relay ledger (§10.4). */
   GATE?: DurableObjectNamespace
+  /** §28.39: a `wrangler dev` run may shorten the twenty minutes, never lengthen. */
+  FREE_RELAY_MS?: string
 }
 
 export type IceServer = { urls: string; username?: string; credential?: string }
@@ -156,7 +158,7 @@ async function startFor(env: TurnEnv, room: string, ip: string): Promise<Claim |
   try {
     const response = await env.GATE.get(env.GATE.idFromName('relay')).fetch('https://gate/start', {
       method: 'POST',
-      body: JSON.stringify({ op: 'start', room, ip }),
+      body: JSON.stringify({ op: 'start', room, ip, window: freeWindow(env) }),
     })
     if (!response.ok) return null
     const body = (await response.json()) as Claim

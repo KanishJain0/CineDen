@@ -26,6 +26,33 @@
 
 /** §10.4: a free relay session is twenty minutes of movie. */
 export const FREE_RELAY_MS = 20 * 60 * 1000
+
+/**
+ * The window a `wrangler dev` run may shorten, never lengthen (§28.39).
+ *
+ * Twenty minutes is impossible to watch end to end on every change, and the
+ * rule that matters — an ended window is refused, not restarted — is the same
+ * arithmetic two seconds or twenty minutes in. Only a shorter value is
+ * accepted and only the deployment's own operator can set the var, so the
+ * twenty minutes remain the ceiling everywhere the public worker runs.
+ *
+ * Read in the Worker, not here: a Durable Object's `env` in local `wrangler
+ * dev` did not carry the var (§28.39), so the ceiling travels with the request
+ * instead and `span` treats anything out of bounds as the real twenty minutes.
+ */
+export function freeWindow(env: { FREE_RELAY_MS?: string } | undefined): number {
+  const raw = Number((env?.FREE_RELAY_MS ?? '').trim())
+  if (Number.isFinite(raw) && raw >= 1000 && raw <= FREE_RELAY_MS) return Math.floor(raw)
+  return FREE_RELAY_MS
+}
+
+/** The end time's distance from now: a valid shorter span, or the ceiling. */
+function span(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 1000 && value <= FREE_RELAY_MS) {
+    return Math.floor(value)
+  }
+  return FREE_RELAY_MS
+}
 /** Three free sessions per address per day, across every room (§28.36). */
 const IP_PER_DAY = 3
 /** Eight code attempts an hour: a six-digit code is not guessable at that rate. */
@@ -65,7 +92,7 @@ export class RelayGate {
       return Response.json(await this.claim(body.room, ip))
     }
     if (body.op === 'start' && typeof body.room === 'string') {
-      return Response.json(await this.start(body.room, ip))
+      return Response.json(await this.start(body.room, ip, body.window))
     }
     if (body.op === 'attempt') {
       return Response.json(await this.attempt(ip))
@@ -108,7 +135,7 @@ export class RelayGate {
    * the same moment, so a room that never relays never costs the address one of
    * its three sessions either.
    */
-  private async start(room: string, ip: string): Promise<Claim> {
+  private async start(room: string, ip: string, window: unknown): Promise<Claim> {
     const now = Date.now()
     const key = `room:${room}`
     const slot = await this.state.storage.get<Slot>(key)
@@ -124,7 +151,7 @@ export class RelayGate {
     const count = seen && seen.day === day ? seen.count : 0
     if (count >= IP_PER_DAY) return { grant: false, reason: 'ip' }
 
-    const until = now + FREE_RELAY_MS
+    const until = now + span(window)
     await this.state.storage.put(key, { until } satisfies Slot)
     await this.state.storage.put(ipKey, { day, count: count + 1 } satisfies IpDay)
     return { grant: true, until }
