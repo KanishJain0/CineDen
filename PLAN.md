@@ -384,8 +384,10 @@ succeeded candidate pair, and checks the `candidateType` of both ends. A relayed
   the host — the only tab that holds the budget (A3) — and a cap that silently misses traffic is
   worse than a cap that states its scope.
 - **A relay the network needed is free for 20 minutes per room**, and three such sessions per visitor
-  IP per day (§28.36). The room service names the end time, both ends stop at it, and a six-digit code
-  from the owner's authenticator app lifts it and skips the ledger.
+  IP per day (§28.36). The twenty minutes start with the **first relayed byte**, not with the first
+  `/turn`: a voice connection or an idle tab ahead of the movie must not spend the window (§28.37).
+  The room service names the end time, both ends stop at it, and a six-digit code from the owner's
+  authenticator app lifts it and skips the ledger.
 - At 80% of the cap, warn once. At 100%, playback pauses and the reason is shown (§20).
 - The pre-flight check (§13) reports the relay's remaining allowance when relayed, and refuses
   to start a file whose bitrate would exceed it within 30 minutes.
@@ -404,7 +406,9 @@ monthly counter are not built.
 is a twenty-minute window, and the page stops at the end time that answer carried — not at a clock it
 chose itself, so both ends of the pair stop together. The ledger that grants it, the room-scoped
 `/turn`, and the six-digit code live in the room service; `TURN_KEY` is gone, because a key in the
-bundle was never a limit.
+bundle was never a limit. **Corrected 2026-12-04 (§28.37):** the window begins with the first relayed
+byte and an expired cached window is never reused, so a room that only talked, or only waited, still
+has its twenty minutes when the movie starts.
 
 ### 10.5 Service Worker range serving
 
@@ -2678,8 +2682,8 @@ network never spends a byte of the allowance. What was missing was not the attem
 and the words.
 
 **The ledger (`workers/room/src/gate.ts`).** One `RelayGate` Durable Object holds every counter, because
-the per-address number has to span rooms: `room:<CODE>` is a twenty-minute window from its first grant,
-and `ip:<address>` is a count of windows opened that day. Three a day per address, eight code attempts
+the per-address number has to span rooms: `room:<CODE>` is a twenty-minute window from the first
+relayed byte, and `ip:<address>` is a count of windows opened that day (§28.37). Three a day per address, eight code attempts
 an hour. A second ask for the same room inside its window is the same session and gets the same end
 time — the host and the viewer each ask for themselves, and refusing the second would break the
 connection the first one paid for. A ledger that cannot answer refuses, so a broken counter cannot spend
@@ -2699,7 +2703,8 @@ the code buys is a signed `v1.<expires>.<sig>` token for **that room**, good for
 
 **The panel (`Watching.tsx`).** When a connection is first nominated on a relay pair the page says so
 once: the two devices could not find each other directly, the relay is free here for twenty minutes,
-and switching to another Wi-Fi or to mobile data and rejoining plays without it. Three actions — *Use
+and switching to another Wi-Fi or to mobile data and rejoining **might** play without it — the network
+may still need the relay, so the promise is never stronger than that (§28.37). Three actions — *Use
 the relay for 20 minutes*, *I've switched — rejoin*, *I have a code* — and a code box that reports a
 wrong code, a rate limit, or an unreachable service as three different things. At the end time the movie
 stops with the same code box, rather than running into a bill.
@@ -2725,3 +2730,41 @@ relay session was run through the panel, so the stop at twenty minutes is measur
 ledger, not in a browser; the panel's three branches have not been clicked. The owner's unlock secret is
 in `workers/room/.relay-unlock` (gitignored) and in `.dev.vars` for local runs; it must become a Worker
 secret before the deployment can check a code at all.
+
+## 28.37 The window starts with the movie, not with the ask (2026-12-04)
+
+Owner's report, after §28.36: the free twenty minutes were claimed by the first `/turn` in a room, and
+that ask does not mean a movie is being relayed. Two ways it went wrong. A voice connection or a tab
+left open on the waiting screen opened the window, and the movie arrived after it had closed, or with
+minutes to spare. And the page cached that answer: a connection made later reused the expired `until`
+and stopped the movie the moment it started, having never relayed a byte.
+
+**The ledger now separates "allowed" from "started".** `claim` (`GET /turn`) writes nothing for a room
+with no window; it answers `{relay:'free', until: 0}` when the address has sessions left, and the daily
+count is untouched. `POST /turn/start {room}` starts the clock, and is idempotent: the second peer of
+the room gets the first peer's end time rather than a second window, and a room whose window already
+ended is refused, not restarted. `engine/relay.ts` calls it from the tick that finds a **nominated
+pair** carrying traffic over the relay, and asks again every five seconds until it is answered, so a
+start lost while the network was settling is retried rather than assumed. No movie through the relay,
+no window and no session spent.
+
+**Expired answers are not reused.** `iceServers()` drops its cache when the cached answer is a free
+window whose `until` has passed, and asks `/turn` again; the answer is then the refusal the room has
+earned, and the connection after it carries no relay entry at all instead of starting and stopping.
+
+**The stop's reason travels with it.** The relay frame gained `why` (`'bytes' | 'time' | null`), because
+the viewer cannot infer it: the twenty minutes start on the host's relayed connection, so the viewer's
+own `until` is still `0` while the host's has run out. The viewer's `spent` also stopped being sticky,
+so a code entered on the host actually unblocks the viewer (§28.36's lift).
+
+**The words changed too.** The panel now says the network *has* to use the relay, and that switching
+Wi-Fi or mobile data **might** play without it — the relay may still be the only path, and telling
+someone it will play without it sets up a rejoin that does not.
+
+**Measured, against `wrangler dev` on 8788** with the RFC 6238 test secret and a fresh ledger: five rooms
+asked `/turn` and never started → every answer `200 free` with `until: 0`, and no session spent; `start`
+on the first room → an `until`, and its next ask and its second `start` → the **same** `until`; `start`
+on the same room from a different address → the same `until` again (the room's window, not a new one);
+three rooms started from one address → three windows, a fourth → `403 reason:'ip'`, and its `/turn` after
+that → the same `403`. Both packages typecheck clean. Nothing is deployed; the panel has not been
+clicked, and the expiry path is read, not observed.

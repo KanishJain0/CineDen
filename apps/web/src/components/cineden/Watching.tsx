@@ -579,12 +579,12 @@ export function Watching({
                 <div className="max-w-md">
                   <Film className="mx-auto mb-4 size-8 text-muted-foreground" />
                   <p className="text-sm">
-                    This network had to use the relay. The two devices could not find each other directly, so the movie is
+                    This network has to use the relay. The two devices could not find each other directly, so the movie is
                     going through the one path that costs.
                   </p>
                   <p className="mt-2 text-xs text-muted-foreground">
                     It is free here for twenty minutes. Switching this device to another Wi-Fi, or to mobile data, and
-                    rejoining plays without the relay and without a limit.
+                    rejoining might play without the relay and without a limit.
                   </p>
                   {relayPrompt === 'code' ? (
                     <>

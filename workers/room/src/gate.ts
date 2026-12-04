@@ -3,7 +3,10 @@
  *
  * The relay is a backup path that costs the account's 20 GB, so it is handed
  * out in measured slices: one twenty-minute session per room code, and at most
- * three such sessions per visitor IP per day. Without the per-IP part a room
+ * three such sessions per visitor IP per day. A session starts with the first
+ * relayed byte, not with the first `/turn`: a voice connection or a tab left
+ * open on the waiting screen must not run the movie's twenty minutes down
+ * before the movie ever takes the paid path (§28.37). Without the per-IP part a room
  * code is a reroll button — leave, make a new code, get another twenty minutes
  * — and the allowance would go to whoever presses the button most.
  *
@@ -30,7 +33,11 @@ const ATTEMPTS_PER_HOUR = 8
 
 export type Claim = {
   grant: boolean
-  /** When the granted session ends, in epoch milliseconds. */
+  /**
+   * When the granted session ends, in epoch milliseconds. `0` means the room
+   * may use the relay but its twenty minutes have not started: the window
+   * begins with the first relayed byte, not with the first `/turn` (§28.36).
+   */
   until?: number
   /** `room` when this code already had its session, `ip` when this address did. */
   reason?: 'room' | 'ip'
@@ -57,6 +64,9 @@ export class RelayGate {
     if (body.op === 'claim' && typeof body.room === 'string') {
       return Response.json(await this.claim(body.room, ip))
     }
+    if (body.op === 'start' && typeof body.room === 'string') {
+      return Response.json(await this.start(body.room, ip))
+    }
     if (body.op === 'attempt') {
       return Response.json(await this.attempt(ip))
     }
@@ -64,16 +74,47 @@ export class RelayGate {
   }
 
   /**
-   * Grant, extend or refuse. A second tab of the **same** room inside its
-   * twenty minutes is the same session, so it is granted the same end time:
-   * the host and the viewer each ask for themselves, and refusing the second
-   * would break the very connection the first one paid for.
+   * May this room use the relay, and until when?
+   *
+   * A room with a live window gets it again — the host and the viewer each ask
+   * for themselves, and refusing the second would break the connection the
+   * first one paid for. A room with no window and an address under its daily
+   * count is told `until: 0`: allowed, **not started**. Nothing is written yet,
+   * because a voice connection or a tab left open on the waiting screen must
+   * not spend the twenty minutes before a movie ever goes through the relay.
    */
   private async claim(room: string, ip: string): Promise<Claim> {
     const now = Date.now()
     const key = `room:${room}`
     const slot = await this.state.storage.get<Slot>(key)
     if (slot) {
+      return now < slot.until ? { grant: true, until: slot.until } : { grant: false, reason: 'room' }
+    }
+
+    const day = new Date(now).toISOString().slice(0, 10)
+    const seen = await this.state.storage.get<IpDay>(`ip:${ip}`)
+    const count = seen && seen.day === day ? seen.count : 0
+    if (count >= IP_PER_DAY) return { grant: false, reason: 'ip' }
+
+    return { grant: true, until: 0 }
+  }
+
+  /**
+   * The movie is on the relay, so the twenty minutes start here.
+   *
+   * Called once per connection that actually carries traffic over the relay,
+   * and idempotent: the second peer of the same room gets the first peer's end
+   * time instead of starting a second window. The daily count is incremented at
+   * the same moment, so a room that never relays never costs the address one of
+   * its three sessions either.
+   */
+  private async start(room: string, ip: string): Promise<Claim> {
+    const now = Date.now()
+    const key = `room:${room}`
+    const slot = await this.state.storage.get<Slot>(key)
+    if (slot) {
+      // A window that already ended is spent, not restarted: the room's one
+      // free session was used, whatever the caller thinks it is asking for.
       return now < slot.until ? { grant: true, until: slot.until } : { grant: false, reason: 'room' }
     }
 

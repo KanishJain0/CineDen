@@ -148,10 +148,19 @@ export function createHost(
       intentionalPause = true
       video.pause()
     }
-    const key = `${relay.mode}|${relay.spent}`
+    // §28.37: the reason travels with the stop, so a viewer never has to guess
+    // whether the byte cap or the free window's end paused the movie.
+    const key = `${relay.mode}|${relay.spent}|${relay.why}`
     if (key !== relaySent) {
       relaySent = key
-      broadcast({ t: 'relay', mode: relay.mode, spent: relay.spent, bytes: relay.bytes, limit: relay.limit })
+      broadcast({
+        t: 'relay',
+        mode: relay.mode,
+        spent: relay.spent,
+        bytes: relay.bytes,
+        limit: relay.limit,
+        why: relay.why,
+      })
     }
   })
 
@@ -507,7 +516,14 @@ export function createHost(
       // A late viewer needs the transport state before the next heartbeat.
       sendCtrl(peer, { t: video.paused ? 'pause' : 'play', position: video.currentTime, sentAt: localNow() })
       if (status.relay.mode !== 'unknown') {
-        sendCtrl(peer, { t: 'relay', mode: status.relay.mode, spent: status.relay.spent, bytes: status.relay.bytes, limit: status.relay.limit })
+        sendCtrl(peer, {
+          t: 'relay',
+          mode: status.relay.mode,
+          spent: status.relay.spent,
+          bytes: status.relay.bytes,
+          limit: status.relay.limit,
+          why: status.relay.why,
+        })
       }
       startSync()
     }

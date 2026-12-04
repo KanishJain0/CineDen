@@ -96,6 +96,47 @@ export async function unlockRelay(code: string): Promise<'ok' | 'wrong' | 'limit
   }
 }
 
+/**
+ * §28.37: the relay is carrying this connection, so the room's twenty minutes
+ * start now. Called by the relay budget on every tick until the room service
+ * answers with an end time, so a request that failed while the network was
+ * still settling is simply asked again.
+ */
+export async function startRelayClock(): Promise<void> {
+  const room = currentRoom
+  if (!room) return
+  try {
+    const response = await fetch(`${roomServiceOrigin()}/turn/start`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ room }),
+    })
+    if (response.status === 204) return
+    const body = (await response.json().catch(() => null)) as {
+      relay?: unknown
+      reason?: unknown
+      until?: unknown
+    } | null
+    if (response.ok && body?.relay === 'free') {
+      const until = Number(body.until)
+      if (Number.isFinite(until) && until > 0) {
+        access = { kind: 'free', until }
+        trace('ice: relay clock started')
+        return
+      }
+    }
+    if (response.status === 403) {
+      const reason = body?.reason === 'ip' || body?.reason === 'gate' ? body.reason : 'room'
+      access = { kind: 'refused', reason }
+      trace(`ice: relay clock refused (${reason})`)
+      return
+    }
+    trace(`ice: relay clock ${response.status}`)
+  } catch (error) {
+    trace(`ice: relay clock unavailable (${error instanceof Error ? error.message : 'unknown'})`)
+  }
+}
+
 /** §22.4's forced-relay run sets this before the room mounts. */
 function transportPolicy(): RTCIceTransportPolicy {
   return (window as unknown as { __cinedenForceRelay?: unknown }).__cinedenForceRelay ? 'relay' : 'all'
@@ -107,7 +148,13 @@ export async function peerConfiguration(): Promise<RTCConfiguration> {
 }
 
 async function iceServers(): Promise<IceServers> {
-  if (cached) return cached
+  // A window that ended while this page held the answer is not an answer. A
+  // reused expiry would make the next connection stop the movie the moment it
+  // started; asking again is what tells the page the room has spent its
+  // session, and what turns the relay off for the connection after it.
+  if (cached && !(access.kind === 'free' && access.until > 0 && Date.now() >= access.until)) return cached
+  if (access.kind === 'free' && access.until > 0) trace('ice: free relay window ended, asking again')
+  cached = null
   const room = currentRoom
   // No room yet: there is nothing a relay session could be counted against.
   if (!room) {

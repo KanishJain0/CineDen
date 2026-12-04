@@ -1,6 +1,6 @@
 import { PROTOCOL_VERSION, ROOM_CODE_PATTERN, ROOM_PATH } from '@cineden/protocol'
 import type { Env } from './room'
-import { json, relayFor, unlockWith } from './turn'
+import { json, relayFor, startClock, unlockWith } from './turn'
 
 export { Room } from './room'
 export { RelayGate } from './gate'
@@ -17,6 +17,26 @@ export default {
 
     if (url.pathname === '/health') {
       return Response.json({ ok: true, protocol: PROTOCOL_VERSION })
+    }
+
+    // §28.37: the relayed traffic exists now, so the room's twenty minutes
+    // start with it. The page sends this once a nominated pair is on the relay;
+    // a room that never relays is never charged a session for trying.
+    if (url.pathname === '/turn/start') {
+      if (request.method === 'OPTIONS') return preflight()
+      if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
+      const text = await request.text()
+      if (text.length > 512) return json({ error: 'bad request' }, 400)
+      let body: Record<string, unknown> = {}
+      try {
+        const parsed: unknown = JSON.parse(text)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as Record<string, unknown>
+      } catch {
+        return json({ error: 'bad request' }, 400)
+      }
+      const room = roomCode(typeof body.room === 'string' ? body.room : null)
+      if (!room) return json({ error: 'not a room code' }, 400)
+      return startClock(env, room, clientIp(request))
     }
 
     // §10.4/§28.36: the relay's credentials, per room and measured. The room

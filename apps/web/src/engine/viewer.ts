@@ -513,15 +513,17 @@ export function createViewer(
           applyPause()
         } else if (message.t === 'relay') {
           // §10.3/§10.4: the host's count, not a second one kept here. The
-          // allowance and the end time are this tab's own (§28.36): both asked
-          // `/turn` for themselves, so both know when the free session ends.
+          // stop is the host's decision too, and so is its reason (§28.37): a
+          // viewer cannot infer "time" from its own clock, because the twenty
+          // minutes start on the host's relayed connection, not here.
           status.relay = {
             ...status.relay,
             mode: message.mode,
             bytes: message.bytes,
             limit: message.limit,
-            spent: message.spent || status.relay.spent,
-            why: status.relay.why ?? (message.spent ? (status.relay.until > 0 ? 'time' : 'bytes') : null),
+            // Not sticky: a code lifts the stop, and the host says so.
+            spent: message.spent,
+            why: message.spent ? (message.why ?? 'bytes') : null,
           }
           if (message.spent) video.pause()
           publish()
