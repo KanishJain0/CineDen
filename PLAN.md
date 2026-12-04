@@ -599,7 +599,9 @@ Run before playback starts, every time.
    - < 1.0× → "Needs about X Mbps; this connection gives Y. It will keep buffering." with the
      option to start anyway (the host's choice) or cancel.
 6. When relayed, compare against the remaining relay allowance (§10.4) instead, and warn past
-   30 minutes of playback beyond it.
+30 minutes of playback beyond it.
+- The camera (§14.3) is outside the count too: 1.8 Mbps per viewer, up to ~1.6 GB/h at capacity
+  (§28.41).
 7. Report the split in plain numbers while the camera is on:
    `movie 14 Mbps · camera 2 Mbps · 4 Mbps headroom`.
 
@@ -653,9 +655,15 @@ the mic button. The microphone is not opened until the first hold, and a window 
 releases it. Measured on one machine with Chrome's fake capture device (§28.20), with a full room's
 three connections — host↔guest and guest↔guest — since §14.1's "per pair" is three pairs at capacity.
 **Not built:**
-the open-mic toggle, input device selection, the §14.2 mixing (separate voice volume, ducking,
-per-person mute), and camera (§14.3). These voice connections are not counted toward §10.4's relay
-cap; that cap's scope is stated there (§28.23).
+the open-mic toggle, input device selection, and the §14.2 mixing (separate voice volume, ducking,
+per-person mute). These voice connections are not counted toward §10.4's relay cap; that cap's scope
+is stated there (§28.23).
+
+**Built (2026-12-04): the camera (§14.3).** `engine/camera.ts` gives every pair a second, video-only
+connection, tagged `cam`, capped at 1.8 Mbps, at 1280×720 or 640×360 depending on measured headroom,
+off until asked for. The tile is a draggable picture-in-picture (§28.41). **Not built:** camera device
+selection (the browser's default is used), a self-view, and counting camera bytes toward §10.4's cap
+— which that cap's note now says out loud.
 
 ### 14.2 Mixing
 
@@ -1048,7 +1056,10 @@ observed (§28.39), and the companion's optional monthly counter is the only unb
 optional.
 
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
-installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass.
+installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass. *Built
+before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), keyboard shortcuts (§17.5),
+the camera (§14.3, §28.41) and most of §20's error states. *Left:* the installer, the update check,
+wake lock, the accessibility pass, §14.2's mixing, and every one of these seen on a real connection.
 
 ---
 
@@ -2836,3 +2847,48 @@ that does not exist; it now names the switch the code actually reads.
 **What was not verified.** Still no browser and no movie through the relay: the panel is unclicked, the
 stop at the end of the window has been seen only as a server refusal, and the page's own reaction to
 `until` is read. §22.2's forced-relay run is what closes both.
+
+## 28.40 The direct pass is two legs, not four (2026-12-04)
+
+The record sheet asked for A1, A1′, A2 and A2′: a phone→PC direction and a PC→phone direction on each
+of two networks. Two of those could never run. The movie only travels host→viewer — §6's companion
+serves the file and a viewer has no file of its own — and v1's companion is a Windows binary
+(§26.3), so a phone has nothing to serve from. "Phone → PC" was never a leg; it was a direction
+this product does not have.
+
+The sheet now lists **L-Internet** and **L-LAN**, both PC host → phone viewer, on mobile data and on
+one Wi-Fi, with the same readings per leg (including both throughput directions on the pair), and
+with §22.2's forced-relay run kept as Run B. §22.2's network list is unchanged, so the pass still
+covers the shapes it names; what it loses is a leg that would have measured a phone's uplink serving
+a movie, which no version of this product does. Nothing was measured for this note: it is a
+correction to the sheet, not a result.
+
+## 28.41 The camera exists, on its own connection (2026-12-04)
+
+M3's optional camera (§14.3) is built. `engine/camera.ts` opens one `RTCPeerConnection` per pair,
+tagged `cam` on the room socket so neither the movie's handshake nor the voice one is disturbed,
+and creates the video transceiver **before** the offer, so turning the camera on later is one
+`replaceTrack` and no second negotiation. Every sender is capped at **1.8 Mbps**; the constraints
+are §14.3's two sizes, 1280×720 at 15 fps when the measured connection has room and 640×360 when it
+does not; the camera is off until the button is pressed, and a tab that never turns it on still
+holds the transceiver and sends nothing.
+
+The tile is `components/cineden/CameraTile.tsx`: a small picture-in-picture, bottom-right and
+lifted by its index so two do not overlap, draggable within the stage and clamped to it, and its
+pointer events stop at the tile so a drag never plays or pauses the movie …
+
+§13.3's reservation is now real: `judge` takes `camera`, takes **2.0 Mbps** out of the headroom, and
+`preflightLine` names `camera 2 Mbps` in the split. The toggle refuses with its reason when the
+verdict is `slow` or `relay-short`, or when the measured connection is under 1.3× what the movie
+needs — and turning it on re-runs the pre-flight on the host and shows the new split (§14.3).
+
+**What was not verified.** No camera has been opened: this is typechecked and built, not seen. The
+tile's drag, the two sizes, the cap, the gate's wording, and a real call between two machines are
+all unmeasured. Nothing here was tested against a movie in flight either, so the claim that a
+camera does not disturb playback is a design property, not an observation.
+
+**Accounting, stated plainly.** Camera bytes cross the relay when the pair is relayed, and §10.4's
+counter watches the movie connection only — the same scope that already excludes voice (§28.23). At
+1.8 Mbps a camera adds roughly 0.8 GB an hour per viewer outside the 6 GB session cap, up to about
+1.6 GB/h at capacity. Metered's 20 GB is still the real ceiling; this is a gap in the budget, not a
+claim that it is covered, and it is written down rather than fixed quietly.
