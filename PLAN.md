@@ -1041,8 +1041,11 @@ built and measured with a forced-relay movie run (§28.22), so a relayed session
 itself at 6 GB instead of running up a 20 GB/month bill. §13's pre-flight is built too (§28.24): the
 host measures the channel before anything plays, reports the split in plain numbers, refuses a file
 that would spend a relayed session's allowance inside 30 minutes, and lets the host start anyway past
-a "will keep stopping" verdict. *Left:* the companion's optional monthly counter and §22.2's pass over
-a real network — the pre-flight has not seen a link whose capacity is actually tested by a movie.
+a "will keep stopping" verdict. *Left:* §22.2's pass over a real network — the direct legs and a forced-relay run — because the
+pre-flight has not seen a link whose capacity is actually tested by a movie, and the relay's panel has
+not been clicked. The relay itself is now deployed and measured (§28.38), the end of its free window is
+observed (§28.39), and the companion's optional monthly counter is the only unbuilt item, still
+optional.
 
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass.
@@ -1109,7 +1112,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
-| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees |
+| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees. Republished again on 2026-12-04 (§28.39) from a bundle carrying §28.37's `/turn/start` and the panel's new wording, so the phone that joins for the §22.2 pass loads the same code the PC runs |
 | Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN`. Redeployed on 2026-12-04 (version `881e4093`) with §28.36/§28.37's relay: `TURN_UNLOCK` is a Worker secret, `TURN_KEY` is not deployed, and `/turn`, `/turn/start` and `/unlock` answer on that origin exactly as they do locally (§28.38) |
 | wrangler | present | 4.169.0 as a root dev dependency, with `@cloudflare/workers-types` for the worker's typecheck. Runs the room service locally (`npm run room`, workerd on `127.0.0.1:8787`). Never shipped and never in the site's bundle |
 | Cloudflare account | free plan, **in use** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The account holds one Worker and its `Room` namespace (`cineden-room`, §28.19), created after `wrangler login` on 2026-11-28 and nothing else. That login is still the only setup step that needs a person; it is done, and deployments from here run unattended under the stored auth |
@@ -2797,3 +2800,39 @@ window is spent when it is started, and the daily count clears with the UTC day.
 unclicked), no movie has gone through the relay on this deployment, and nothing here observes the
 stop at twenty minutes — that remains §22.2's forced-relay run. The account's public relay password is
 still handed to any valid room code (§28.36), so the ledger is a rule, not a wall.
+
+## 28.39 The end of the window, observed (2026-12-04)
+
+The twenty minutes were the one rule nobody had watched end: §28.37's refusal path was read, not run,
+because a window cannot be waited out on every change. The fix is a testing seam, and it is one
+variable wide. `FREE_RELAY_MS` may shorten the window for a local run; nothing may lengthen it, the
+value is read in the Worker (not in the Durable Object, whose `env` did not carry it in `wrangler dev`
+— the first attempt still measured 1200 s), and the object clamps whatever arrives: anything outside
+1000 ms–20 min becomes the real twenty minutes. A caller cannot pick a window at all; the field is
+built by the Worker from its own binding.
+
+**Measured, against `wrangler dev` on 8788 with a fresh ledger:** with no override the window was
+**1200 s**; with `--var FREE_RELAY_MS:4000` it was **4 s**; a second `start` in the same room returned
+the **same** timestamp; a request that asked for `window: 86400000` got the Worker's 4 s, not its own;
+five seconds later `/turn` and `/turn/start` both answered **403 `reason:'room'`**, so an ended window
+is refused and never restarted; a different room in the same ledger still answered `free` with
+`until: 0`. Both worker packages typecheck clean.
+
+**Also measured against the deployment:** `scripts/evidence/08-room-service.mjs` ran **25/25** against
+`https://cineden-room.cineden.workers.dev` after the gate routes landed, so the relay's front door did
+not disturb capacity, presence, chat, signalling or the seat rules. The site preview was republished
+on 2026-12-04 (deploy `fc5096aa`) from a build whose chunks carry `/turn/start` and §28.37's panel copy
+— checked by fetching the page's own `viewer` and `index` chunks and finding those strings — and
+`/join/ABCD` still answers `200` through the SPA fallback. That is the build a phone loads for the
+next run.
+
+**How the forced-relay leg is forced.** §22.4's switch already existed — `window.__cinedenForceRelay`,
+read once when a connection is configured — so Run B needs no browser flag and no firewall rule: the
+host sets it in its own console before the room mounts, and the phone joins normally. §10.3 calls a
+pair relayed when either candidate is a relay, and a host forced to `relay` offers only relay
+candidates, so one side is enough. The first draft of the record sheet named a Chrome flag for this
+that does not exist; it now names the switch the code actually reads.
+
+**What was not verified.** Still no browser and no movie through the relay: the panel is unclicked, the
+stop at the end of the window has been seen only as a server refusal, and the page's own reaction to
+`until` is read. §22.2's forced-relay run is what closes both.
