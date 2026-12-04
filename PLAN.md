@@ -2909,3 +2909,33 @@ in the fragment and still never sent to a server. `gofmt` and `go vet` are clean
 **Not verified.** No page was loaded from the new line — the change is one `Printf` and the URL shape
 is the one `pair.ts` already parses, but it has not been clicked. The record sheet now starts the
 companion before the room and opens the printed link, rather than the bare address.
+
+## 28.43 The phone's black frame, and a false "unsupported format" (2026-12-04)
+
+The first phone leg produced two different failures, and neither was the relay: the header said
+Relayed and the window stopped on time. Both are in the viewer (§10.5, §12.6).
+
+**Black picture at 0:00 while the host played.** The host sends `play` the instant a viewer's
+control channel opens, but holds `stat` — the file's size and type, and so the only reason the
+element ever gets a source — until its pre-flight is finished (§13.1). A viewer joining inside that
+gap was told to play a movie it had not been given: `applyPlay` set `started`, called `play()` on an
+element with no source, swallowed the rejection, and every later heartbeat returns early once
+`started` is set. The phone sat black at 0:00 for as long as the room existed, which is what the run
+shows, and only leaving the room ever cleared it — hence "rejoining made it work".
+
+**"This browser can't play this file's format."** Not the codec. The test file is H.264 High/4.0,
+yuv420p, AAC-LC, which every Android Chrome plays. The movie is only readable through the Service
+Worker (§10.5), and when that worker is not yet controlling the page the element's request goes to
+the site instead, which answers `/media/…` with **404 and an empty body** — checked against the
+deployed preview, not inferred. Chromium reports a 4xx media resource as
+`MEDIA_ERR_SRC_NOT_SUPPORTED`, so §20.2's copy blamed the file.
+
+Both are closed in `viewer.ts`: a `play` or `seek` that arrives before the source exists is held and
+applied once it does; the element gets no `src` at all until `navigator.serviceWorker.controller` is
+set, with the wait named in the status line instead of a blank frame; a `controllerchange` listener
+attaches the source if the claim lands later; and the wait for control went from 3 s to 10 s, because
+the first visit to a page installs and claims while the page is still starting. Typecheck and build
+pass.
+
+**Not verified on a phone.** The failure needs the owner's device to reproduce; what was checked here
+is the 404 on the deployed origin, the codec of the test file, and the compile.
