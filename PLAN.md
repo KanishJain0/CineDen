@@ -2892,3 +2892,20 @@ counter watches the movie connection only — the same scope that already exclud
 1.8 Mbps a camera adds roughly 0.8 GB an hour per viewer outside the 6 GB session cap, up to about
 1.6 GB/h at capacity. Metered's 20 GB is still the real ceiling; this is a gap in the budget, not a
 claim that it is covered, and it is written down rather than fixed quietly.
+
+## 28.42 The companion prints the page a host needs (2026-12-04)
+
+The first real run stopped at its first button. Creating a room on the PC said the companion app was
+not running, and it was running: the page finds the companion through the `#pair=` fragment (§6.4),
+and the companion printed only `spike 1` and `spike 2` links. A host following its console had no
+product link at all; the fragment had to be lifted out of a spike URL by hand, which was never
+written down anywhere a person reads. The page was right and the app was unhelpful.
+
+The companion now prints `open : <site>/#<fragment>` first, once per `-site`, so the page that reads
+the pairing is the page it points at. Nothing else changed: the same token, ranges and hashes, still
+in the fragment and still never sent to a server. `gofmt` and `go vet` are clean and
+`companion/bin/cineden-companion.exe` is rebuilt from this source.
+
+**Not verified.** No page was loaded from the new line — the change is one `Printf` and the URL shape
+is the one `pair.ts` already parses, but it has not been clicked. The record sheet now starts the
+companion before the room and opens the printed link, rather than the bare address.
