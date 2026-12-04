@@ -146,6 +146,15 @@ export function createViewer(
   let bufferTimer: number | null = null
   /** The host's last reported transport state; `null` until it says anything. */
   let hostPlaying: boolean | null = null
+  /**
+   * A transport event that arrived before the movie did. The host sends `play`
+   * as soon as the control channel opens, but holds `stat` until its pre-flight
+   * is finished (§13.1), so a viewer joining inside that gap is told to play a
+   * movie it has not been given: a black frame at 0:00 that nothing later
+   * undoes, because every heartbeat assumes playback already began. Held here
+   * and applied when the element finally has a source.
+   */
+  let held: Extract<CtrlMessage, { t: 'play' | 'seek' }> | null = null
   const active = new Map<number, ActiveRange>()
   /** This tab's seat in the room; the host addresses its offer to exactly this. */
   const peerId = seatId()
@@ -182,6 +191,27 @@ export function createViewer(
   const clock = createClockSync(sendCtrl)
   /** A rate nudge in flight: when it started and the gap it had to close. */
   let nudge: { startedAt: number; drift: number } | null = null
+
+  /**
+   * PLANS §10.5: the movie is only readable through the Service Worker. A
+   * request that reaches the site instead is an empty 404 (verified on the
+   * deployed preview), which Chromium reports as an unsupported format — the
+   * wrong diagnosis, so the element gets no source until this page is
+   * controlled, and the wait is visible in the status line (§28.43).
+   */
+  function attachSource() {
+    if (video.src || stopped) return
+    if (!navigator.serviceWorker.controller) {
+      status.state = 'the service worker is not controlling this page yet'
+      return
+    }
+    video.src = mediaUrl(`spike-${Date.now()}`)
+    status.state = 'reading the movie'
+    const pending = held
+    held = null
+    if (pending?.t === 'play') applyPlay(pending.position, pending.sentAt)
+    else if (pending?.t === 'seek') applySeek(pending.position, pending.sentAt)
+  }
 
   function closeRange(range: ActiveRange, error?: string) {
     if (error) range.port.postMessage({ t: 'error', message: error })
@@ -501,13 +531,18 @@ export function createViewer(
         if (message.t === 'stat') {
           status.size = message.size
           status.mime = message.mime
-          if (!video.src) video.src = mediaUrl(`spike-${Date.now()}`)
+          attachSource()
           publish()
         } else if (message.t === 'sync') {
           applySync(message)
         } else if (message.t === 'clockRes') {
           clock.accept(message)
         } else if (message.t === 'play') {
+          if (!video.src) {
+            held = message
+            publish()
+            return
+          }
           applyPlay(message.position, message.sentAt)
         } else if (message.t === 'pause') {
           applyPause()
@@ -528,6 +563,10 @@ export function createViewer(
           if (message.spent) video.pause()
           publish()
         } else if (message.t === 'seek') {
+          if (!video.src) {
+            held = message
+            return
+          }
           applySeek(message.position, message.sentAt)
         } else if (message.t === 'rangeEnd') {
           const range = active.get(message.id)
@@ -606,8 +645,10 @@ export function createViewer(
     const registration = await navigator.serviceWorker.register(SW_URL, { type: 'module', scope: '/' })
     await navigator.serviceWorker.ready
     if (!navigator.serviceWorker.controller) {
+      // Generous, because the first visit installs and claims while the page is
+      // still starting, and a source attached before the claim goes to the site.
       await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(resolve, 3000)
+        const timer = window.setTimeout(resolve, 10_000)
         navigator.serviceWorker.addEventListener(
           'controllerchange',
           () => {
@@ -622,6 +663,15 @@ export function createViewer(
       ? `service worker ready (${registration.scope})`
       : 'service worker registered but not controlling; reload this tab'
     publish()
+
+    // A claim that lands after the wait still has to be used: the movie may
+    // already have arrived from the host while there was no source to put it in.
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!navigator.serviceWorker.controller) return
+      status.state = `service worker ready (${registration.scope})`
+      if (status.size) attachSource()
+      publish()
+    })
 
     navigator.serviceWorker.addEventListener('message', (event: MessageEvent<{ type?: string }>) => {
       if (event.data?.type !== 'sw:open') return
