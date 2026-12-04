@@ -116,14 +116,15 @@ export function createHost(
   let stat: CompanionStat | null = null
   /**
    * §13.1's probe shares the `bulk` channel with the movie, and a viewer that
-   * has been told the file's size starts filling that channel at once — 8 MiB
-   * windows queued ahead of the probe, so the probe measures that backlog's
-   * drain, not the connection. So `stat` is held until the pre-flight is done:
-   * there is nothing to fetch before it, and the measurement gets an idle
-   * channel. `startPlayback` releases it too, for a host that resumed a room
-   * without a pre-flight.
+   * has been told to fetch fills that channel at once — 8 MiB windows queued
+   * ahead of the probe, so the probe measures that backlog's drain, not the
+   * connection (§28.24). The size and the type are not the bytes: `stat` goes
+   * out as soon as the companion answers, so a viewer joining during the
+   * pre-flight knows the movie it is waiting for, while `go` holds the bytes
+   * behind the measurement. `startPlayback` releases them too, for a host that
+   * resumed a room without a pre-flight.
    */
-  let statReleased = false
+  let bytesReleased = false
   let stopping = false
   /** Set when the host itself asked to pause, so a hidden-tab pause stays distinguishable. */
   let intentionalPause = false
@@ -310,11 +311,17 @@ export function createHost(
     })
   }
 
-  /** Hands every peer the file's size once, before anything can ask for bytes. */
-  function releaseStat() {
-    if (statReleased || !stat) return
-    statReleased = true
-    for (const peer of peers.values()) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
+  /**
+   * §13.1/§28.44: the movie's bytes may be fetched now. The metadata already
+   * went out; this only lifts the wait for the bytes, which is why a refusal
+   * never sends it.
+   */
+  function releaseBytes() {
+    if (bytesReleased || !stat) return
+    bytesReleased = true
+    for (const peer of peers.values()) {
+      sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime, go: true })
+    }
   }
 
   async function sendBulk(peer: Peer, id: number, payload: Uint8Array) {
@@ -512,7 +519,11 @@ export function createHost(
       status.state = peers.size === 1 ? '1 viewer connected' : `${peers.size} viewers connected`
       publish()
       sendCtrl(peer, { t: 'hello', protocol: PROTOCOL_VERSION, role: 'host' })
-      if (statReleased && stat) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
+      // The metadata is already out to the peers that were here; this viewer
+      // needs it too. The bytes come with it only once the pre-flight is done.
+      if (stat) {
+        sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime, ...(bytesReleased ? { go: true } : {}) })
+      }
       // A late viewer needs the transport state before the next heartbeat.
       sendCtrl(peer, { t: video.paused ? 'pause' : 'play', position: video.currentTime, sentAt: localNow() })
       if (status.relay.mode !== 'unknown') {
@@ -620,6 +631,10 @@ export function createHost(
       const res = await fetch(`${base}/stat`, { cache: 'no-store' })
       if (!res.ok) throw new Error(`companion /stat answered HTTP ${res.status}`)
       stat = (await res.json()) as CompanionStat
+      // §13.1/§28.44: the size and the type go out at once, so a viewer that
+      // joins during the pre-flight knows what it is waiting for. Only the
+      // bytes wait for the measurement.
+      for (const peer of peers.values()) sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime })
       video.src = `${base}/file`
       // The host is the playback authority (RULES A3), but the room has not
       // started yet: the lobby owns that decision, so nothing plays here.
@@ -655,14 +670,14 @@ export function createHost(
       trace(`preflight: ${result.verdict} ${mbps.toFixed(2)} Mbps for ${bitrate.toFixed(2)} Mbps × ${result.viewers}`)
       ;(window as unknown as { __cinedenPreflight?: Preflight }).__cinedenPreflight = result
       // Measured, so the viewers may have the movie — unless §13.6 refused it.
-      // Releasing `stat` on a refusal would have every viewer prefetch 8 MiB of
-      // a movie that is never going to start, through the relay that is the
+      // Releasing the bytes on a refusal would have every viewer prefetch 8 MiB
+      // of a movie that is never going to start, through the relay that is the
       // reason for the refusal.
-      if (result.verdict !== 'relay-short') releaseStat()
+      if (result.verdict !== 'relay-short') releaseBytes()
       return result
     },
     async startPlayback(at = 0) {
-      releaseStat()
+      releaseBytes()
       // Muting is the player's business, not the engine's: the host hears the
       // movie, and the viewer starts muted only because autoplay requires it.
       waitingForBuffering = false

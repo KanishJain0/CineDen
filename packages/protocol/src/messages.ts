@@ -12,7 +12,13 @@
 export type CtrlMessage =
   /** `name` lets the host name the viewer it is waiting for (PLAN §12.5). */
   | { t: 'hello'; protocol: number; role: 'host' | 'viewer'; name?: string }
-  | { t: 'stat'; size: number; mime: string }
+  // The file's size and type, sent as soon as the companion answers, so a
+  // viewer joining during the host's pre-flight knows the movie it waits for
+  // (§28.44). `go` is only set once that measurement is done: the bytes stay
+  // behind it, because a viewer fetching them would fill the same `bulk`
+  // channel the probe is measuring (§13.1, §28.24). Additive: PROTOCOL_VERSION
+  // does not move, and a viewer that does not know `go` simply never fetches.
+  | { t: 'stat'; size: number; mime: string; go?: boolean }
   | { t: 'rangeReq'; id: number; start: number; end: number }
   | { t: 'rangeCancel'; id: number }
   | { t: 'rangeEnd'; id: number; ok: boolean }

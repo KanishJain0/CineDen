@@ -24,7 +24,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Seat, Wordmark } from './Shell'
 import { LeaveButton } from './LeaveButton'
 import { CameraTile } from './CameraTile'
-import { formatTime } from '@/lib/format'
+import { formatSize, formatTime } from '@/lib/format'
 import { pairing } from '@/lib/pairing'
 import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
@@ -479,6 +479,13 @@ export function Watching({
   // The pre-flight panels own the stage while they are up: a "waiting for" box
   // behind them would say the movie is about to start when it is not.
   const waitOver = check === 'running' || check === 'slow' || check === 'refused'
+  /**
+   * §28.44: a viewer that joins during the host's pre-flight has the movie's
+   * size and type but not its bytes, and a bare 0:00 at that point reads as a
+   * broken player. The wait says what it is for, and leaves as soon as the
+   * bytes are released.
+   */
+  const viewerPreparing = !isHost && Boolean(viewerStatus?.size) && !viewerStatus?.fileReady
   const waitingLine = blocked
     ? null
     : isHost && hostStatus?.waitingFor
@@ -487,7 +494,9 @@ export function Watching({
         ? relay?.allowance === 'refused'
           ? RELAY_SPENT
           : 'Waiting for the connection.'
-        : null
+        : viewerPreparing
+          ? `Waiting for the host's connection check. The movie is ${formatSize(viewerStatus?.size ?? 0)}.`
+          : null
 
   return (
     <div className="cinema-theme flex h-dvh flex-col bg-background text-foreground">

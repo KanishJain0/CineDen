@@ -12,6 +12,8 @@ export type ViewerStatus = {
   state: string
   size: number
   mime: string
+  /** §13.1/§28.44: the host's pre-flight is done, so the bytes may be fetched. */
+  fileReady: boolean
   ranges: number
   bytesReceived: number
   driftMaxMs: number
@@ -111,6 +113,7 @@ export function createViewer(
     state: 'starting',
     size: 0,
     mime: '',
+    fileReady: false,
     ranges: 0,
     bytesReceived: 0,
     driftMaxMs: 0,
@@ -147,12 +150,13 @@ export function createViewer(
   /** The host's last reported transport state; `null` until it says anything. */
   let hostPlaying: boolean | null = null
   /**
-   * A transport event that arrived before the movie did. The host sends `play`
-   * as soon as the control channel opens, but holds `stat` until its pre-flight
-   * is finished (§13.1), so a viewer joining inside that gap is told to play a
-   * movie it has not been given: a black frame at 0:00 that nothing later
-   * undoes, because every heartbeat assumes playback already began. Held here
-   * and applied when the element finally has a source.
+   * A transport event that arrived before the movie could be fetched. The host
+   * sends both the `play` event and the file's size and type as soon as the
+   * control channel opens (§28.44), but holds the bytes until its pre-flight
+   * is finished (§13.1), so a viewer joining inside that gap would be told to
+   * play a movie it has not been given: a black frame at 0:00 that nothing
+   * later undoes, because every heartbeat assumes playback already began.
+   * Held here and applied when the element finally has a source.
    */
   let held: Extract<CtrlMessage, { t: 'play' | 'seek' }> | null = null
   const active = new Map<number, ActiveRange>()
@@ -531,7 +535,13 @@ export function createViewer(
         if (message.t === 'stat') {
           status.size = message.size
           status.mime = message.mime
-          attachSource()
+          status.fileReady = message.go === true
+          // §13.1/§28.44: the metadata alone is not a source. The host sends
+          // it during its pre-flight so this screen can say what it is waiting
+          // for, and the bytes are only fetched once `go` says the
+          // measurement is done.
+          if (status.fileReady) attachSource()
+          else status.state = "waiting for the host's connection check"
           publish()
         } else if (message.t === 'sync') {
           applySync(message)
@@ -669,7 +679,7 @@ export function createViewer(
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!navigator.serviceWorker.controller) return
       status.state = `service worker ready (${registration.scope})`
-      if (status.size) attachSource()
+      if (status.fileReady) attachSource()
       publish()
     })
 
