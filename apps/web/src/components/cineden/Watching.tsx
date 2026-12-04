@@ -438,8 +438,13 @@ export function Watching({
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
   const relayStopped = relay?.spent ? (relay.why === 'time' ? RELAY_TIME : RELAY_CAP) : null
+  /**
+   * §28.45: the element stopped reading and the viewer is putting it back
+   * together, so the media error under it is not the last word yet.
+   */
+  const viewerRecovering = !isHost && viewerStatus?.recovering === true
   const blocked =
-    error ??
+    (viewerRecovering ? null : error) ??
     relayStopped ??
     (hostUnreachable ? "The companion app isn't running. Open it, then try again." : null)
 
@@ -490,11 +495,13 @@ export function Watching({
     ? null
     : isHost && hostStatus?.waitingFor
       ? `Waiting for ${hostStatus.waitingFor}.`
-      : buffering
-        ? relay?.allowance === 'refused'
-          ? RELAY_SPENT
-          : 'Waiting for the connection.'
-        : viewerPreparing
+      : viewerRecovering
+        ? 'Reconnecting the movie…'
+        : buffering
+          ? relay?.allowance === 'refused'
+            ? RELAY_SPENT
+            : 'Waiting for the connection.'
+          : viewerPreparing
           ? `Waiting for the host's connection check. The movie is ${formatSize(viewerStatus?.size ?? 0)}.`
           : null
 
@@ -564,7 +571,12 @@ export function Watching({
               ref={video}
               playsInline
               className="h-full max-h-full w-full bg-background object-contain"
-              onPlay={() => setPlaying(true)}
+              onPlay={() => {
+                setPlaying(true)
+                // A source that reads again is not the failure any more, so
+                // the panel leaves when the element recovers (§28.45).
+                setError(null)
+              }}
               onPause={() => setPlaying(false)}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
               onLoadedMetadata={(event) => setDur(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}

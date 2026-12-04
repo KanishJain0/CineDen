@@ -75,10 +75,11 @@ const BUFFER_PATIENCE_MS = 3000
 const BUFFER_FRESH_MS = 2500
 /**
  * How long a full bulk buffer may sit without draining before the range is
- * abandoned. A host that has gone away never drains at all, so this is the
- * ceiling on how long one dead range can hold a viewer up.
+ * abandoned. A viewer that has gone away never drains at all, so this is the
+ * ceiling on how long one dead range can hold that viewer up — long enough
+ * that a phone which slept for a few seconds does not lose its range (§28.45).
  */
-const BULK_DRAIN_MS = 5000
+const BULK_DRAIN_MS = 20_000
 /**
  * §13.1: three seconds of data through the real channels. The 3 s is the plan's
  * figure, not a tuning knob: long enough to fill the queue and see the path's
