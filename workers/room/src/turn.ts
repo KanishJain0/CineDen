@@ -8,10 +8,16 @@
  * costs money per minute, so it is handed out in slices rather than to anyone
  * who asks:
  *
- * - A room code gets **one twenty-minute relay session** (§10.4). The room and
- *   the viewer each ask for themselves, so a second ask inside the window is
+ * - A room code gets **one twenty-minute relay session** (§10.4), and the
+ *   twenty minutes start with the first **relayed** traffic, not with the first
+ *   `/turn` (§28.37). A tab asks before it connects, and at that moment nobody
+ *   knows whether ICE will need the relay at all; a voice connection or a tab
+ *   left open on the waiting screen must not run the movie's window down. So
+ *   `/turn` answers `free` with `until: 0` (allowed, not started) and the page
+ *   says `POST /turn/start` when a nominated pair is actually on the relay.
+ *   The room and the viewer each do this for themselves, so a second start is
  *   the same session and gets the same end time — refusing it would break the
- *   connection the first ask paid for.
+ *   connection the first one paid for.
  * - An address gets **three** such sessions a day (`gate.ts`), across rooms,
  *   because a room code is one button away.
  * - Everything after that needs a six-digit code from the owner's
@@ -69,7 +75,8 @@ export function noRelay(): Response {
 /**
  * What a tab is given: the ICE servers, and which kind of session it is.
  *
- * - `free` — a ledger session, ending at `until` (epoch ms).
+ * - `free` — a ledger session, ending at `until` (epoch ms). `0` means the room
+ *   may relay but its twenty minutes start with the first relayed byte.
  * - `unlocked` — a code was entered; no `until`, the limit is lifted.
  * - `refused` — the room or the address has spent its free sessions; the tab
  *   is told why so the panel can say which.
@@ -86,7 +93,20 @@ export async function relayFor(env: TurnEnv, room: string, token: string | null,
   // from being spent by a deployment whose counter is down.
   if (!claim) return json({ relay: 'refused', reason: 'gate' }, 503)
   if (!claim.grant) return json({ relay: 'refused', reason: claim.reason ?? 'room' }, 403)
-  return json({ relay: 'free', servers, until: claim.until })
+  return json({ relay: 'free', servers, until: claim.until ?? 0 })
+}
+
+/**
+ * §28.37: the movie is going through the relay, so its twenty minutes start
+ * now. Idempotent: the answer is the end time the room already has, or a fresh
+ * one if this is the first relayed connection in it.
+ */
+export async function startClock(env: TurnEnv, room: string, ip: string): Promise<Response> {
+  if (!env.GATE) return json({ relay: 'refused', reason: 'gate' }, 503)
+  const started = await startFor(env, room, ip)
+  if (!started) return json({ relay: 'refused', reason: 'gate' }, 503)
+  if (!started.grant) return json({ relay: 'refused', reason: started.reason ?? 'room' }, 403)
+  return json({ relay: 'free', until: started.until })
 }
 
 /**
@@ -122,6 +142,21 @@ async function claimFor(env: TurnEnv, room: string, ip: string): Promise<Claim |
     const response = await env.GATE.get(env.GATE.idFromName('relay')).fetch('https://gate/claim', {
       method: 'POST',
       body: JSON.stringify({ op: 'claim', room, ip }),
+    })
+    if (!response.ok) return null
+    const body = (await response.json()) as Claim
+    return typeof body?.grant === 'boolean' ? body : null
+  } catch {
+    return null
+  }
+}
+
+async function startFor(env: TurnEnv, room: string, ip: string): Promise<Claim | null> {
+  if (!env.GATE) return null
+  try {
+    const response = await env.GATE.get(env.GATE.idFromName('relay')).fetch('https://gate/start', {
+      method: 'POST',
+      body: JSON.stringify({ op: 'start', room, ip }),
     })
     if (!response.ok) return null
     const body = (await response.json()) as Claim

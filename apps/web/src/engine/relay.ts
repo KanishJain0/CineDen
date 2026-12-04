@@ -15,7 +15,7 @@
  * §10.4's figures: warn once at 80% of 6 GB, stop at 100%.
  */
 import { trace } from '@/lib/trace'
-import { relayAccess } from './ice'
+import { relayAccess, startRelayClock } from './ice'
 
 export type RelayState = {
   /** `unknown` until a candidate pair is nominated, `direct` if neither end is a relay. */
@@ -94,6 +94,8 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
   /** The last totals seen on each connection's pair, so deltas can be added. */
   const seen = new Map<RTCPeerConnection, { pair: string; sent: number; received: number }>()
   let published = ''
+  /** When the free window was last asked to start, so a failing ask is not a loop. */
+  let clockAsked = 0
 
   const publish = () => {
     // Evidence reads this, exactly as it reads `__cinedenVoice` (§22.4).
@@ -119,6 +121,21 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
       state.why = 'bytes'
       trace('relay: allowance spent, stopping playback')
     }
+  }
+
+  /**
+   * §28.37: the twenty minutes belong to the movie, not to the tab. `/turn`
+   * answers "allowed, not started" (`until: 0`) because a tab asks before it
+   * knows whether ICE will need the relay at all; the clock starts here, on the
+   * first tick that finds a nominated pair actually carrying the movie over it.
+   * Retried every few seconds until the room service answers.
+   */
+  async function ensureClock() {
+    const now = relayAccess()
+    if (state.mode !== 'relayed' || now.kind !== 'free' || now.until > 0) return
+    if (Date.now() - clockAsked < 5000) return
+    clockAsked = Date.now()
+    await startRelayClock()
   }
 
   /**
@@ -192,6 +209,7 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
       await sample(connection)
     }
     setMode()
+    await ensureClock()
     checkTime()
     publish()
   }

@@ -35,7 +35,15 @@ export type CtrlMessage =
   // §10.3/§10.4: the host's relay state. It counts the bytes (RULES A3), and a
   // viewer is told both what the session is and why it stopped, rather than
   // keeping a second count or inferring a reason from a pause it cannot explain.
-  | { t: 'relay'; mode: 'unknown' | 'direct' | 'relayed'; spent: boolean; bytes: number; limit: number }
+  | {
+      t: 'relay'
+      mode: 'unknown' | 'direct' | 'relayed'
+      spent: boolean
+      bytes: number
+      limit: number
+      /** §28.37: why the stop happened — the byte cap, or the free window's end. */
+      why: 'bytes' | 'time' | null
+    }
 
 /** Server and companion responses, kept beside the frames that trigger them. */
 export type CompanionHealth = {
