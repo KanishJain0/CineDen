@@ -168,7 +168,14 @@ export function useRoom({ code, me, role, file }: Options) {
           if (event.id === id) setPhaseNow('full')
           return
         case 'start':
-          if (role !== 'host' && (!event.to || event.to === id)) setPhaseNow('started')
+          if (role !== 'host' && (!event.to || event.to === id)) {
+            // §28.50: the waiting room's chat belongs to the waiting room. The
+            // movie gets its own, empty one, rather than a transcript of the
+            // lobby that neither the plan nor the room promises to keep.
+            setMsgs([])
+            setTyping(null)
+            setPhaseNow('started')
+          }
           return
         case 'handoff':
           // Only a host that is still on the couch takes it: a movie already
@@ -271,6 +278,9 @@ export function useRoom({ code, me, role, file }: Options) {
 
   const start = useCallback(() => {
     bus.current?.post({ t: 'start', id })
+    // §28.50: the same discard the viewers get, from the other side.
+    setMsgs([])
+    setTyping(null)
     setPhaseNow(phaseRef.current === 'waiting' ? 'started' : phaseRef.current)
   }, [id, setPhaseNow])
 

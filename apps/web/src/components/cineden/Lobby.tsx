@@ -1,11 +1,12 @@
-import { ArrowRight, Popcorn } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, MessageSquare, Popcorn, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Wordmark } from './Shell'
 import { MovieNightScene } from './MovieNightScene'
 import { InviteCode } from './InviteCode'
 import { LeaveButton } from './LeaveButton'
 import { formatSize } from '@/lib/format'
-import type { Member } from '@/room/bus'
+import type { ChatMessage, Member } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
 
 type Props = {
@@ -17,12 +18,31 @@ type Props = {
   hostName: string
   members: Member[]
   file: SessionFile | null
+  /** §28.50: the waiting room's chat, which the movie does not inherit. */
+  msgs: ChatMessage[]
+  typing: { name: string; until: number } | null
+  sendChat: (text: string, at: number) => void
+  sendTyping: () => void
   onStart: () => void
   onLeave: () => void
 }
 
-export function Lobby({ code, me, meId, isHost, hostName, members, file, onStart, onLeave }: Props) {
+export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
+  const [draft, setDraft] = useState('')
+  const chatEnd = useRef<HTMLDivElement>(null)
   const viewers = members.filter((member) => member.role === 'viewer')
+
+  useEffect(() => {
+    chatEnd.current?.scrollIntoView({ block: 'end' })
+  }, [msgs])
+
+  const send = () => {
+    const text = draft.trim()
+    if (!text) return
+    // No movie has started, so there is no playhead for a message to point at.
+    sendChat(text, 0)
+    setDraft('')
+  }
   const guestJoined = viewers.length > 0
   // Everyone but this tab, host included: a guest must see the third person
   // too, not just the host and itself.
@@ -58,6 +78,66 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, onStart
         <div className="grid gap-10 md:grid-cols-[0.85fr_1.4fr] md:gap-14">
           <div className="border-b pb-8 md:border-b-0 md:border-r md:pb-0 md:pr-10">
             <InviteCode code={code} />
+
+            {/* §28.50: the same chat the player has, so the waiting room is not
+                a silent page with a sofa on it. It is discarded with the phase
+                change, not carried into the movie. */}
+            <div className="mt-7 overflow-hidden rounded-md border bg-card">
+              <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+                <span className="flex items-center gap-2 font-display text-sm font-semibold">
+                  <MessageSquare className="size-4 text-primary" /> Couch chat
+                </span>
+                <span className="text-[10px] text-muted-foreground">Gone when the movie starts</span>
+              </div>
+              <div className="h-44 space-y-3 overflow-y-auto px-4 py-4">
+                {msgs.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No messages yet. Say hi while everyone settles in.</p>
+                ) : (
+                  msgs.map((message) =>
+                    message.notice ? (
+                      <p key={message.id} className="text-xs text-muted-foreground">
+                        {message.text}
+                      </p>
+                    ) : (
+                      <div key={message.id} className="animate-rise">
+                        <p className={`text-xs font-semibold ${message.from === me ? 'text-mint' : ''}`}>{message.from}</p>
+                        <p className="whitespace-pre-wrap break-words text-sm">{message.text}</p>
+                      </div>
+                    ),
+                  )
+                )}
+                <div ref={chatEnd} />
+              </div>
+              <div className="h-5 px-4 text-xs text-muted-foreground">
+                {typing && typing.until > Date.now() ? `${typing.name} is typing...` : ''}
+              </div>
+              <div className="border-t p-3">
+                <div className="flex items-end gap-2">
+                  <textarea
+                    rows={1}
+                    maxLength={500}
+                    value={draft}
+                    aria-label="Message the room"
+                    onChange={(event) => {
+                      setDraft(event.target.value)
+                      if (event.target.value.trim()) sendTyping()
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault()
+                        send()
+                      }
+                    }}
+                    placeholder="Say something while you wait…"
+                    className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm"
+                  />
+                  <Button variant="hero" size="icon" className="h-9 w-9" aria-label="Send message" disabled={!draft.trim()} onClick={send}>
+                    <Send />
+                  </Button>
+                </div>
+                <p className="mt-2 text-[11px] text-muted-foreground">Stays in this room. Never saved.</p>
+              </div>
+            </div>
           </div>
           <MovieNightScene members={couch} movie={file?.name ?? 'Waiting for the host to pick a movie'} />
         </div>
