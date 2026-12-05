@@ -44,10 +44,13 @@ convenience. When the two files disagree, the rules win.
 
 ## C. Privacy rules
 
-- **C1. Names are memory-only.** A display name exists in the room's in-memory state and in peers'
-  tabs. It is never written to a database, a file, `localStorage`, a cookie, or a log line.
-- **C2. Names are requested every time.** Creating or joining always asks. Nothing is remembered
-  between sessions.
+- **C1. Names are memory-only.** A display name exists in the room's in-memory state, in peers'
+  tabs, and in this tab's `sessionStorage` for the room it was typed into (§28.60). It is never
+  written to a database, a file, `localStorage`, a cookie, or a log line.
+- **C2. Names are asked once per tab, per room.** Creating or joining always asks. The answer is
+  remembered in `sessionStorage` so a reload, or a tab the browser restores, does not ask again;
+  it is forgotten when the person leaves the room and it dies with the tab. Nothing outlives the
+  tab, and it is never `localStorage`.
 - **C3. No content ever reaches a server.** The file, its name and its bytes never touch our
   infrastructure. Only signaling metadata passes through the room service.
 - **C4. Chat dies with the room.** In memory only, never persisted, never exported, capped in size.
