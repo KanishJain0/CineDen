@@ -192,3 +192,32 @@ html.untested-browser .min-h-screen { min-height: calc(100dvh - var(--untested-b
 @utility animate-rise { animation: rise 200ms ease-out both; }
 @utility animate-indeterminate { animation: slide 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* §28.49: a reaction climbs from the bottom of the stage and fades on the way
+   up. The overlay is pointer-events-none, so nothing under it stops working. */
+.reaction {
+  position: absolute;
+  bottom: 4%;
+  font-size: 34px;
+  line-height: 1;
+  animation: reaction-climb 3s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.45));
+}
+@keyframes reaction-climb {
+  0% { opacity: 0; transform: translate3d(0, 28px, 0) scale(0.55) rotate(var(--tilt, 0deg)); }
+  12% { opacity: 1; }
+  55% { opacity: 1; transform: translate3d(calc(var(--drift, 0px) * 0.45), -38vh, 0) scale(var(--scale, 1)) rotate(var(--tilt, 0deg)); }
+  100% { opacity: 0; transform: translate3d(var(--drift, 0px), -82vh, 0) scale(var(--scale, 1)) rotate(var(--tilt, 0deg)); }
+}
+@keyframes reaction-fade {
+  0% { opacity: 0; transform: none; }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: none; }
+}
+/* RULES F16: no climbing for someone who asked for less motion, but the emoji
+   still appears and fades so the room's response is not silently lost. This
+   rule has to follow the global reduced-motion reset, and outrank `*`. */
+@media (prefers-reduced-motion: reduce) {
+  .reaction { animation: reaction-fade 2.4s ease-out forwards !important; }
+}

@@ -138,8 +138,10 @@ function Session({ code }: { code: string }) {
         file={isHost ? file : room.hostFile}
         msgs={room.msgs}
         typing={room.typing}
+        reactions={room.reactions}
         sendChat={room.sendChat}
         sendTyping={room.sendTyping}
+        sendReaction={room.sendReaction}
         onEnd={leave}
         onMovieEnded={() => room.end('movie-ended')}
       />

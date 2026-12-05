@@ -19,6 +19,10 @@ const STALE_MS = 90_000
  */
 const HOST_GONE_GRACE_MS = 4000
 const CHAT_LIMIT = 500
+/** §28.49: reactions are ephemeral, so the list only has to outlive the climb. */
+const REACTION_LIMIT = 60
+
+export type RoomReaction = { key: string; emoji: string }
 
 type Options = { code: string; me: string; role: Role; file: RoomFile | null }
 
@@ -34,6 +38,8 @@ export function useRoom({ code, me, role, file }: Options) {
   const [departedHost, setDepartedHost] = useState('')
   const [msgs, setMsgs] = useState<ChatMessage[]>([])
   const [typing, setTyping] = useState<{ name: string; until: number } | null>(null)
+  /** §28.49: emoji the room is throwing at the movie, oldest first, in memory only. */
+  const [reactions, setReactions] = useState<RoomReaction[]>([])
   /** The file the host announced, so a viewer's lobby can name the movie. */
   const [hostFile, setHostFile] = useState<RoomFile | null>(null)
   /** Whether the room service is answering, as opposed to what the room says. */
@@ -191,6 +197,10 @@ export function useRoom({ code, me, role, file }: Options) {
           if (event.id === id) return
           setTyping({ name: event.from, until: event.until })
           return
+        case 'reaction':
+          if (typeof event.emoji !== 'string' || !event.emoji) return
+          setReactions((prev) => [...prev, { key: event.id, emoji: event.emoji.slice(0, 16) }].slice(-REACTION_LIMIT))
+          return
       }
     })
 
@@ -299,6 +309,23 @@ export function useRoom({ code, me, role, file }: Options) {
     [id, me],
   )
 
+  /**
+   * §28.49: the room service relays a reaction to everyone else, so the sender
+   * draws its own copy here — a reaction that arrives only on the other screens
+   * reads as broken. Like chat, it is never stored (§C4): the room drops it,
+   * and a room that ends takes the whole list with it.
+   */
+  const sendReaction = useCallback(
+    (emoji: string) => {
+      const clean = emoji.trim().slice(0, 16)
+      if (!clean) return
+      const key = `${id}-reaction-${crypto.randomUUID()}`
+      setReactions((prev) => [...prev, { key, emoji: clean }].slice(-REACTION_LIMIT))
+      bus.current?.post({ t: 'reaction', id: key, emoji: clean })
+    },
+    [id],
+  )
+
   /** PLAN §16: at most one typing event every 3s. */
   const sendTyping = useCallback(() => {
     const now = Date.now()
@@ -323,11 +350,13 @@ export function useRoom({ code, me, role, file }: Options) {
     resumeAt,
     msgs,
     typing,
+    reactions,
     start,
     end,
     notify,
     reportPosition,
     sendChat,
     sendTyping,
+    sendReaction,
   }
 }

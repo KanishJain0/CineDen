@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { APP_NAME } from '@cineden/protocol'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
@@ -26,6 +26,9 @@ export function Landing() {
             <span className="hidden items-center gap-2 rounded-full bg-background px-3 py-2 text-xs sm:flex">
               <Moon className="size-4" /> currently: off duty
             </span>
+            <Link to="/how" className="rounded-md text-xs font-medium underline-offset-4 hover:underline">
+              How it works
+            </Link>
             <Button variant="quiet" size="icon" aria-label="Need a hand?" title="Need a hand?" onClick={() => setHelp(true)}>
               <HelpCircle />
             </Button>
@@ -114,6 +117,9 @@ export function Landing() {
             <span className="flex items-center gap-2">
               <LockKeyhole className="size-4" /> No accounts. Nothing stored.
             </span>
+            <Link to="/how" className="underline-offset-4 hover:text-foreground hover:underline">
+              What this is, and how the relay limit works
+            </Link>
           </div>
         </footer>
       </main>
@@ -139,6 +145,11 @@ export function Landing() {
               <li>Send the six-character code to up to two friends.</li>
               <li>Watch together, in sync. Nothing is uploaded or saved.</li>
             </ol>
+            <p className="mt-3 text-sm">
+              <Link to="/how" className="underline underline-offset-2 hover:text-foreground">
+                The whole thing in one page
+              </Link>
+            </p>
           </DialogDescription>
         </DialogContent>
       </Dialog>

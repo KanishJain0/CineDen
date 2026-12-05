@@ -46,6 +46,13 @@ export type RoomEvent =
   | { t: 'ended'; id: string; reason: Exclude<EndReason, 'left'>; host: string }
   | { t: 'chat'; id: string; from: string; at: number; text: string; sentAt: number }
   | { t: 'typing'; id: string; from: string; until: number }
+  /**
+   * §28.49: one emoji, sent to everyone in the room and drawn over the movie.
+   * The room relays it like a notice and keeps nothing: there is no history, so
+   * a tab that was not open when it happened never sees it. `id` is the
+   * sender's own key, which is what lets the sender draw its copy at once.
+   */
+  | { t: 'reaction'; id: string; emoji: string }
 
 /** The room's first frame to a socket that has been given a seat (§9.3). */
 export type Welcome = {

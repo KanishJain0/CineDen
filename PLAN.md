@@ -3100,3 +3100,66 @@ and not ~96 MiB), but the attempt count is fiction.
 
 **Not verified.** A phone has not run any of this, and none of it says anything about a slow or
 lossy link: the fault was a stalled local process, and the recovery had minutes to complete.
+
+## 28.49 The public page, the path badge, and reactions (2026-12-05)
+
+The second two-machine run was a success, and it produced four changes. All four are in this section
+rather than in the sections above because none of them changes a rule: §17's screens and §20's copy
+still stand, and RULES F5/F6 are read the way they are written below.
+
+**A public page, `/how`.** The site explained itself only to the people building it. A visitor who
+receives a link had no way to learn what the product does, what the companion app is for, how a
+room is joined, or what the relay's twenty minutes mean — the landing page carried one line and a
+help dialog with three steps. `pages/how.tsx` is a single scrolling page in the product's own
+tokens: the idea, what the host needs (the four steps), joining as a guest, the controls and the
+chat, **the relay's twenty-minute free window and the three sessions per network per day**
+(§10.4/§28.36), what the product deliberately does not do, and the fact that every error names its
+next step. It is linked from the landing header, the landing footer and the help dialog. It carries
+no feature grid (F9), no testimonial and no hero card (F7); the relay paragraph is the only part of
+it that is specific to this deployment's cost model, and it is written as a limit rather than a
+warning.
+
+**The path badge (§10.3, §28.49).** A relayed session was labelled **Relayed**; a direct one said
+nothing, which left the question a relayed session makes urgent — "is this the path that costs?" —
+answerable only by its absence. The header now always states the path once ICE has nominated a
+pair: a quiet **Direct** with a green dot, or **Relayed · N min left** in the butter tone when the
+free window is running. Both ends of the pair see it: the host from its own budget, the viewer from
+the host's `relay` frame, so a guest can answer the question without asking. Clicking is not
+required; the title explains the sentence. The countdown re-renders every fifteen seconds and only
+while a window is open.
+
+**A start is announced (G1).** The chat carried "Alex paused at 4:12", "Alex skipped back 5
+seconds" and "Alex jumped to 6:30", but nothing for the other half of the same decision. Pressing
+play now posts "{name} started playing at {time}." The line is written from the playhead the host
+started at, after the engine accepted the play, so a refused start says nothing.
+
+**Reactions (§16's chat, extended).** Every room now has an emoji row above the message field.
+Tapping one sends `{t:'reaction', emoji}` over the room socket; the room service relays it to the
+seated sockets like a `notice` and stores nothing, so it needed no Worker change and no protocol
+bump (the frame is additive, §9.1). The sender draws its own copy, because the service broadcasts
+to everyone except the sender. `Watching` draws each arrival once — up to fourteen per burst, forty
+on screen — as an emoji that climbs the stage from the bottom and fades, with a random lane, drift,
+scale and tilt so a spam of the same emoji does not stack into one. The overlay is
+`pointer-events-none` and sits above the video, below the panels; RULES F6 is satisfied by
+`prefers-reduced-motion`, which replaces the climb with a fade (the global reset would otherwise
+hide the reaction entirely). The row is six defaults — 😂 ❤️ 🔥 👏 😮 🎉 — and the pencil turns it
+into an editor: remove any, type or paste any emoji (the first code point is taken, at most ten),
+or reset. It lives in `Watching`'s state keyed by nothing, persists nowhere (C4), and therefore
+returns to the defaults when the room ends, which is exactly what was asked for. F5's "no emoji as
+icons" is not touched: these emoji are the message, not chrome, and the buttons around them are
+line icons. A smiley button in the composer opens a 32-emoji picker that inserts at the caret.
+
+**The guest's countdown (§28.49).** The badge's minutes need the window's end time, and only the
+host ever held it: the `relay` control frame carried the mode, the byte count and the reason for a
+stop, but not `until`. A guest could therefore tell that a session was relayed and not how long it
+had left — the one number that makes the badge useful before the stop rather than after it. The
+frame gained `until` (epoch ms, 0 when there is no window), it is sent to peers that connect later
+too, and the host's broadcast key includes it, because the window starts a few seconds *after* the
+session is already relayed and would otherwise never be re-sent. `viewer.ts` copies it into
+`status.relay`, and the badge in `Watching` does the rest. Additive, so `PROTOCOL_VERSION` stays
+at 1; an older host sends nothing and the viewer reads 0, which is exactly "no window".
+
+**Verified:** `npm run typecheck` and `vite build` both exit 0. Not verified: the page in a browser,
+the badge against a real relayed pair (including the guest's countdown), and the reaction animation
+at a real frame rate — none of these were opened, and this section claims only that the build is
+clean.
