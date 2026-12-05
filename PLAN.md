@@ -3387,3 +3387,39 @@ where it wraps to three lines inside the 34 vh sheet.
 **Verified:** `npm run typecheck` and `vite build` with `VITE_ROOM_ORIGIN` both exit 0, and the
 deployed preview (`emoji-picker-20261205a-001`, published) serves `index-BDYEhlaJ.js`, which
 contains the new **Pick an emoji** trigger.
+
+## 28.56 The camera preview moves into the chat column (2026-12-05)
+
+The owner's narrow window showed the problem plainly: with the chat open, a guest's camera tile sat
+over the bottom-right of the film, and the one thing a movie night must not do is cover the movie
+(§14.3's tile was designed to "never cover the subtitles area", which is a weaker promise than it
+sounds once someone is watching a face in that corner). The previews now live in the chat column:
+
+* `CameraTile` gained an `inline` mode — an ordinary block with `relative` positioning, no pointer
+  handlers and no drag state. Dragging exists because a tile over the film has to be movable; a
+  tile in its own column has nowhere to go. The floating mode is unchanged.
+* The strip is the first child of the chat's scroll area, so it costs no fixed height. On desktop
+  it is `sticky top-0` and stays at the top of the column while messages scroll under it; on a
+  phone it scrolls with the list, because the sheet is only a third of the screen tall.
+* One tile per person at 320 px wide (the column), two-up on a phone.
+* A phone's 34 vh sheet has no room for a preview plus a message field — the first build pushed the
+  composer off-screen (measured: composer bottom 882 px in an 844 px window, with the page itself
+  scrolling). The sheet now takes 46 vh while a camera is live (`h-[46vh]`), which fits the tile and
+  the "No messages yet." line and keeps the composer and send button on screen, at the cost of
+  ~100 px of stage.
+* With the chat collapsed there is no column to sit in, so the tile falls back to §14.3's draggable
+  overlay rather than vanishing; that is the one case where a camera can still sit on the film.
+
+**Measured in the deployed preview** (`camera-sheet-height-20261205a-001`), a real room, a seated
+guest and a synthetic 640×360 camera track (this machine's browser has no camera device, so
+`getUserMedia` was replaced in the page with a canvas `captureStream`; the app was not modified):
+
+| case | tile | stage | composer | page scroll |
+| --- | --- | --- | --- | --- |
+| 1280×800, chat open | 279×158 at x 981, sticky in the column, label inside the tile | video ends at x 936, no overlap | on screen | none |
+| 390×844, chat open, camera live | 164×93, fully inside the scroll area | stage 397 px tall, unobstructed | bottom 828 ≤ 844 | none |
+| 390×844, chat collapsed | 112×64 draggable tile, bottom-right | — | — | none |
+
+**Not verified:** a real webcam and a real phone (the synthetic track has no audio and no permission
+story), a second camera at once, and the sticky behaviour with enough messages to scroll on
+desktop — the room had none, so `sticky` was read in CSS rather than seen in motion.
