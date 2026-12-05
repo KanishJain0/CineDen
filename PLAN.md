@@ -3143,8 +3143,8 @@ scale and tilt so a spam of the same emoji does not stack into one. The overlay 
 `pointer-events-none` and sits above the video, below the panels; RULES F6 is satisfied by
 `prefers-reduced-motion`, which replaces the climb with a fade (the global reset would otherwise
 hide the reaction entirely). The row is six defaults — 😂 ❤️ 🔥 👏 😮 🎉 — and the pencil turns it
-into an editor: remove any, type or paste any emoji (the first code point is taken, at most ten),
-or reset. It lives in `Watching`'s state keyed by nothing, persists nowhere (C4), and therefore
+into an editor: remove any, pick one from the same 32-emoji grid the composer uses (at most ten,
+the ones already in the row dimmed), or reset — §28.55 replaced the first build's text field. It lives in `Watching`'s state keyed by nothing, persists nowhere (C4), and therefore
 returns to the defaults when the room ends, which is exactly what was asked for. F5's "no emoji as
 icons" is not touched: these emoji are the message, not chrome, and the buttons around them are
 line icons. A smiley button in the composer opens a 32-emoji picker that inserts at the caret.
@@ -3335,3 +3335,23 @@ windows on one machine, not two physical PCs: the link there is the loopback ran
 real uplink's timing and the relay leg are still untested. The two-PC run should repeat the far
 jump, and add a guest deliberately put several minutes behind (suspend the guest tab, let the host
 play on, wake it) to see the catch-up seek instead of a permanent lag.
+
+## 28.55 The reaction editor is a picker, not a text field (2026-12-05)
+
+§28.49's editor was a text field that asked the owner to type an emoji. That is the one thing an
+emoji cannot be asked for: a Windows keyboard has no key for 😂, so the field could only be filled
+by pasting from somewhere else, and "add an emoji" read as a task rather than a choice. The field
+and its **Add** button are gone. Under the row, next to **Reset**, there is now a **Pick an emoji**
+button; it opens the same `Popover` and the same 32-emoji `CHAT_EMOJI` grid the message composer
+already uses (circled-plus smiley, eight columns, four rows), so the reaction editor and the
+composer offer one list in one look. Choosing a cell calls the same `addQuick`, which appends the
+emoji to the row and closes nothing — the panel stays open so several can be added in a row — and
+a cell whose emoji is already in the row is dimmed and disabled. The ten-emoji cap and **Reset**
+are unchanged, as is the rule that the row lives only in `Watching`'s state (C4). No dependency
+was added: the popover and the palette were already in the build, and `SmilePlus` was already
+imported for the composer.
+
+**Verified:** `npm run typecheck` and `vite build` with `VITE_ROOM_ORIGIN` both exit 0, and the
+deployed preview (`emoji-picker-20261205a-001`, published) serves `index-BDYEhlaJ.js`, which
+contains the new **Pick an emoji** trigger. **Not verified:** the panel and the popover's placement
+in the narrow chat sidebar were not opened in a browser; the owner was given the click path instead.
