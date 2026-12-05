@@ -3423,3 +3423,17 @@ guest and a synthetic 640×360 camera track (this machine's browser has no camer
 **Not verified:** a real webcam and a real phone (the synthetic track has no audio and no permission
 story), a second camera at once, and the sticky behaviour with enough messages to scroll on
 desktop — the room had none, so `sticky` was read in CSS rather than seen in motion.
+
+## 28.57 "How it works" is legible on the photograph (2026-12-05)
+
+The landing header sits directly on `off-duty-night.webp` with no scrim, and the link inherited the
+hero's light ink. Over the bright half of the photograph — the pale sofa, the cream wall — that text
+disappeared entirely; the owner's screenshot is the proof. It now uses `text-primary`, the same red
+as the wordmark's dot beside it and the **Start a movie night** button below: measured in the
+deployed preview, the link and the dot resolve to the same computed colour, `oklch(0.53 0.2 27)`.
+Nothing else in the header changed.
+
+**Verified:** the deployed landing page at 600 px and 1280 px wide, link rendered in that red and
+readable against the hero. **Not re-checked:** the `/how` page itself, which this only links to, and
+the same header when a future hero image is brighter or darker than this one — the colour is a
+token, so a different photograph is a different contrast question.

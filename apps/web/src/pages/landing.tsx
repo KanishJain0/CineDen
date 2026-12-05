@@ -26,7 +26,10 @@ export function Landing() {
             <span className="hidden items-center gap-2 rounded-full bg-background px-3 py-2 text-xs sm:flex">
               <Moon className="size-4" /> currently: off duty
             </span>
-            <Link to="/how" className="rounded-md text-xs font-medium underline-offset-4 hover:underline">
+            {/* §28.57: the header sits on the photograph, where inherited light text
+                disappears over the bright half of it. The wordmark's dot already uses
+                this red, so the one link here joins it. */}
+            <Link to="/how" className="rounded-md text-xs font-medium text-primary underline-offset-4 hover:underline">
               How it works
             </Link>
             <Button variant="quiet" size="icon" aria-label="Need a hand?" title="Need a hand?" onClick={() => setHelp(true)}>
