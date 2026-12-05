@@ -592,6 +592,9 @@ export function Watching({
       ? Math.min(100, (viewerStatus.hostPosition / dur) * 100)
       : null
   const other = members.find((member) => member.id !== meId && member.role !== (isHost ? 'host' : 'viewer'))?.name ?? hostName
+  /** §28.56: a camera is labelled with the seat it belongs to, wherever it sits. */
+  const camName = (id: string) =>
+    id === HOST_ID ? hostName || 'Host' : (members.find((member) => member.id === id)?.name ?? 'Guest')
   // §12.5: the host is the one who has to say who it is holding the movie for.
   // The pre-flight panels own the stage while they are up: a "waiting for" box
   // behind them would say the movie is about to start when it is not.
@@ -742,15 +745,13 @@ export function Watching({
               ))}
             </div>
 
-            {/* §14.3: each remote camera is a draggable picture-in-picture. */}
-            {cams.map((one, index) => (
-              <CameraTile
-                key={one.id}
-                stream={one.stream}
-                index={index}
-                name={one.id === HOST_ID ? hostName || 'Host' : (members.find((member) => member.id === one.id)?.name ?? 'Guest')}
-              />
-            ))}
+            {/* §28.56: a camera over the movie is a camera covering the movie, so
+                with the chat open the tiles live in that column and only fall
+                back to the stage when there is no column to sit in. */}
+            {!chatOpen &&
+              cams.map((one, index) => (
+                <CameraTile key={one.id} stream={one.stream} index={index} name={camName(one.id)} />
+              ))}
 
             {link === 'unreachable' && (
               <div
@@ -1006,7 +1007,13 @@ export function Watching({
         </div>
 
         {chatOpen ? (
-          <aside className="flex h-[34vh] shrink-0 flex-col border-t bg-card md:h-auto md:w-80 md:border-l md:border-t-0">
+          <aside
+            className={`flex shrink-0 flex-col border-t bg-card md:h-auto md:w-80 md:border-l md:border-t-0 ${
+              // §28.56: a 34 vh sheet has no room for a camera strip as well as the
+              // message field, so with a camera live it takes the height it needs.
+              cams.length > 0 ? 'h-[46vh]' : 'h-[34vh]'
+            }`}
+          >
             <div className="flex h-16 shrink-0 items-center justify-between border-b px-5">
               <span className="flex items-center gap-2 font-display text-base font-semibold">
                 <MessageSquare className="size-4 text-primary" /> Couch chat
@@ -1015,7 +1022,20 @@ export function Watching({
                 <ChevronRight />
               </Button>
             </div>
+
             <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+              {/* §28.56: the camera previews belong in this column rather than over the
+                  film. They are the first thing in the scroll area and stick there on
+                  desktop; on a phone the sheet is only a third of the screen tall, so a
+                  fixed strip would have pushed the message field off the screen. Two-up
+                  on a phone, one full-width tile per person once the column is 320 px. */}
+              {cams.length > 0 && (
+                <div className="sticky top-0 z-10 grid grid-cols-2 gap-2 bg-card pb-1 md:grid-cols-1">
+                  {cams.map((one, index) => (
+                    <CameraTile key={one.id} stream={one.stream} index={index} name={camName(one.id)} inline />
+                  ))}
+                </div>
+              )}
               {msgs.length === 0 && <p className="text-sm text-muted-foreground">No messages yet.</p>}
               {msgs.map((message, index) => {
                 if (message.notice) {
