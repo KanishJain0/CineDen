@@ -3305,6 +3305,21 @@ through the Service Worker and WebRTC was not run.
   place is ignored: it is the same decision arriving twice, and it would cancel the range the first
   one opened. A host that jumps is followed once.
 
+**A guard that could strand a guest, and the bound put on it.** The first form of the rule called
+`hasDataAt` for every hard seek, which is wrong for a guest that is genuinely behind — waking from
+a long sleep, coming out of a recovery, or holding a stale position after a drag. A media element
+only reads a short run ahead of itself (tens of seconds), so the host's playhead far beyond it is
+never "buffered", and the guest would have waited for ever instead of being caught up: the fix for
+a loop that errored would have become a guest that silently stayed minutes behind. A gap past
+`CATCHUP_DRIFT` (5 s) is now treated as something else — a catch-up — and is taken to the host's
+playhead whether or not the bytes are there. It is safe because it runs only when the element is
+neither seeking nor short of data, so nothing in flight is discarded to make it, and because in the
+recorded loop the drift never passed ~1 s per cycle (the §12.5 pause keeps it there), so a catch-up
+cannot re-enter the loop it was meant to end. Every such seek writes `viewer: catch-up seek to N`
+to the trace.
+
 **Not verified.** `npm run typecheck` exits 0 and the build is clean. The two-machine case has not
 been re-run: the evidence is the throttled harness plus the reasoning above, so the next two-PC
-run should include a big host jump (e.g. 5 min → 40 min) with the guest watching for the panel.
+run should include a big host jump (e.g. 5 min → 40 min) with the guest watching for the panel,
+and a guest that is deliberately put several minutes behind (suspend the guest tab, let the host
+play on, wake it) to see the catch-up seek instead of a permanent lag.

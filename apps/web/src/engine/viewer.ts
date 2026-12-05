@@ -68,6 +68,14 @@ const SW_URL = '/sw.js'
 const DRIFT_IGNORE = 0.1
 const DRIFT_SOFT = 0.3
 const DRIFT_HARD = 1
+/**
+ * §28.54: past this a guest is not drifting, it is behind — asleep, coming back
+ * from a recovery, or following a jump its element has no bytes for. The host's
+ * playhead is then the only place to be, buffered or not: a media element only
+ * ever reads a short run ahead of itself, so waiting for its buffer to reach a
+ * figure minutes away would leave it behind for ever.
+ */
+const CATCHUP_DRIFT = 5
 /** §12.4: never exceed ±8% rate. */
 const MAX_NUDGE = 0.08
 /** §12.4: a nudge that has not closed the gap in 5 s gets a seek instead. */
@@ -499,9 +507,11 @@ export function createViewer(
     }
 
     if (Math.abs(drift) > DRIFT_HARD) {
-      // §28.54: and the seek itself has to land on data the element has, or it
-      // starts the same round again.
-      if (!hasDataAt(expected)) {
+      // §28.54: a small correction has to land on data the element has, or it
+      // starts the same round again; a guest that is properly behind has to be
+      // taken to the host's playhead instead of waiting for a buffer that will
+      // not reach it.
+      if (!maySeekTo(expected, drift)) {
         publish()
         return
       }
@@ -512,7 +522,7 @@ export function createViewer(
     // §12.4: a nudge that has not closed the gap in 5 s is not working, and a
     // seek finishes what the rate change cannot.
     if (nudge && localNow() - nudge.startedAt > NUDGE_SETTLE_MS && Math.abs(drift) > Math.abs(nudge.drift) - 0.05) {
-      if (!hasDataAt(expected)) {
+      if (!maySeekTo(expected, drift)) {
         publish()
         return
       }
@@ -579,9 +589,10 @@ export function createViewer(
       // resume, never by a rate change. A `play` while already playing is not a
       // resume, and the rate band owns that gap: seeking there would turn every
       // duplicate event into a visible jump. §28.54: only when the element has
-      // the bytes for it — a resume during a fresh range would otherwise throw
-      // that range away and leave the viewer waiting again.
-      if (hasDataAt(expected)) hardSeek(expected)
+      // the bytes for it, or when the gap is a catch-up rather than a nudge — a
+      // resume during a fresh range would otherwise throw that range away and
+      // leave the viewer waiting again.
+      if (maySeekTo(expected, expected - video.currentTime)) hardSeek(expected)
     }
     if (resuming) {
       setRate(1)
@@ -633,6 +644,23 @@ export function createViewer(
     status.hostPosition = Math.max(0, position)
     if (playing && video.paused) void video.play().catch(() => undefined)
     publish()
+  }
+
+  /**
+   * §28.54: whether a correction may move the playhead to this point. A small
+   * gap must be covered by data the element already holds, so the correction
+   * cannot cancel the range that would have closed it. A guest that is really
+   * behind is the opposite case and is allowed the jump even without the bytes:
+   * one seek to the host's playhead is how it comes back, and the caller has
+   * already established that the element is not seeking and is not starving, so
+   * nothing is being thrown away to make it.
+   */
+  function maySeekTo(target: number, drift: number): boolean {
+    if (Math.abs(drift) > CATCHUP_DRIFT) {
+      trace(`viewer: catch-up seek to ${target.toFixed(1)} (${Math.abs(drift).toFixed(1)}s behind)`)
+      return true
+    }
+    return hasDataAt(target)
   }
 
   /**
