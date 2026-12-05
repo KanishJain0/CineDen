@@ -3222,3 +3222,43 @@ changes it (RULES I3).
 
 **Verified:** `npm run typecheck` and `vite build` exit 0; the deployed preview renders the new
 line.
+
+## 28.53 The recovery stops when the source does, and its notice leaves (2026-12-05)
+
+§28.48 recorded two viewer faults and left them unfixed. Both were in the recovery path itself.
+
+**The attempt cap counted nothing.** `recover()` reset `recoveries` to zero whenever 30 s had
+passed since `healthyAt`, and `healthyAt` was refreshed by any heartbeat that found the element in
+band. Every failed cycle began with the couple of seconds still buffered from before the fault,
+which counted as healthy; the error then arrived 60 s later (the worker's stall timeout), so 30 s
+had passed and the count started over. In the recorded run the element re-attached about a dozen
+times, roughly once a minute, with no bound.
+
+The healthy stretch is now **continuous**, and it is measured rather than timestamped. Every
+heartbeat that reaches the drift code reports in or out of band (`noteHealth`), where in band means
+the host is playing, the element is playing, not seeking, and within `DRIFT_SOFT` of the host's
+playhead; a heartbeat with `readyState < 2` is out of band too. A run ends the first time any of
+that stops being true and its length is kept. `recover()` then renews the budget only if the run
+that just ended — or one still open at the error — lasted longer than `HEALTHY_RESET_MS`. A dead
+source's few seconds of buffered replay is a two-second run, not a healthy stretch, so it no longer
+buys another attempt. A session that genuinely played for minutes and then failed still gets a
+fresh budget, which is what the 30 s was for.
+
+What that looks like now: at most two re-attaches per viewer, then the element is left alone with
+"The movie could not be read", and the media-error copy's rejoin is finally the real next step
+instead of one of a dozen automatic retries. `recoveries` lives in the viewer instance, so a rejoin
+is a new budget — intended, because it is a new page and a new session.
+
+**The media notice outlived the recovery.** The panel was cleared only by a `play` event, and a
+viewer whose host is paused gets no play event: §28.48's run came back whole at 97.95 s, paused and
+in step, and still told the user to leave and rejoin. A recovered source reaching `loadedmetadata`
+is the honest signal that the old failure is over — the element has bytes from the new source and
+is positioned at the host's playhead — so the engine clears `status.lastError` there and
+`Watching` clears its panel on the same event, for a viewer only. The host has no recovery path, so
+its panel keeps saying what went wrong.
+
+**Not verified.** `npm run typecheck` and `vite build` exit 0. Neither change has been run against a
+real media error — the fault needs the companion process suspended with the host paused and the
+viewer scrubbed past its buffer (§28.48's second attempt), and that has not been repeated. The
+counts are reasoned from the recorded timings, not observed: the next run of that fault should show
+at most two re-attaches instead of one a minute.
