@@ -142,7 +142,6 @@ export function Watching({
   /** §28.49: this tab's quick reactions, and whether they are being edited. */
   const [quick, setQuick] = useState<string[]>(DEFAULT_REACTIONS)
   const [editingReactions, setEditingReactions] = useState(false)
-  const [customEmoji, setCustomEmoji] = useState('')
   const composer = useRef<HTMLTextAreaElement>(null)
   const [now, setNow] = useState(() => Date.now())
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null)
@@ -488,11 +487,10 @@ export function Watching({
    * taken, so a pasted run of emoji does not become one impossible button, and a
    * duplicate is ignored because the row is keyed by the emoji itself.
    */
-  const addQuick = () => {
-    const first = Array.from(customEmoji.trim())[0]
+  const addQuick = (picked: string) => {
+    const first = Array.from(picked)[0]
     if (!first) return
     setQuick((current) => (current.includes(first) || current.length >= 10 ? current : [...current, first]))
-    setCustomEmoji('')
   }
 
   const talking = voiceStatus?.state === 'talking'
@@ -1094,28 +1092,37 @@ export function Watching({
                 </Button>
               </div>
               {editingReactions && (
-                <form
-                  className="mt-2 flex flex-wrap items-center gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    addQuick()
-                  }}
-                >
-                  <input
-                    value={customEmoji}
-                    onChange={(event) => setCustomEmoji(event.target.value)}
-                    placeholder="Any emoji"
-                    aria-label="An emoji to add to your row"
-                    maxLength={8}
-                    className="h-8 w-28 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
-                  />
-                  <Button variant="secondary" size="sm" type="submit" disabled={!customEmoji.trim()}>
-                    Add
-                  </Button>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {/* §28.49: the row is filled from the picker, not typed into:
+                      an emoji is not something a plain field can be asked for. */}
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button variant="secondary" size="sm" aria-label="Pick an emoji to add to your reactions">
+                        <SmilePlus className="size-4" />
+                        Pick an emoji
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="cinema-theme w-64 rounded-lg" align="start">
+                      <div className="grid grid-cols-8 gap-1">
+                        {CHAT_EMOJI.map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => addQuick(emoji)}
+                            disabled={quick.includes(emoji)}
+                            className="grid size-7 place-items-center rounded text-lg leading-none hover:bg-accent disabled:opacity-30"
+                            aria-label={`Add ${emoji} to your reactions`}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
                   <Button variant="link" size="sm" type="button" onClick={() => setQuick(DEFAULT_REACTIONS)}>
                     Reset
                   </Button>
-                </form>
+                </div>
               )}
             </div>
             <div className="px-3 pb-3 pt-2">
