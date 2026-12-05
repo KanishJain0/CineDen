@@ -3208,3 +3208,17 @@ page this request named, so it was left alone; it is the same kind of absolute i
 built.
 
 **Verified:** `npm run typecheck` and `vite build` exit 0.
+
+## 28.52 The landing footer takes the same scope (2026-12-05)
+
+The footer carried the last public absolute about identity: "No accounts. Nothing stored." It now
+reads "Today: no accounts, nothing stored." — the footer-sized form of the scope the `/how` page
+spells out in full (§28.51). The retention half is unchanged and stays unconditional: nothing is
+stored is a property of how the bytes travel (RULES C1–C4), not of what a screen offers, so it will
+hold even if an account option is ever added.
+
+**This does not authorize accounts** any more than §28.51 did. RULES A8 still stands until the owner
+changes it (RULES I3).
+
+**Verified:** `npm run typecheck` and `vite build` exit 0; the deployed preview renders the new
+line.

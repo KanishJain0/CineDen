@@ -114,8 +114,10 @@ export function Landing() {
             <span className="flex items-center gap-2">
               <Users className="size-4" /> You + two friends. That's the whole guest list.
             </span>
+            {/* §28.52: today-scoped, like the /how page. An absolute here would
+                be a promise about builds that do not exist yet. */}
             <span className="flex items-center gap-2">
-              <LockKeyhole className="size-4" /> No accounts. Nothing stored.
+              <LockKeyhole className="size-4" /> Today: no accounts, nothing stored.
             </span>
             <Link to="/how" className="underline-offset-4 hover:text-foreground hover:underline">
               What this is, and how the relay limit works
