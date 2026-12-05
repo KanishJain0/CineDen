@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Play,
   Pause,
@@ -15,6 +15,9 @@ import {
   RotateCw,
   Video,
   VideoOff,
+  SmilePlus,
+  Pencil,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -58,6 +61,9 @@ type Props = {
   typing: { name: string; until: number } | null
   sendChat: (text: string, at: number) => void
   sendTyping: () => void
+  /** §28.49: reactions the room is throwing, and the way to throw one. */
+  reactions: { key: string; emoji: string }[]
+  sendReaction: (emoji: string) => void
   onEnd: () => void
   onMovieEnded: () => void
 }
@@ -68,6 +74,23 @@ const RELAY_CAP = 'Relay limit reached for this session. Playback stops here rat
 /** §28.36: the free relay session, for a network that could not connect directly. */
 const RELAY_TIME = 'The free relay session is over. The movie stops here rather than spending the allowance.'
 const RELAY_SPENT = 'The relay\'s free sessions for this room are used up. If a direct connection cannot be made, a code lifts the limit.'
+
+/**
+ * §28.49: the row above the chat field. It belongs to this tab and this room —
+ * nothing is written down, so a room that ends puts the defaults back.
+ * RULES F5 bans emoji as *icons*; these are the message, not the chrome.
+ */
+const DEFAULT_REACTIONS = ['😂', '❤️', '🔥', '👏', '😮', '🎉']
+/** The picker for chat text. Same idea, more of them. */
+const CHAT_EMOJI = [
+  '😂', '🙂', '😍', '😮', '😢', '😡', '🔥', '❤️',
+  '👏', '🎉', '🍿', '👍', '👎', '🤔', '😴', '🤯',
+  '😭', '🥲', '😅', '🙃', '🤝', '💀', '👀', '✨',
+  '🌙', '🎬', '☕', '🍕', '🚀', '💡', '✅', '❌',
+]
+
+/** One emoji on its way up the screen. */
+type Float = { key: string; emoji: string; left: number; drift: number; scale: number; tilt: number }
 
 /**
  * PLAN §20.2: an unsupported file says so instead of showing a black screen.
@@ -98,6 +121,8 @@ export function Watching({
   typing,
   sendChat,
   sendTyping,
+  reactions,
+  sendReaction,
   onEnd,
   onMovieEnded,
 }: Props) {
@@ -114,6 +139,12 @@ export function Watching({
   const [chatOpen, setChatOpen] = useState(true)
   const [unread, setUnread] = useState(0)
   const [draft, setDraft] = useState('')
+  /** §28.49: this tab's quick reactions, and whether they are being edited. */
+  const [quick, setQuick] = useState<string[]>(DEFAULT_REACTIONS)
+  const [editingReactions, setEditingReactions] = useState(false)
+  const [customEmoji, setCustomEmoji] = useState('')
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const [now, setNow] = useState(() => Date.now())
   const [hostStatus, setHostStatus] = useState<HostStatus | null>(null)
   const [viewerStatus, setViewerStatus] = useState<ViewerStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -138,6 +169,43 @@ export function Watching({
   const [check, setCheck] = useState<'idle' | 'running' | 'slow' | 'refused' | 'done'>('idle')
   const [preflight, setPreflight] = useState<Preflight | null>(null)
   const checked = useRef(false)
+
+  /**
+   * §28.49: a reaction is drawn once, when it arrives, and climbs for three
+   * seconds. The list lives in the room hook; this keeps only what is still on
+   * screen, so a burst cannot grow the DOM without bound.
+   */
+  const [floats, setFloats] = useState<Float[]>([])
+  const seenReactions = useRef(new Set<string>())
+  const floatTimers = useRef<number[]>([])
+  useEffect(() => {
+    const fresh = reactions.filter((reaction) => !seenReactions.current.has(reaction.key))
+    if (fresh.length === 0) return
+    for (const reaction of fresh) seenReactions.current.add(reaction.key)
+    if (seenReactions.current.size > 400) {
+      seenReactions.current = new Set(reactions.map((reaction) => reaction.key))
+    }
+    // A burst of fifty is drawn as the newest fourteen: the rest would be
+    // identical pixels on top of them, at real cost to the movie's frame time.
+    const added = fresh.slice(-14).map((reaction) => ({
+      ...reaction,
+      left: 6 + Math.random() * 84,
+      drift: (Math.random() - 0.5) * 56,
+      scale: 0.85 + Math.random() * 0.45,
+      tilt: (Math.random() - 0.5) * 22,
+    }))
+    setFloats((current) => [...current, ...added].slice(-48))
+    const keys = new Set(added.map((one) => one.key))
+    floatTimers.current.push(
+      window.setTimeout(() => setFloats((current) => current.filter((one) => !keys.has(one.key))), 3200),
+    )
+  }, [reactions])
+  useEffect(
+    () => () => {
+      for (const timer of floatTimers.current) window.clearTimeout(timer)
+    },
+    [],
+  )
 
   // §14.1: voice is its own connection and belongs to the screen, not to the
   // file transport — a host whose companion has gone can still talk. It mounts
@@ -263,7 +331,14 @@ export function Watching({
     const element = video.current
     if (!element) return
     if (element.paused) {
-      void engine.current?.startPlayback().catch(() => undefined)
+      // §28.49: a pause was announced and a start was not, so the room heard
+      // half the story. The line is written before the element has moved, so it
+      // names the playhead the host actually started from.
+      const at = element.currentTime
+      void engine.current
+        ?.startPlayback()
+        .then(() => notify(`${me} started playing at ${formatTime(at)}.`))
+        .catch(() => undefined)
       return
     }
     engine.current?.pausePlayback()
@@ -394,6 +469,32 @@ export function Watching({
     setDraft('')
   }
 
+  /** §28.49: an emoji goes in at the caret, not at the end of what is typed. */
+  const insertEmoji = (emoji: string) => {
+    const field = composer.current
+    const start = field?.selectionStart ?? draft.length
+    const end = field?.selectionEnd ?? start
+    const next = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`.slice(0, 500)
+    setDraft(next)
+    const caret = Math.min(start + emoji.length, next.length)
+    window.requestAnimationFrame(() => {
+      field?.focus()
+      field?.setSelectionRange(caret, caret)
+    })
+  }
+
+  /**
+   * §28.49: the row is this tab's, and only this room's. The first code point is
+   * taken, so a pasted run of emoji does not become one impossible button, and a
+   * duplicate is ignored because the row is keyed by the emoji itself.
+   */
+  const addQuick = () => {
+    const first = Array.from(customEmoji.trim())[0]
+    if (!first) return
+    setQuick((current) => (current.includes(first) || current.length >= 10 ? current : [...current, first]))
+    setCustomEmoji('')
+  }
+
   const talking = voiceStatus?.state === 'talking'
   const cameraLive = cameraStatus?.state === 'live'
   // §14.3: 720p when the measured connection has room for it, 360p otherwise.
@@ -438,6 +539,19 @@ export function Watching({
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
   const relayStopped = relay?.spent ? (relay.why === 'time' ? RELAY_TIME : RELAY_CAP) : null
+  /**
+   * §28.49: both ends are told which path the movie is taking. `direct` used to
+   * say nothing at all, which left the one question a relayed session makes
+   * urgent — "is this the path that costs?" — unanswerable from the screen.
+   */
+  const relayed = relay?.mode === 'relayed'
+  const relayMinutes = relayed && relay && relay.until > 0 ? Math.max(0, Math.ceil((relay.until - now) / 60_000)) : 0
+  // The badge counts down by itself; nothing else on this screen needs a clock.
+  useEffect(() => {
+    if (!relayed || !relay?.until) return
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [relayed, relay?.until])
   /**
    * §28.45: the element stopped reading and the viewer is putting it back
    * together, so the media error under it is not the last word yet.
@@ -530,13 +644,22 @@ export function Watching({
             {preflightLine({ ...preflight, camera: cameraLive })}
           </span>
         )}
-        {/* §10.3: a relayed session is announced, because it is the one that costs. */}
-        {relay?.mode === 'relayed' && (
+        {/* §10.3: a relayed session is announced, because it is the one that
+            costs — and §28.49 makes the direct case say so too, so the badge is
+            always the answer to "which path is this?". */}
+        {relay && relay.mode !== 'unknown' && (
           <span
-            className="rounded-full border border-butter/60 px-2 py-0.5 font-mono text-[10px] tracking-wide text-butter"
-            title="This session is going through a relay server"
+            className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] tracking-wide ${
+              relayed ? 'border-butter/60 text-butter' : 'border-border text-muted-foreground'
+            }`}
+            title={
+              relayed
+                ? 'These two computers could not connect directly, so the movie is going through a relay server'
+                : 'The movie is going straight between the two computers'
+            }
           >
-            Relayed
+            <span className={`size-1.5 rounded-full ${relayed ? 'bg-butter' : 'bg-ok'}`} />
+            {relayed ? (relayMinutes > 0 ? `Relayed · ${relayMinutes} min left` : 'Relayed') : 'Direct'}
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -593,6 +716,26 @@ export function Watching({
                 setError(mediaErrorText(event.currentTarget.error))
               }}
             />
+
+            {/* §28.49: reactions climb over the movie for everyone in the room. */}
+            <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+              {floats.map((float) => (
+                <span
+                  key={float.key}
+                  className="reaction"
+                  style={
+                    {
+                      left: `${float.left}%`,
+                      '--drift': `${float.drift}px`,
+                      '--scale': float.scale,
+                      '--tilt': `${float.tilt}deg`,
+                    } as CSSProperties
+                  }
+                >
+                  {float.emoji}
+                </span>
+              ))}
+            </div>
 
             {/* §14.3: each remote camera is a draggable picture-in-picture. */}
             {cams.map((one, index) => (
@@ -905,9 +1048,73 @@ export function Watching({
             <div className="h-6 px-4 text-xs text-muted-foreground">
               {typing && typing.until > Date.now() ? `${typing.name} is typing...` : ''}
             </div>
-            <div className="border-t p-3">
+            {/* §28.49: one tap throws an emoji on everyone's screen. The pencil
+                makes the row yours; it resets with the room. */}
+            <div className="border-t px-4 py-2">
+              <div className="flex flex-wrap items-center gap-0.5">
+                {quick.map((emoji) => (
+                  <span key={emoji} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => sendReaction(emoji)}
+                      className="grid size-8 place-items-center rounded-md text-lg leading-none transition-colors hover:bg-accent"
+                      aria-label={`Send ${emoji} to everyone`}
+                    >
+                      {emoji}
+                    </button>
+                    {editingReactions && (
+                      <button
+                        type="button"
+                        onClick={() => setQuick((current) => current.filter((one) => one !== emoji))}
+                        className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-secondary text-secondary-foreground"
+                        aria-label={`Remove ${emoji}`}
+                      >
+                        <X className="size-2.5" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+                <Button
+                  variant="quiet"
+                  size="icon"
+                  className="ml-auto size-8"
+                  aria-label={editingReactions ? 'Done editing reactions' : 'Choose your reactions'}
+                  aria-pressed={editingReactions}
+                  title="Choose your reactions"
+                  onClick={() => setEditingReactions((current) => !current)}
+                >
+                  <Pencil className="size-3.5" />
+                </Button>
+              </div>
+              {editingReactions && (
+                <form
+                  className="mt-2 flex flex-wrap items-center gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    addQuick()
+                  }}
+                >
+                  <input
+                    value={customEmoji}
+                    onChange={(event) => setCustomEmoji(event.target.value)}
+                    placeholder="Any emoji"
+                    aria-label="An emoji to add to your row"
+                    maxLength={8}
+                    className="h-8 w-28 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
+                  />
+                  <Button variant="secondary" size="sm" type="submit" disabled={!customEmoji.trim()}>
+                    Add
+                  </Button>
+                  <Button variant="link" size="sm" type="button" onClick={() => setQuick(DEFAULT_REACTIONS)}>
+                    Reset
+                  </Button>
+                </form>
+              )}
+            </div>
+            <div className="px-3 pb-3 pt-2">
               <div className="flex items-end gap-2">
                 <textarea
+                  ref={composer}
                   rows={1}
                   maxLength={500}
                   value={draft}
@@ -924,6 +1131,28 @@ export function Watching({
                   placeholder="Add your commentary…"
                   className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none rounded-md border bg-background px-3 py-2.5 text-sm"
                 />
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="quiet" size="icon" className="h-10 w-10" aria-label="Add an emoji to your message">
+                      <SmilePlus />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="cinema-theme w-64 rounded-lg" align="end">
+                    <div className="grid grid-cols-8 gap-1">
+                      {CHAT_EMOJI.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => insertEmoji(emoji)}
+                          className="grid size-7 place-items-center rounded text-lg leading-none hover:bg-accent"
+                          aria-label={`Insert ${emoji}`}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
                 <Button variant="hero" size="icon" className="h-10 w-10" aria-label="Send message" disabled={!draft.trim()} onClick={send}>
                   <Send />
                 </Button>

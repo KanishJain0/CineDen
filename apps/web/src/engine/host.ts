@@ -152,7 +152,11 @@ export function createHost(
     }
     // §28.37: the reason travels with the stop, so a viewer never has to guess
     // whether the byte cap or the free window's end paused the movie.
-    const key = `${relay.mode}|${relay.spent}|${relay.why}`
+    // `until` is part of the key: the window starts a few seconds after the
+    // session is already relayed, so without it the guest would be told the
+    // path but never its end time (§28.49). A fixed end time does not change
+    // again, so this cannot become a per-tick broadcast.
+    const key = `${relay.mode}|${relay.spent}|${relay.why}|${relay.until}`
     if (key !== relaySent) {
       relaySent = key
       broadcast({
@@ -162,6 +166,7 @@ export function createHost(
         bytes: relay.bytes,
         limit: relay.limit,
         why: relay.why,
+        until: relay.until,
       })
     }
   })
@@ -535,6 +540,7 @@ export function createHost(
           bytes: status.relay.bytes,
           limit: status.relay.limit,
           why: status.relay.why,
+          until: status.relay.until,
         })
       }
       startSync()

@@ -49,6 +49,14 @@ export type CtrlMessage =
       limit: number
       /** §28.37: why the stop happened — the byte cap, or the free window's end. */
       why: 'bytes' | 'time' | null
+      /**
+       * §28.49: when the free relay window ends, epoch ms, 0 when there is none.
+       * The room service names the end time, so both ends count down to the same
+       * moment; without it a guest could see that it is relayed but not whether
+       * it is nearly over. Additive: PROTOCOL_VERSION does not move (PLAN §9.1),
+       * and a viewer that does not know the field reads 0.
+       */
+      until: number
     }
 
 /** Server and companion responses, kept beside the frames that trigger them. */

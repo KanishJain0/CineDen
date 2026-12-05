@@ -676,6 +676,10 @@ export function createViewer(
             mode: message.mode,
             bytes: message.bytes,
             limit: message.limit,
+            // §28.49: the host's end time, so the guest's badge counts down to
+            // the same moment rather than only saying "Relayed". A host that is
+            // older than this field sends nothing, which reads as "no window".
+            until: Number.isFinite(message.until) ? message.until : 0,
             // Not sticky: a code lifts the stop, and the host says so.
             spent: message.spent,
             why: message.spent ? (message.why ?? 'bytes') : null,
