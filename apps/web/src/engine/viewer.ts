@@ -506,23 +506,16 @@ export function createViewer(
       return
     }
 
-    if (Math.abs(drift) > DRIFT_HARD) {
+    // §12.4: a nudge that has not closed the gap in 5 s is not working, and a
+    // seek finishes what the rate change cannot.
+    const escalating =
+      nudge !== null && localNow() - nudge.startedAt > NUDGE_SETTLE_MS && Math.abs(drift) > Math.abs(nudge.drift) - 0.05
+    if (Math.abs(drift) > DRIFT_HARD || escalating) {
       // §28.54: a small correction has to land on data the element has, or it
       // starts the same round again; a guest that is properly behind has to be
       // taken to the host's playhead instead of waiting for a buffer that will
       // not reach it.
-      if (!maySeekTo(expected, drift)) {
-        publish()
-        return
-      }
-      hardSeek(expected)
-      publish()
-      return
-    }
-    // §12.4: a nudge that has not closed the gap in 5 s is not working, and a
-    // seek finishes what the rate change cannot.
-    if (nudge && localNow() - nudge.startedAt > NUDGE_SETTLE_MS && Math.abs(drift) > Math.abs(nudge.drift) - 0.05) {
-      if (!maySeekTo(expected, drift)) {
+      if (!maySeekTo(expected)) {
         publish()
         return
       }
@@ -592,7 +585,7 @@ export function createViewer(
       // the bytes for it, or when the gap is a catch-up rather than a nudge — a
       // resume during a fresh range would otherwise throw that range away and
       // leave the viewer waiting again.
-      if (maySeekTo(expected, expected - video.currentTime)) hardSeek(expected)
+      if (maySeekTo(expected)) hardSeek(expected)
     }
     if (resuming) {
       setRate(1)
@@ -655,9 +648,10 @@ export function createViewer(
    * already established that the element is not seeking and is not starving, so
    * nothing is being thrown away to make it.
    */
-  function maySeekTo(target: number, drift: number): boolean {
-    if (Math.abs(drift) > CATCHUP_DRIFT) {
-      trace(`viewer: catch-up seek to ${target.toFixed(1)} (${Math.abs(drift).toFixed(1)}s behind)`)
+  function maySeekTo(target: number): boolean {
+    const gap = target - video.currentTime
+    if (Math.abs(gap) > CATCHUP_DRIFT) {
+      trace(`viewer: catch-up seek to ${target.toFixed(1)} (${Math.abs(gap).toFixed(1)}s behind)`)
       return true
     }
     return hasDataAt(target)

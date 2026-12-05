@@ -3318,8 +3318,20 @@ recorded loop the drift never passed ~1 s per cycle (the §12.5 pause keeps it t
 cannot re-enter the loop it was meant to end. Every such seek writes `viewer: catch-up seek to N`
 to the trace.
 
-**Not verified.** `npm run typecheck` exits 0 and the build is clean. The two-machine case has not
-been re-run: the evidence is the throttled harness plus the reasoning above, so the next two-PC
-run should include a big host jump (e.g. 5 min → 40 min) with the guest watching for the panel,
-and a guest that is deliberately put several minutes behind (suspend the guest tab, let the host
+**Re-measured on the product's own two-window path.** `scripts/evidence/28.54-far-seek.mjs` seats
+a host and a viewer through the room service and the companion, then clicks the host's bar to five
+places (55 %, 85 %, 15 %, 70 %, 95 %) of a 20-minute, 5.1 GB file — every jump far outside the
+element's buffered run, which is the condition the old build failed under. All 36 checks passed:
+the viewer reached the host's playhead every time (0.00–0.13 s off, 4.0–15.2 s after the click),
+kept `error === null`, and its trace held no `media error`, no refused range and no rejoin copy. An
+earlier run of the same script produced `viewer: catch-up seek to 837.0 (659.0s behind)` on one
+jump and settled 0.03 s off, so the catch-up path is exercised in the product and not only in the
+harness. Two checks that failed in that run were the script's, not the player's: it read a §12.5
+pause for a dry viewer as a fault, and the checks now judge position and error state rather than
+`paused`.
+
+**Not verified.** `npm run typecheck` exits 0 and the build is clean. The measurements above are two
+windows on one machine, not two physical PCs: the link there is the loopback range server, so a
+real uplink's timing and the relay leg are still untested. The two-PC run should repeat the far
+jump, and add a guest deliberately put several minutes behind (suspend the guest tab, let the host
 play on, wake it) to see the catch-up seek instead of a permanent lag.
