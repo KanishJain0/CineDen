@@ -23,6 +23,8 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  /* §28.58: the player's red, for text that has to read over a photograph. */
+  --color-primary-bright: var(--primary-bright);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -59,6 +61,7 @@
   --popover: var(--card);
   --popover-foreground: var(--foreground);
   --primary: oklch(0.53 0.2 27);
+  --primary-bright: oklch(0.78 0.12 27);
   --primary-foreground: oklch(0.99 0.004 90);
   --secondary: oklch(0.29 0.045 158);
   --secondary-foreground: oklch(0.98 0.008 90);

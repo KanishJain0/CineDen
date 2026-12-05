@@ -3437,3 +3437,35 @@ Nothing else in the header changed.
 readable against the hero. **Not re-checked:** the `/how` page itself, which this only links to, and
 the same header when a future hero image is brighter or darker than this one — the colour is a
 token, so a different photograph is a different contrast question.
+
+## 28.58 The header link needs a backing, not a brighter red (2026-12-05)
+
+§28.57 chose the hero's red from the owner's screenshot, where the link vanished over the bright
+half of the photograph. Measuring the actual pixels showed that the reasoning was one-sided. The
+link is right-aligned in a container capped at 1280 px, so the photo slides underneath it as the
+window widens, and the background behind it flips:
+
+| window | behind the link | hero red `0.53 0.2 27` | player red `0.78 0.12 27` |
+| --- | --- | --- | --- |
+| 1280 | dark window pane and moon, median luminance 0.014 | **2.8:1**, below AA | 7.8:1 |
+| 1920 | pale cream blind, median luminance 0.73 | 4.4:1, marginal | **1.6:1**, invisible |
+
+Reconstructing the crop (`object-cover`, `object-center`, 550 px cover) rather than opening the
+page, because the owner asked for no browser tabs. No single red can pass both: AA for 12 px text
+needs a text luminance ≥ 0.213 against the dark pane and ≤ 0.106 against the cream blind, and those
+windows do not overlap. The cause is not the hue; it is that header text sits on a photograph with
+nothing behind it.
+
+So the link now uses the player's red, `0.78 0.12 27`, exposed as a token (`--primary-bright`, since
+`--primary` in the night theme is also the wordmark's dot and the landing button, which were not to
+change), on a `bg-background` pill — the same pill the "currently: off duty" chip beside it already
+wears. Measured 6.84:1 for that red on the night background. At `≤640 px` the pill is dropped: the
+phone cover puts the photograph at the bottom of the section, so the header there sits on solid
+green and the bare text is already legible, and a pill would have overflowed a 320 px header.
+
+**Deployed:** `how-link-pill-20261205a-001`, preview published, serving `index-DCQbSWwQ.css` and
+`index-Czc6o8hD.js`; the served stylesheet carries `--primary-bright:oklch(78% .12 27)` and the
+`sm:bg-background` utility, and the build exited 0.
+**Not verified:** the rendered header was not looked at (no browser tab opened, per the owner), so
+the pill's spacing beside the chip and the help button at 1280 and 1920 is unconfirmed, and 320 px
+header width was reasoned about, not measured.
