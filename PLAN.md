@@ -3565,3 +3565,20 @@ just sets the session and lets that effect remember it.
 paths are reasoned through: no seat → dialog on frame one; seat → nothing, then
 `Session`, which reconnects with the stored id; `leave` still calls `forgetSeat`
 before resetting, so walking away still asks in that room.
+
+## 28.63 The simplified restore is on the preview (2026-12-05)
+
+The owner asked for the simplified seat restore to be published. Built from
+`030bc2e` with `VITE_ROOM_ORIGIN` set: entry `index-Ba-9-hNl.js` (329,993 bytes),
+stylesheet unchanged (`index-DCQbSWwQ.css`). Deploy
+`seat-restore-simplified-20261205a-001` succeeded at 23:33:34Z and the preview
+reports `published: true` with that `deployed_at`.
+
+**Verified:** `GET /` answers 200 and names `assets/index-Ba-9-hNl.js`; that chunk
+answers 200 at 329,993 bytes — the same SHA-1 as the local build — and carries
+`cineden.seat.`; the stylesheet answers 200; the previous chunk
+(`index-cidp3icm.js`) now answers 404, so nothing is serving the old restore.
+**Not verified:** a reload on the live preview — no browser tab was opened, as
+asked. That check is still the owner's to make: reload a room page and the room
+should come back without the name dialog; leave the room and the next visit
+should ask.
