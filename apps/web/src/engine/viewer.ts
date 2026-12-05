@@ -477,6 +477,20 @@ export function createViewer(
     if (!started) return
     if (video.paused) void video.play().catch(() => undefined)
 
+    // §28.54: a moving playhead is not yet something to correct towards. While
+    // the element is seeking it already has a destination, and while it is short
+    // of data (`HAVE_FUTURE_DATA` is what playback needs) a correction only
+    // discards the range it is waiting for. A host jump of several minutes is
+    // exactly that case on a real uplink: each heartbeat that dragged the
+    // playhead forward cancelled the fresh range, so the bytes never arrived and
+    // the element eventually reported a network error — the panel that told a
+    // guest to leave and rejoin. Correcting a starved element is never right:
+    // waiting for it is.
+    if (video.seeking || video.readyState < 3) {
+      publish()
+      return
+    }
+
     // Until a round trip completes this number is the clock difference, not
     // drift: report it, and leave the element alone until it means something.
     if (!clock.synced()) {
@@ -485,6 +499,12 @@ export function createViewer(
     }
 
     if (Math.abs(drift) > DRIFT_HARD) {
+      // §28.54: and the seek itself has to land on data the element has, or it
+      // starts the same round again.
+      if (!hasDataAt(expected)) {
+        publish()
+        return
+      }
       hardSeek(expected)
       publish()
       return
@@ -492,6 +512,10 @@ export function createViewer(
     // §12.4: a nudge that has not closed the gap in 5 s is not working, and a
     // seek finishes what the rate change cannot.
     if (nudge && localNow() - nudge.startedAt > NUDGE_SETTLE_MS && Math.abs(drift) > Math.abs(nudge.drift) - 0.05) {
+      if (!hasDataAt(expected)) {
+        publish()
+        return
+      }
       hardSeek(expected)
       publish()
       return
@@ -554,8 +578,10 @@ export function createViewer(
       // §12.4: a gap that accumulated while paused is settled by a seek on
       // resume, never by a rate change. A `play` while already playing is not a
       // resume, and the rate band owns that gap: seeking there would turn every
-      // duplicate event into a visible jump.
-      hardSeek(expected)
+      // duplicate event into a visible jump. §28.54: only when the element has
+      // the bytes for it — a resume during a fresh range would otherwise throw
+      // that range away and leave the viewer waiting again.
+      if (hasDataAt(expected)) hardSeek(expected)
     }
     if (resuming) {
       setRate(1)
@@ -589,7 +615,17 @@ export function createViewer(
       publish()
       return
     }
-    video.currentTime = Math.max(0, expected)
+    const target = Math.max(0, expected)
+    // §28.54: a second seek to the place the element is already going is not a
+    // decision, it is churn — it cancels the range the first one opened. A host
+    // that jumps is followed once; only a target a whole band away counts as a
+    // new one while the first is still landing.
+    if (video.seeking && Math.abs(target - video.currentTime) < DRIFT_HARD) {
+      status.hostPosition = Math.max(0, position)
+      publish()
+      return
+    }
+    video.currentTime = target
     setRate(1)
     nudge = null
     status.resyncs += 1
@@ -597,6 +633,21 @@ export function createViewer(
     status.hostPosition = Math.max(0, position)
     if (playing && video.paused) void video.play().catch(() => undefined)
     publish()
+  }
+
+  /**
+   * §28.54: whether the element already holds data at this point. A correction
+   * may only move the playhead to a place the element can read: seeking to a
+   * spot it has no bytes for throws away the range it is fetching and opens
+   * another, and doing that once per heartbeat is how a host's big jump turned
+   * into a viewer that was told to rejoin.
+   */
+  function hasDataAt(target: number): boolean {
+    const ranges = video.buffered
+    for (let i = 0; i < ranges.length; i += 1) {
+      if (target >= ranges.start(i) - 0.5 && target <= ranges.end(i) - 0.2) return true
+    }
+    return false
   }
 
   /** How much media sits between the playhead and the end of its buffered run. */

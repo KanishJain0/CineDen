@@ -3262,3 +3262,49 @@ real media error — the fault needs the companion process suspended with the ho
 viewer scrubbed past its buffer (§28.48's second attempt), and that has not been repeated. The
 counts are reasoned from the recorded timings, not observed: the next run of that fault should show
 at most two re-attaches instead of one a minute.
+
+## 28.54 A host's big jump put the viewers in a rejoin loop (2026-12-05)
+
+The owner and a friend watched a movie over the internet. When the host clicked the timeline to
+jump far ahead, the friend's screen showed a media error and asked to leave and rejoin; joining
+again worked until the next big jump. Nothing in that path is a "seek" problem in the element: it
+was the drift correction fighting the seek the seek had started.
+
+**What the element was doing.** `applySync` corrected the viewer every 500 ms from the host's
+playhead. A jump of several minutes lands past everything this element has buffered, so its own
+seek opens a fresh range and `currentTime` sits at the target while the bytes arrive. The host's
+playhead meanwhile keeps advancing, so within two beats the measured drift passes `DRIFT_HARD`
+and the heartbeat hard-seeks the element *again* — a second later than the first, cancelling the
+range that first seek opened and opening another. The element then reports `waiting`/`seeking`,
+the host's §12.5 pause gives it three seconds of quiet, and on resume the same correction starts
+the same round. The range a viewer was waiting for is discarded every couple of seconds, so it
+never arrives; what finally surfaces is a failed response body (`MEDIA_ERR_NETWORK`), which is the
+copy that tells a guest to rejoin. A five-second skip never shows it because that position is
+already buffered.
+
+**Measured, not assumed.** A harness page — one real `<video>`, a local range server throttled to
+80 KB/s, the same correction rule the engine used — reproduced it in one window: after a 300 s seek
+the element sat in `seeking` with `readyState 1` for the whole 25 s window, its `currentTime`
+dragged forward by 14 corrections, and it never finished the seek. The same page with the rule
+below applied made the seek once (`seeked @300.0`), opened no further ranges, kept filling its
+buffer and reported no error. That is a model of the engine, not the engine: the viewer's own path
+through the Service Worker and WebRTC was not run.
+
+**The rule now.** A correction may only move an element that can accept one (§28.54 in the code):
+
+- While the element is `seeking`, or below `HAVE_FUTURE_DATA`, the heartbeat publishes and returns.
+  It already has a destination, or it has nothing to correct towards; a seek there discards the
+  range it is waiting for. Pausing for a dry viewer is §12.5's job, and the host does it.
+- A hard seek, from the drift band or from the nudge timeout, happens only if the target is inside
+  a buffered run (`hasDataAt`). If the host is ahead and the data is not there yet, waiting is
+  right: the element's buffer grows towards the host's playhead and the seek lands inside it a
+  beat or two later, instead of throwing the buffer away.
+- A resume seek (`applyPlay`) follows the same test, so resuming during a fresh range no longer
+  abandons it.
+- A `seek` that arrives while the element is already seeking to within `DRIFT_HARD` of the same
+  place is ignored: it is the same decision arriving twice, and it would cancel the range the first
+  one opened. A host that jumps is followed once.
+
+**Not verified.** `npm run typecheck` exits 0 and the build is clean. The two-machine case has not
+been re-run: the evidence is the throttled harness plus the reasoning above, so the next two-PC
+run should include a big host jump (e.g. 5 min → 40 min) with the guest watching for the panel.
