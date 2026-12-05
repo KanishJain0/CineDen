@@ -26,10 +26,16 @@ export function Landing() {
             <span className="hidden items-center gap-2 rounded-full bg-background px-3 py-2 text-xs sm:flex">
               <Moon className="size-4" /> currently: off duty
             </span>
-            {/* §28.57: the header sits on the photograph, where inherited light text
-                disappears over the bright half of it. The wordmark's dot already uses
-                this red, so the one link here joins it. */}
-            <Link to="/how" className="rounded-md text-xs font-medium text-primary underline-offset-4 hover:underline">
+            {/* §28.58: the header sits on the photograph. The hero's dark red drops to
+                2.8:1 over its dark window pane and the pale player red drops to 1.6:1
+                over the cream blind, so the link wears the bright red on a backing of
+                the page colour — the same pill as "currently: off duty" beside it.
+                Phones put the photo at the bottom of the cover, under solid green, so
+                there the link stays bare text in the bright red. */}
+            <Link
+              to="/how"
+              className="rounded-full text-xs font-medium text-primary-bright underline-offset-4 hover:underline sm:bg-background sm:px-3 sm:py-2"
+            >
               How it works
             </Link>
             <Button variant="quiet" size="icon" aria-label="Need a hand?" title="Need a hand?" onClick={() => setHelp(true)}>
