@@ -22,31 +22,22 @@ export function Room() {
 
   /**
    * §28.60: a reload is the same tab and the same room, so it asks nobody for
-   * a name they already gave. The seat is read in a layout effect, before the
-   * first paint, so the dialog never flashes in front of someone who has
-already answered; `asked` only becomes true once that read has happened.
+   * a name they already gave. The seat is read here, during render — a plain
+   * `sessionStorage` read — and put into the session in a layout effect, before
+   * the first paint, so the dialog never flashes in front of someone who has
+   * already answered.
    */
-  const [asked, setAsked] = useState(Boolean(name))
+  const seat = useMemo(() => (name ? null : recallSeat(code)), [code, name])
   useLayoutEffect(() => {
-    if (name) return
-    const seat = recallSeat(code)
-    if (seat) session.set(seat)
-    setAsked(true)
-  }, [code, name])
-
-  if (!asked) return null
+    if (!name && seat) session.set(seat)
+  }, [name, seat])
 
   if (!name) {
+    // Restoring: one frame of nothing, then the room. Never the question.
+    if (seat) return null
     return (
       <CenteredPage>
-        <NameDialog
-          open
-          onCancel={() => void navigate({ to: '/' })}
-          onDone={(value) => {
-            session.set({ name: value, isHost: hostedHere })
-            rememberSeat(code, { name: value, isHost: hostedHere })
-          }}
-        />
+        <NameDialog open onCancel={() => void navigate({ to: '/' })} onDone={(value) => session.set({ name: value, isHost: hostedHere })} />
         <p className="text-sm text-muted-foreground">Room {code}</p>
       </CenteredPage>
     )
@@ -60,7 +51,8 @@ function Session({ code }: { code: string }) {
   const room = useRoom({ code, me: name, role: isHost ? 'host' : 'viewer', file: isHost ? file : null })
 
   /** §28.60: whichever way this tab got here — the landing page, /new, a code
-   * link — the seat it is actually sitting in is what a reload comes back to. */
+   * link, or the name dialog — this is the one place the seat is written, so a
+   * reload comes back to it. */
   useEffect(() => {
     if (name) rememberSeat(code, { name, isHost })
   }, [code, name, isHost])
