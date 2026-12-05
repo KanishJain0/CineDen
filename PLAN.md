@@ -3578,7 +3578,24 @@ reports `published: true` with that `deployed_at`.
 answers 200 at 329,993 bytes — the same SHA-1 as the local build — and carries
 `cineden.seat.`; the stylesheet answers 200; the previous chunk
 (`index-cidp3icm.js`) now answers 404, so nothing is serving the old restore.
-**Not verified:** a reload on the live preview — no browser tab was opened, as
-asked. That check is still the owner's to make: reload a room page and the room
-should come back without the name dialog; leave the room and the next visit
-should ask.
+**Not verified at deploy time:** a reload on the live preview — the owner made
+that check the next thing they asked for, so it has its own account here.
+
+**Then verified end to end, headlessly (2026-12-05):**
+`C:/Users/kanis/AppData/Local/Temp/seat-verify.mjs` drives the deployed preview
+over the Chrome DevTools Protocol in `--headless=new`, with its own throwaway
+profile — no window, and nothing in the owner's browser. Both roles were run,
+a `#host=1` room and a plain code link, and both report the same sequence: the
+dialog on the first visit; the typed name arrives in the lobby with
+`cineden.seat.<code>` holding `{"name":"Buffy","isHost":…}`; after
+`Page.reload({ignoreCache:true})` the room comes back with **no dialog** — and a
+`MutationObserver` armed before the reload never saw the dialog at any point, so
+there was no flash either — with the seat still stored; the header's Leave (with
+its confirm) lands on `/` with the key gone; opening that room again shows the
+dialog with no key present.
+
+One incidental sighting: the first run reused a room code from a previous probe
+and, after its reload, fell to the "Can't reach the room service" page (which
+offers "Back to start", the same `leave` handler). The second run used a fresh
+code and stayed in the lobby before and after the reload, so that was stale-room
+behaviour, not the restore path. Neither run's seat behaviour differed.
