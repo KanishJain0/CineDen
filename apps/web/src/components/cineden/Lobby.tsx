@@ -29,11 +29,18 @@ type Props = {
 
 export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
   const [draft, setDraft] = useState('')
-  const chatEnd = useRef<HTMLDivElement>(null)
+  /**
+   * §28.61: the list scrolls itself. `scrollIntoView` on a node inside it moves
+   * *every* scrollable ancestor, the window included, so a message — a sent
+   * one, or a notice — yanked the page, and on a phone it landed back at the
+   * top. Setting `scrollTop` on this one box cannot move anything else.
+   */
+  const chatList = useRef<HTMLDivElement>(null)
   const viewers = members.filter((member) => member.role === 'viewer')
 
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ block: 'end' })
+    const list = chatList.current
+    if (list) list.scrollTop = list.scrollHeight
   }, [msgs])
 
   const send = () => {
@@ -89,7 +96,7 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, t
                 </span>
                 <span className="text-[10px] text-muted-foreground">Gone when the movie starts</span>
               </div>
-              <div className="h-44 space-y-3 overflow-y-auto px-4 py-4">
+              <div ref={chatList} className="h-44 space-y-3 overflow-y-auto px-4 py-4">
                 {msgs.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No messages yet. Say hi while everyone settles in.</p>
                 ) : (
@@ -104,9 +111,7 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, t
                         <p className="whitespace-pre-wrap break-words text-sm">{message.text}</p>
                       </div>
                     ),
-                  )
-                )}
-                <div ref={chatEnd} />
+                                  ))}
               </div>
               <div className="h-5 px-4 text-xs text-muted-foreground">
                 {typing && typing.until > Date.now() ? `${typing.name} is typing...` : ''}

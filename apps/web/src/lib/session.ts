@@ -5,9 +5,56 @@ export type SessionFile = { name: string; size: number; mime: string }
 
 type Session = { name: string; isHost: boolean; file: SessionFile | null }
 
-// In memory only: RULES C1–C4 promise nothing is stored, so no localStorage.
+/** The seat a tab is sitting in, as remembered for one room. */
+export type Seat = { name: string; isHost: boolean }
+
+// In memory: the name lives here for the life of the page. Nothing goes to
+// localStorage or a cookie (RULES C1).
 let state: Session = { name: '', isHost: false, file: null }
 const listeners = new Set<() => void>()
+
+/**
+ * §28.60, RULES C2: a reload used to ask for the name again — at the moment a
+ * person is already trying to get back into the movie — because the session was
+ * only ever in memory. The answer now also goes to this tab's `sessionStorage`,
+ * the same place the relay token already lives (§28.36): it dies with the tab,
+ * it is not shared with a new tab, and it is not `localStorage`, so nothing
+ * outlives the session that asked. Per room, so a code opened in this tab is the
+ * only one that gets the answer back.
+ */
+const SEAT_PREFIX = 'cineden.seat.'
+
+export function rememberSeat(room: string, seat: Seat): void {
+  try {
+    window.sessionStorage.setItem(SEAT_PREFIX + room, JSON.stringify(seat))
+  } catch {
+    // Storage can be refused (a locked-down browser). The room still works: it
+    // just asks again after a reload.
+  }
+}
+
+export function recallSeat(room: string): Seat | null {
+  try {
+    const raw = window.sessionStorage.getItem(SEAT_PREFIX + room)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<Seat> | null
+    if (!parsed || typeof parsed.name !== 'string') return null
+    const name = parsed.name.trim().slice(0, 24)
+    if (!name) return null
+    return { name, isHost: parsed.isHost === true }
+  } catch {
+    return null
+  }
+}
+
+/** Leaving is not reloading: a seat the person walked away from is forgotten. */
+export function forgetSeat(room: string): void {
+  try {
+    window.sessionStorage.removeItem(SEAT_PREFIX + room)
+  } catch {
+    // Nothing was stored, so there is nothing to forget.
+  }
+}
 
 export const session = {
   get: () => state,

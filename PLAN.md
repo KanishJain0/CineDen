@@ -3489,3 +3489,54 @@ copies fetched either side of the deploy.
 **Not verified:** the camera strip in a running room — this machine's browser has no camera device
 and no browser tab was opened (§28.56 already measured the layout in the deployed preview with a
 synthetic track; that measurement still stands, it was the same code).
+
+## 28.60 A reload keeps its seat (2026-12-05)
+
+A reload asked for the name again. That is the worst moment for it: the page had
+just dropped a person who was already in the room, and the first thing it did was
+make them retype what it already knew. The session store was in memory only, so
+every refresh — and every crash recovery, which is the case this actually hurts —
+started from the name dialog. The reconnect work (§10.6, §28.53) made reloads
+common enough that the dialog became the main friction in the spike.
+
+The seat now goes into this tab's `sessionStorage`, keyed per room
+(`cineden.seat.<code>`), which is exactly where the relay token already lives
+(§28.36) and for the same reason: it dies with the tab, a new tab starts empty,
+and it is not `localStorage`. `lib/session.ts` gained `rememberSeat`,
+`recallSeat` and `forgetSeat`; `pages/room.tsx` reads the seat in a
+`useLayoutEffect` — before the first paint, so the dialog never flashes in front
+of someone who has already answered — remembers the seat on arrival whatever
+route brought the tab there (landing, `/new`, a code link), and forgets it on
+`leave`. A different room in the same tab still asks, because the key is the
+room.
+
+RULES changed with it, because the old wording was true and the new behaviour is
+not. C1 now names `sessionStorage` as one of the places a name may exist; C2 is
+"asked once per tab, per room" instead of "requested every time", and says the
+answer is forgotten on leaving and dies with the tab. The change is deliberately
+the narrowest that makes a reload free: nothing survives the tab, nothing is
+shared with a new tab, and no new storage key exists for anything but a name and
+a role. One consequence worth knowing: a duplicated tab copies `sessionStorage`,
+so the copy comes back as the same name in the same room with a second id.
+
+## 28.61 The waiting room's chat no longer moves the page (2026-12-05)
+
+Sending a message on the sofa page snapped the whole page back to the top. The
+cause was `chatEnd.current?.scrollIntoView({ block: 'end' })`: a call on a node
+inside the chat list scrolls *every* scrollable ancestor, and the outermost one
+is the window. So each message — and each notice — re-aligned the document, not
+just the 11rem list.
+
+Measured, not guessed: `lobby-scroll.html` reproduces the call with the app's
+built CSS in headless Chrome, at 390×844 and at 1280×800, and both report
+`before=520 after=0`. The list scrolls to its end (225px) and the window lands at
+the top in the same frame, which is the reported symptom exactly.
+
+`Lobby` now holds a ref to the list itself and sets `scrollTop = scrollHeight` on
+it. That moves the one box it is allowed to move, and nothing else. A harness of
+the same card also confirms the other half: typing alone (the composer grows via
+`field-sizing: content`) leaves `scrollY` untouched at both widths, so the
+composer is not the culprit and is unchanged.
+
+The player's copy of this pattern (`Watching.tsx`) is left alone: the player is
+`h-dvh` with no document scroll, so the same call cannot move the window there.
