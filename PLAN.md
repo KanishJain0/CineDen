@@ -3163,3 +3163,24 @@ at 1; an older host sends nothing and the viewer reads 0, which is exactly "no w
 the badge against a real relayed pair (including the guest's countdown), and the reaction animation
 at a real frame rate — none of these were opened, and this section claims only that the build is
 clean.
+
+## 28.50 The waiting room has a chat of its own (2026-12-05)
+
+The lobby was a sofa, a code and a start button, and nothing to say while two people waited for the
+third. The player's chat existed the whole time (`useRoom` keeps `msgs` for the room, not for a
+screen), so this is a surface, not a transport: `Lobby.tsx` now renders the same message list, the
+same typing line and the same composer the player has, in the product's own panel — a `bg-card`
+block with a hairline border and a `rounded-md` corner, the player's header with the message icon,
+the player's placeholder-and-send layout. Messages have no timestamp here because no movie has
+started, so `sendChat` is called with `at: 0`; the player's clickable clock would point at nothing.
+
+**The waiting room's chat does not become the movie's.** PLAN §16's chat is per room and dies with
+it (RULES C4); nothing promises that a conversation held on the couch reappears over the film, and
+the owner asked for it to be discarded. Both sides clear it when the phase turns `started`: the
+host in `start()`, a viewer in the `start` handler — the same moment the screen changes, so nobody
+sees their own line jump from lobby to player. The room service keeps nothing either way; its chat
+is a broadcast, and the only copy was in the tabs.
+
+**Verified:** `npm run typecheck` and `vite build` exit 0. Not verified: a real two-tab wait, an
+actual message crossing to the other seat, and the clear-on-start — the lobby needs a host with the
+companion app, which was not run for this change.

@@ -157,6 +157,10 @@ function Session({ code }: { code: string }) {
       hostName={room.hostName}
       members={room.members}
       file={isHost ? file : room.hostFile}
+      msgs={room.msgs}
+      typing={room.typing}
+      sendChat={room.sendChat}
+      sendTyping={room.sendTyping}
       onStart={room.start}
       onLeave={leave}
     />
