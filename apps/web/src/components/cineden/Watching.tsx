@@ -702,7 +702,14 @@ export function Watching({
               }}
               onPause={() => setPlaying(false)}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-              onLoadedMetadata={(event) => setDur(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+              onLoadedMetadata={(event) => {
+                // §28.53: a recovered source has its metadata back, so the media
+                // error under it is over even when the host is paused and no
+                // `play` event ever arrives to clear it. The host has no
+                // recovery, so its panel keeps saying what went wrong.
+                if (!isHost) setError(null)
+                setDur(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)
+              }}
               onWaiting={() => setBuffering(true)}
               onPlaying={() => setBuffering(false)}
               onCanPlay={() => setBuffering(false)}

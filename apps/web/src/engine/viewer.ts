@@ -86,7 +86,12 @@ const RECONNECT_MS = 1500
  */
 const RECOVERY_DELAY_MS = 1000
 const MAX_RECOVERIES = 2
-/** A healthy stretch between two errors makes the second one a new failure. */
+/**
+ * §28.53: how long the element must play *continuously* in band before a failure
+ * counts as a new one. It is a continuous run, not "30 s since any good
+ * heartbeat": the old form was refreshed by the first seconds of every recovery
+ * cycle, so a source that never came back was retried for ever.
+ */
 const HEALTHY_RESET_MS = 30_000
 /**
  * §28.47: a recovered element asks for the file's head before it can be moved
@@ -196,8 +201,10 @@ export function createViewer(
    * opens is answered small (§28.47).
    */
   let recoverTo: number | null = null
-  /** When the element last looked healthy, so a failure later counts as new. */
-  let healthyAt = 0
+  /** §28.53: when the current continuous healthy run began; 0 while it is broken. */
+  let healthySince = 0
+  /** How long the last finished healthy run lasted, which is what an error reads. */
+  let healthyRunMs = 0
   /** §28.46: every listener this viewer registers, removed together on stop(). */
   const listeners = new AbortController()
   /** This tab's seat in the room; the host addresses its offer to exactly this. */
@@ -335,9 +342,14 @@ export function createViewer(
     const reason = describe(video.error ?? new Error('the element stopped reading'))
     trace(`viewer: media error ${reason}`)
     status.lastError = reason
-    // A failure this soon after the last one is the same failure still
-    // going on; a healthy stretch in between starts the count again.
-    if (localNow() - healthyAt > HEALTHY_RESET_MS) recoveries = 0
+    // §28.53: a failure this soon after the last one is the same failure still
+    // going on. Only a long continuous healthy run in between makes it a new
+    // one — a run still open at the error counts up to this moment, and one the
+    // element left when it ran dry keeps the length it was measured at.
+    const healthyFor = healthySince !== 0 ? localNow() - healthySince : healthyRunMs
+    if (healthyFor > HEALTHY_RESET_MS) recoveries = 0
+    healthySince = 0
+    healthyRunMs = 0
     if (!navigator.serviceWorker.controller || recoveries >= MAX_RECOVERIES) {
       status.state = 'the movie could not be read'
       publish()
@@ -399,6 +411,24 @@ export function createViewer(
   }
 
   /**
+   * §28.53: one heartbeat's verdict on the element. Healthy means it is running
+   * the host's playhead in band and actually reading: a dead source's couple of
+   * seconds of buffered replay is not a healthy stretch. A run that stops being
+   * healthy is measured and forgotten, so the stall in front of an error is not
+   * counted as health either.
+   */
+  function noteHealth(healthy: boolean) {
+    if (healthy) {
+      if (healthySince === 0) healthySince = localNow()
+      return
+    }
+    if (healthySince !== 0) {
+      healthyRunMs = localNow() - healthySince
+      healthySince = 0
+    }
+  }
+
+  /**
    * §12.3: measure against the host's clock, then correct inside the §12.4 band.
    *
    * `sentAt` is in the host's clock, so the elapsed time needs the §12.2 offset.
@@ -418,10 +448,15 @@ export function createViewer(
     // (§28.45, §28.47).
     status.hostPosition = Math.max(0, expected)
 
-    if (video.readyState < 2) return
+    if (video.readyState < 2) {
+      noteHealth(false)
+      return
+    }
 
     const drift = expected - video.currentTime
-    if (message.playing && Math.abs(drift) <= DRIFT_SOFT) healthyAt = localNow()
+    // §28.53: paused, seeking, or waiting on a buffer is not a healthy stretch,
+    // however well the numbers happen to line up.
+    noteHealth(message.playing && !video.paused && !video.seeking && Math.abs(drift) <= DRIFT_SOFT)
     status.position = video.currentTime
     status.driftNowMs = drift * 1000
     status.driftMaxMs = Math.max(status.driftMaxMs, Math.abs(drift) * 1000)
@@ -832,6 +867,10 @@ export function createViewer(
         if (recoverTo === null) return
         const position = recoverTo
         recoverTo = null
+        // §28.53: the new source has its metadata, so the failure that cost the
+        // old one is history — including for a viewer whose host is paused and
+        // will never send the `play` that used to clear it.
+        status.lastError = null
         video.currentTime = Math.max(0, position)
         if (hostPlaying !== false) void video.play().catch(() => undefined)
       },
