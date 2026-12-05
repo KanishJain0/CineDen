@@ -49,6 +49,10 @@ export function How() {
           Two or three people watch the same movie file, at the same second, at full quality. The file stays on the
           host's computer. It is never uploaded to us and never copied to anyone else's.
         </p>
+        {/* §28.51: every promise on this page is about the build you are using,
+            not about a version that does not exist yet. Saying so once keeps the
+            page honest if a feature is ever added or removed. */}
+        <p className="mt-3 text-sm text-muted-foreground">This page describes how it works today.</p>
 
         <div className="mt-10">
           <Section label="the idea" title="One file, shared as a picture">
@@ -63,8 +67,9 @@ export function How() {
               your friend receives are exactly the bytes on your disk.
             </p>
             <p>
-              Nothing is stored. There are no accounts, no names kept, no history, no copy left behind. When the movie
-              ends or the host leaves, the room is gone.
+              Nothing about the movie is kept. There is no history, no library, no copy left behind, and when the movie
+              ends or the host leaves the room is gone. Today you join with a name rather than with an account, and that
+              name lives in the room and goes with it.
             </p>
           </Section>
 
@@ -87,8 +92,8 @@ export function How() {
               </li>
             </ol>
             <p>
-              A name is asked every time and lives only in the room. Duplicate names are shown as "Alex (2)" so nobody
-              is confused about who is talking.
+              A name is asked when you join and lives only in the room. Duplicate names are shown as "Alex (2)" so
+              nobody is confused about who is talking.
             </p>
           </Section>
 
@@ -163,7 +168,7 @@ export function How() {
 
           <Section label="the limits" title="What it does not do">
             <ul className="space-y-1.5">
-              <li>No accounts, no sign-up, no email, no profile. A name is asked every time and forgotten.</li>
+              <li>There is nothing to sign up for. You choose a name when you join, and it is forgotten with the room.</li>
               <li>No uploads, no downloads, no library, no watch history. Guests never get a copy of the file.</li>
               <li>Three people per room, host included.</li>
               <li>Windows in Chrome, Edge or Firefox is the supported setup. Safari and phones are not supported yet.</li>

@@ -3184,3 +3184,27 @@ is a broadcast, and the only copy was in the tabs.
 **Verified:** `npm run typecheck` and `vite build` exit 0. Not verified: a real two-tab wait, an
 actual message crossing to the other seat, and the clear-on-start — the lobby needs a host with the
 companion app, which was not run for this change.
+
+## 28.51 The public page describes today, not forever (2026-12-05)
+
+The owner intends to consider accounts later, if there is traffic to justify them. The `/how` page
+was written in absolutes — "there are no accounts", "a name is asked every time", "no accounts, no
+sign-up, no email, no profile" — and an absolute is a promise about every future build. The page now
+says once, under the lede, that it **describes how it works today**, and the three claims that were
+about identity were rewritten as present-tense facts instead of permanent ones: joining asks for a
+name, that name lives in the room, and the room takes it with it. The retention claims that stay
+absolute are the ones the architecture enforces — the movie is never uploaded, never copied to a
+guest, never stored, and no history or library exists — because those are properties of how the
+bytes travel, not of what a screen offers.
+
+**This does not decide the account question.** RULES A8 ("no accounts, no sign-up, no profile") and
+C1/C2 (names asked every time, memory only) still stand, and PLAN §15.1/§19 still specify them. An
+account option is a change to those rules and to this plan, agreed before it is built (RULES I3),
+not something this copy edit permits. What this edit guarantees is narrower: the public page will
+not have promised its absence.
+
+**Note for the owner:** the landing footer still reads "No accounts. Nothing stored." It is not the
+page this request named, so it was left alone; it is the same kind of absolute if accounts are ever
+built.
+
+**Verified:** `npm run typecheck` and `vite build` exit 0.
