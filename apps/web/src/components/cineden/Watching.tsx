@@ -1056,6 +1056,43 @@ export function Watching({
             {/* §28.49: one tap throws an emoji on everyone's screen. The pencil
                 makes the row yours; it resets with the room. */}
             <div className="border-t px-4 py-2">
+              {/* §28.55: the picker sits *above* the row while editing. Its panel opens
+                  upward, and a row underneath the trigger would be the one thing it
+                  covered — the row is where a picked emoji lands, so it has to stay
+                  visible while the panel is open. */}
+              {editingReactions && (
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  {/* §28.49: the row is filled from the picker, not typed into:
+                      an emoji is not something a plain field can be asked for. */}
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button variant="secondary" size="sm" aria-label="Pick an emoji to add to your reactions">
+                        <SmilePlus className="size-4" />
+                        Pick an emoji
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="cinema-theme w-64 rounded-lg" align="start">
+                      <div className="grid grid-cols-8 gap-1">
+                        {CHAT_EMOJI.map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => addQuick(emoji)}
+                            disabled={quick.includes(emoji)}
+                            className="grid size-7 place-items-center rounded text-lg leading-none hover:bg-accent disabled:opacity-30"
+                            aria-label={`Add ${emoji} to your reactions`}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                  <Button variant="link" size="sm" type="button" onClick={() => setQuick(DEFAULT_REACTIONS)}>
+                    Reset
+                  </Button>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-0.5">
                 {quick.map((emoji) => (
                   <span key={emoji} className="relative">
@@ -1091,39 +1128,6 @@ export function Watching({
                   <Pencil className="size-3.5" />
                 </Button>
               </div>
-              {editingReactions && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {/* §28.49: the row is filled from the picker, not typed into:
-                      an emoji is not something a plain field can be asked for. */}
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button variant="secondary" size="sm" aria-label="Pick an emoji to add to your reactions">
-                        <SmilePlus className="size-4" />
-                        Pick an emoji
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="cinema-theme w-64 rounded-lg" align="start">
-                      <div className="grid grid-cols-8 gap-1">
-                        {CHAT_EMOJI.map((emoji) => (
-                          <button
-                            key={emoji}
-                            type="button"
-                            onClick={() => addQuick(emoji)}
-                            disabled={quick.includes(emoji)}
-                            className="grid size-7 place-items-center rounded text-lg leading-none hover:bg-accent disabled:opacity-30"
-                            aria-label={`Add ${emoji} to your reactions`}
-                          >
-                            {emoji}
-                          </button>
-                        ))}
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                  <Button variant="link" size="sm" type="button" onClick={() => setQuick(DEFAULT_REACTIONS)}>
-                    Reset
-                  </Button>
-                </div>
-              )}
             </div>
             <div className="px-3 pb-3 pt-2">
               <div className="flex items-end gap-2">

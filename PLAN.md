@@ -3351,7 +3351,39 @@ are unchanged, as is the rule that the row lives only in `Watching`'s state (C4)
 was added: the popover and the palette were already in the build, and `SmilePlus` was already
 imported for the composer.
 
+### 28.55.1 The panel covered the row it was filling (2026-12-05)
+
+The picker was placed *under* the reaction row. A popover anchored to a trigger at the bottom of
+the chat opens upward, so the panel landed exactly over the row it was filling: a picked emoji
+appeared behind the panel, and on a phone the 158 px grid covered most of the 287 px chat column.
+It never clipped — the panel is portalled and flips/shrinks to stay on screen — but the one thing
+the editor exists to show was the one thing it hid.
+
+The trigger line (picker and **Reset**) now comes *above* the row while editing
+(`mb-1` instead of `mt-2`). The panel still opens upward, so it covers only the message list, which
+is the honest thing for it to cover: messages are scrollable and already pass under every popover
+on the screen. The row sits below the trigger and stays visible while emoji are added.
+
+**Measured in the deployed preview**, `emoji-picker-above-row-20261205a-001`, a real room with a
+seated guest, driving the same clicks the owner would make:
+
+| viewport | panel | gap to the trigger above | overlaps trigger, row or composer | inside viewport |
+| --- | --- | --- | --- | --- |
+| 1280×800, 8 reactions (row wraps to 2 lines) | 256×158, `data-side=top`, x 977 | 3.8 px | no | yes |
+| 1024×768, 8 reactions | 256×158, x 720.8 | 3.6 px | no | yes |
+| 390×844, chat is a 34 vh bottom sheet | 256×158, x 16 | 32 px | no | yes |
+
+At 390 the panel's top edge lands within a pixel of the chat sheet's top edge: the panel is 158 px
+and the sheet 287 px, so it fits without being pushed or clipped. Picking a cell adds the emoji to
+the row while the panel stays open (😂 ❤️ 🔥 👏 😮 🎉 grew to eight with 🙂 and 🍿), and a cell for an
+emoji already in the row is dimmed and disabled; both were exercised in that room. Resizing the
+window while the panel was open left the popper at the old anchor for a moment before it re-placed
+itself, which is Radix's behaviour and not a change made here.
+
+**Not verified:** a real touch device (the 390 px case was a resized desktop window, so neither the
+software keyboard nor a real finger was involved), and the row at its ten-emoji cap on a phone,
+where it wraps to three lines inside the 34 vh sheet.
+
 **Verified:** `npm run typecheck` and `vite build` with `VITE_ROOM_ORIGIN` both exit 0, and the
 deployed preview (`emoji-picker-20261205a-001`, published) serves `index-BDYEhlaJ.js`, which
-contains the new **Pick an emoji** trigger. **Not verified:** the panel and the popover's placement
-in the narrow chat sidebar were not opened in a browser; the owner was given the click path instead.
+contains the new **Pick an emoji** trigger.
