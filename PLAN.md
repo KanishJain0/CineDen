@@ -3540,3 +3540,28 @@ composer is not the culprit and is unchanged.
 
 The player's copy of this pattern (`Watching.tsx`) is left alone: the player is
 `h-dvh` with no document scroll, so the same call cannot move the window there.
+
+## 28.62 The seat restore, read again (2026-12-05)
+
+§28.60 worked but carried two pieces of state for one question. `Room` held
+`asked` next to the session's `name`, only to distinguish "the seat has not been
+read yet" from "it was read and there is none", and the dialog wrote the seat to
+`sessionStorage` itself while `Session`'s mount effect wrote it again a moment
+later. Neither was needed.
+
+The read is now during render — `recallSeat(code)` is a read-only
+`sessionStorage` lookup, so it can happen before the first paint — held in one
+`useMemo` (`null` once a name exists). A layout effect puts that seat into the
+session; while it is there but not yet applied, the room renders nothing, which
+is also one frame of nothing, so the dialog still cannot flash. A tab with no
+seat renders the dialog on its very first frame instead of after an effect.
+
+There is now exactly one writer: `Session`'s effect, which is mounted however the
+tab arrived — landing page, `/new`, a code link, or the dialog — so the dialog
+just sets the session and lets that effect remember it.
+
+**Verified:** `tsc --noEmit` clean; build exits 0 with the expected entry chunk.
+**Not verified:** a real reload in a browser (no tab was opened, as asked). The
+paths are reasoned through: no seat → dialog on frame one; seat → nothing, then
+`Session`, which reconnects with the stored id; `leave` still calls `forgetSeat`
+before resetting, so walking away still asks in that room.
