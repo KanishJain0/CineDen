@@ -3469,3 +3469,23 @@ green and the bare text is already legible, and a pill would have overflowed a 3
 **Not verified:** the rendered header was not looked at (no browser tab opened, per the owner), so
 the pill's spacing beside the chip and the help button at 1280 and 1920 is unconfirmed, and 320 px
 header width was reasoned about, not measured.
+
+## 28.59 The camera bundle was already live; the republish changed no bytes (2026-12-05)
+
+The owner asked for a build and deploy so the "still unpublished" camera change would go live.
+Before rebuilding, the live chunk was checked against the source: `assets/index-Czc6o8hD.js` on the
+preview already contained the camera strip's own classes (`h-[46vh]`, `sticky top-0`) — that is
+§28.56's work from `f31fff4`, published at 14:41 in `camera-sheet-height-20261205a-001` and again
+with the header pill at 22:23. Nothing camera-related was waiting.
+
+The rebuild was run anyway, from `23bae6b` with `VITE_ROOM_ORIGIN` set, and is reproducible: it
+emitted the same `index-Czc6o8hD.js` and `index-DCQbSWwQ.css` as the previous build, so
+`camera-bundle-republish-20261205a-001` uploaded identical assets and the entry chunk's SHA-1 is
+unchanged (`638741d4…`) before and after.
+
+**Verified:** build exited 0; the published index answers 200 and still names those two assets; the
+served chunk answers 200 at 329,427 bytes, carries the camera classes, and hashes the same as the
+copies fetched either side of the deploy.
+**Not verified:** the camera strip in a running room — this machine's browser has no camera device
+and no browser tab was opened (§28.56 already measured the layout in the deployed preview with a
+synthetic track; that measurement still stands, it was the same code).
