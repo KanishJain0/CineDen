@@ -27,6 +27,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Seat, Wordmark } from './Shell'
 import { LeaveButton } from './LeaveButton'
 import { CameraTile } from './CameraTile'
+import { SeatPanel, type SeatOther } from './SeatPanel'
+import { NO_DEVICES, type Devices } from './DevicePicker'
 import { formatSize, formatTime } from '@/lib/format'
 import { pairing } from '@/lib/pairing'
 import { createHost, type Host, type HostStatus } from '@/engine/host'
@@ -151,6 +153,8 @@ export function Watching({
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
   const [cameraStatus, setCameraStatus] = useState<CameraStatus | null>(null)
   const [cams, setCams] = useState<RemoteCamera[]>([])
+  /** §28.68: the devices this tab's seat tile chose; `''` is the system default. */
+  const [devices, setDevices] = useState<Devices>(NO_DEVICES)
   const [idle, setIdle] = useState(false)
   const seen = useRef(msgs.length)
   const shownVoiceError = useRef<string | null>(null)
@@ -242,6 +246,18 @@ export function Watching({
       setCams([])
     }
   }, [code, isHost])
+
+  // §28.68: the devices chosen in the seat tile's settings. A speaker change
+  // applies to the voices already playing, a microphone change is picked up by
+  // the next hold, and a camera change reopens the track if one is live. `code`
+  // and `isHost` are here so a rebuilt channel is told the choice again.
+  useEffect(() => {
+    voice.current?.setInput(devices.mic)
+    voice.current?.setOutput(devices.speaker)
+  }, [devices.mic, devices.speaker, code, isHost])
+  useEffect(() => {
+    camera.current?.setDevice(devices.camera)
+  }, [devices.camera, code, isHost])
 
   useEffect(() => {
     const element = video.current
@@ -601,6 +617,22 @@ export function Watching({
   /** §28.56: a camera is labelled with the seat it belongs to, wherever it sits. */
   const camName = (id: string) =>
     id === HOST_ID ? hostName || 'Host' : (members.find((member) => member.id === id)?.name ?? 'Guest')
+  /**
+   * §28.68: the column's seats. Every other member gets one whether or not their
+   * camera is on, because a name is what the talking mark needs — and a member's
+   * signalling name is the host's fixed id or its own seat id.
+   */
+  const seats: SeatOther[] = members
+    .filter((member) => member.id !== meId)
+    .map((member) => {
+      const id = member.role === 'host' ? HOST_ID : member.id
+      return {
+        id,
+        name: member.role === 'host' ? hostName || member.name || 'Host' : member.name || 'Guest',
+        stream: cams.find((one) => one.id === id)?.stream ?? null,
+        talking: (voiceStatus?.talking ?? []).includes(id),
+      }
+    })
   // §12.5: the host is the one who has to say who it is holding the movie for.
   // The pre-flight panels own the stage while they are up: a "waiting for" box
   // behind them would say the movie is about to start when it is not.
@@ -1017,7 +1049,7 @@ export function Watching({
             className={`flex shrink-0 flex-col border-t bg-card md:h-auto md:w-80 md:border-l md:border-t-0 ${
               // §28.56: a 34 vh sheet has no room for a camera strip as well as the
               // message field, so with a camera live it takes the height it needs.
-              cams.length > 0 ? 'h-[46vh]' : 'h-[34vh]'
+              seats.length > 0 ? 'h-[46vh]' : 'h-[40vh]'
             }`}
           >
             <div className="flex h-16 shrink-0 items-center justify-between border-b px-5">
@@ -1035,13 +1067,24 @@ export function Watching({
                   desktop; on a phone the sheet is only a third of the screen tall, so a
                   fixed strip would have pushed the message field off the screen. Two-up
                   on a phone, one full-width tile per person once the column is 320 px. */}
-              {cams.length > 0 && (
-                <div className="sticky top-0 z-10 grid grid-cols-2 gap-2 bg-card pb-1 md:grid-cols-1">
-                  {cams.map((one, index) => (
-                    <CameraTile key={one.id} stream={one.stream} index={index} name={camName(one.id)} inline />
-                  ))}
-                </div>
-              )}
+              <div className="sticky top-0 z-10 bg-card pb-1">
+                <SeatPanel
+                  self={{
+                    name: me,
+                    stream: camera.current?.local() ?? null,
+                    cameraOn: cameraLive,
+                    micOn: voiceStatus?.state !== 'off',
+                    talking,
+                    cameraNote: cameraReason,
+                    micNote: voiceStatus?.state === 'blocked' ? (voiceStatus.error ?? 'Microphone blocked') : null,
+                    onCamera: toggleCamera,
+                    onMic: (held) => voice.current?.hold(held),
+                  }}
+                  others={seats}
+                  devices={devices}
+                  onDevices={setDevices}
+                />
+              </div>
               {msgs.length === 0 && <p className="text-sm text-muted-foreground">No messages yet.</p>}
               {msgs.map((message, index) => {
                 if (message.notice) {

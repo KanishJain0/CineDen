@@ -36,6 +36,10 @@ export type CameraQuality = 'wide' | 'small'
 
 export type Camera = {
   enable(on: boolean, quality?: CameraQuality): void
+  /** §28.68: open the next track from this camera; a live camera reopens at once. */
+  setDevice(deviceId: string): void
+  /** The track this tab is sending, for the seat's own preview. */
+  local(): MediaStream | null
   stop(): void
 }
 
@@ -81,6 +85,10 @@ export function createCamera(
   const peers = new Map<PeerId, Peer>()
   /** The one video track this tab holds, shared by every peer's sender. */
   let track: MediaStreamTrack | null = null
+  /** §28.68: the camera this tab was told to use; null is whatever the system picks. */
+  let device: string | null = null
+  /** The same track as a stream, for this tab's own preview in the seat tile. */
+  let localStream: MediaStream | null = null
   /** The size the caller asked for, so a re-enable can reopen at the same one. */
   let quality: CameraQuality = 'small'
   let stopped = false
@@ -259,7 +267,11 @@ export function createCamera(
       if (!pair) continue
       const before = relayedSeen.get(id)
       if (before && before.id === pair.id && pair.relayed) {
-        const delta = Math.max(0, pair.sent - before.sent) + Math.max(0, pair.received - before.received)
+        // §28.67: only what this side **sends** is counted here. Both ends hold
+        // the same pair, and each one sends the other direction, so counting
+        // `sent` alone on both ends meters every byte exactly once — adding
+        // `received` too metered each direction on both ends.
+        const delta = Math.max(0, pair.sent - before.sent)
         if (delta > 0) onRelayBytes(delta)
       }
       relayedSeen.set(id, pair)
@@ -274,11 +286,14 @@ export function createCamera(
     publish()
     try {
       trace('camera: asking for a camera')
-      const stream = await navigator.mediaDevices.getUserMedia({ video: SIZES[quality] })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { ...SIZES[quality], ...(device ? { deviceId: { exact: device } } : {}) },
+      })
       const opened = stream.getVideoTracks()[0]
       if (!opened) throw new Error('the camera gave no video track')
       track?.stop()
       track = opened
+      localStream = new MediaStream([opened])
       for (const peer of peers.values()) await peer.sender?.replaceTrack(opened).catch(() => undefined)
       status.state = 'live'
       trace(`camera: open at ${quality}`)
@@ -294,6 +309,7 @@ export function createCamera(
     for (const peer of peers.values()) void peer.sender?.replaceTrack(null).catch(() => undefined)
     track?.stop()
     track = null
+    localStream = null
   }
 
   let asks = 0
@@ -323,6 +339,20 @@ export function createCamera(
       }
       if (status.state === 'live' || status.state === 'starting') return
       void start(next ?? quality)
+    },
+    /**
+     * §28.68: a different camera. An open one reopens at once so the tile and
+     * the room see the new picture without the camera being turned off first;
+     * a closed one only remembers the choice for the next turn-on.
+     */
+    setDevice(deviceId: string) {
+      const next = deviceId || null
+      if (next === device) return
+      device = next
+      if (status.state === 'live' || status.state === 'starting') void start(quality)
+    },
+    local() {
+      return localStream
     },
     stop() {
       stopped = true

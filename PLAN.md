@@ -3699,3 +3699,66 @@ after the headless run caught it). The preview answers `GET /` 200 naming
 — identical to the local build; `assets/viewer-Bq3yokoV.js` is 29,875 bytes, SHA-1
 `720aa2b7c9ec26415ba66dc7116646fccb165d79`, and carries `camBytes` and the room origin; the CSS hash
 is unchanged (`index-DCQbSWwQ.css`); the previous chunk `index-Ba-9-hNl.js` now answers 404.
+
+## 28.67 One count per camera byte (2026-12-08)
+
+§28.66 counted a camera connection from both ends: the camera sampler measured
+`bytesSent + bytesReceived` on every pair, and a camera pair is held by both tabs, so each
+direction was metered twice against §10.4's cap. That is the same mistake the movie's counter
+avoids by being per pair and per tab (§10.4), made in the one place where a second tab also
+counts.
+
+- The camera sampler now counts only the bytes **this side sends** (`camera.ts`,
+  `sampleRelay`). Each end sends one direction of the pair, so the two ends together count
+  `A→B + B→A` — every relayed byte exactly once, with no tie-break deciding which end reports.
+- Nothing else changes: a guest still reports its half over `ctrl` as `{t:'camBytes', bytes}`
+  because the host holds the only budget (A3), and a guest↔guest camera is still covered
+  because both of its ends are guests.
+- The movie counter is untouched: the host's `sent + received` on one connection is already
+  the whole pair.
+
+**Not verified:** no camera device and no relayed pair exist on this machine, so the arithmetic
+is typechecked and built, not observed. §22.2's Run B is what would show the figure against a
+metered call.
+
+## 28.68 The seat tiles in the chat column (2026-12-08)
+
+The column held only other people's cameras, and only while those cameras were on: with every
+camera off the chat had no seats in it at all, and a person talking could not be seen. The
+owner asked for the column's video placeholder to carry the camera and microphone buttons and
+device settings, to collapse to a name, and to mark who is talking.
+
+- `SeatPanel` renders one tile per seat: this tab's own first (`name (you)`), then every other
+  member from `members` whether or not their camera is on. An own tile is mirrored, shows the
+  picture from `Camera.local()` once one exists, and carries the controls; another seat's tile
+  is the picture, or its name on a quiet surface.
+- The control row is the picture from the owner's sketch: camera, microphone, settings, three
+  equal cells under a hairline. The microphone is still push-to-talk (§14.1) — hold, not a
+  switch — because opening it for the room is what §14.1 refuses to do by default; the tile
+  says so on the button ("Hold to talk") instead of pretending to be a mute toggle.
+- Settings (`DevicePicker`) lists the microphones, cameras and speakers the browser reports,
+  plus "System default". A microphone change is used by the next hold; a camera change reopens
+  the live track at once; a speaker change is applied to every voice element through
+  `setSinkId`. RULES C6 allows it: the names are read to offer the choice capture needs, and
+  nothing is stored.
+- A collapse button on each tile shrinks it to one row: the seat's initial, its name, the
+  talking mark and an expand button. The column is 320 px wide, and two previews at 16:9 are
+  most of it.
+- Who is talking is measured per voice connection, in `voice.ts`: voice is one connection per
+  pair (§14.1), so the `audioLevel` of each inbound stream names the person it came from and
+  nothing has to be broadcast. `VoiceStatus.talking` is that list; this tab's own talking is
+  its `state`. The mark is a ring around the avatar or a dot on the collapsed row — state,
+  not decoration (RULES F6), transform and opacity only, with the ring drawn as a static
+  border when `prefers-reduced-motion` is set (F16).
+
+**The room service is deployed.** `wrangler deploy --config wrangler.jsonc` in `workers/room`
+uploaded `cineden-room` version `2d1221cc-97fe-4d2f-971d-25e55a69cdc7` on 2026-12-08, so
+§28.65's 90 is live. Measured, not assumed: two sockets joined a throwaway room
+(`LIMITCHK`) as host and viewer on `wss://cineden-room.cineden.workers.dev/ws`, and 85 `ice`
+frames sent inside one ten-second window arrived 85 of 85. The old limit of 60 would have
+dropped 25 of them.
+
+**Not checked:** no camera, no microphone and no second person exist on this machine, so the
+tiles were built and typechecked (`tsc --noEmit`, exit 0) against a passing `vite build`, and
+their behaviour was not run: no self preview, no device switch, no talking ring. The web
+preview was not redeployed — the phone still loads §28.66's build until it is.

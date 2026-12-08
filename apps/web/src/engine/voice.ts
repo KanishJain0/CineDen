@@ -23,12 +23,22 @@ export type VoiceStatus = {
   connected: number
   /** Loudest inbound level in the last sample, 0–1. */
   inbound: number
+  /**
+   * §28.68: the seats whose voice is above the talking threshold right now.
+   * Voice is one connection per pair, so the level of each connection names the
+   * person it came from — no extra message has to cross the room.
+   */
+  talking: PeerId[]
   error: string | null
 }
 
 export type Voice = {
   /** Push-to-talk: `true` while the key or button is held. */
   hold(on: boolean): void
+  /** §28.68: the microphone this tab was told to use; '' is the system default. */
+  setInput(deviceId: string): void
+  /** §28.68: the speaker remote voices play through; '' is the system default. */
+  setOutput(deviceId: string): void
   stop(): void
 }
 
@@ -45,6 +55,12 @@ const MAX_BITRATE = 32_000
 
 /** How often the inbound level is sampled, for the button and for evidence. */
 const LEVEL_MS = 1000
+/**
+ * §28.68: an inbound `audioLevel` above this is somebody talking. Opus silence
+ * sits near 0.001, speech between 0.03 and 0.3, so this is above the noise and
+ * below the first syllable.
+ */
+const TALKING_LEVEL = 0.02
 /**
  * A viewer asks to be offered voice this often until it has a connection. The
  * host offers once per `join`, and a frame lost in that first moment would
@@ -77,12 +93,16 @@ export function createVoice(
   { room, role }: { room: string | null; role: 'host' | 'viewer' },
   onStatus: (status: VoiceStatus) => void,
 ): Voice {
-  const status: VoiceStatus = { state: 'off', connected: 0, inbound: 0, error: null }
+  const status: VoiceStatus = { state: 'off', connected: 0, inbound: 0, talking: [], error: null }
   const peers = new Map<PeerId, Peer>()
   /** Voice playback elements, one per peer id, across reconnects. */
   const elements = new Map<PeerId, HTMLAudioElement>()
   /** The one mic track this tab holds; every peer's sender points at it. */
   let mic: MediaStreamTrack | null = null
+  /** §28.68: the chosen microphone; the next open uses it. */
+  let input = ''
+  /** §28.68: the chosen speaker for every voice element; '' is the default. */
+  let output = ''
   /** Set while the key is held, so a slow permission prompt still ends muted. */
   let holding = false
   let stopped = false
@@ -123,6 +143,15 @@ export function createVoice(
     publish()
   }
 
+  /**
+   * §28.68: put a voice element on the chosen speaker. `setSinkId` is not on the
+   * DOM type yet, and a browser without it simply keeps the system output.
+   */
+  function applyOutput(audio: HTMLAudioElement) {
+    const sink = audio as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }
+    void sink.setSinkId?.(output).catch(() => trace('voice: that speaker could not be used'))
+  }
+
   /** One element per peer, kept for the tab's lifetime: a rebuilt connection reuses it. */
   function element(id: PeerId): HTMLAudioElement {
     const existing = elements.get(id)
@@ -132,6 +161,7 @@ export function createVoice(
     audio.dataset.cinedenVoice = 'true'
     audio.style.display = 'none'
     document.body.appendChild(audio)
+    applyOutput(audio)
     elements.set(id, audio)
     return audio
   }
@@ -279,7 +309,9 @@ export function createVoice(
   async function ensureMic(): Promise<MediaStreamTrack> {
     if (mic && mic.readyState === 'live') return mic
     trace('voice: asking for the microphone')
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS })
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { ...MIC_CONSTRAINTS, ...(input ? { deviceId: { exact: input } } : {}) },
+    })
     const track = stream.getAudioTracks()[0]
     if (!track) throw new Error('the microphone gave no audio track')
     track.enabled = false
@@ -317,17 +349,23 @@ export function createVoice(
 
   async function sampleLevel() {
     let level = 0
-    for (const peer of peers.values()) {
+    const talking: PeerId[] = []
+    for (const [id, peer] of peers) {
       if (peer.pc.connectionState !== 'connected') continue
+      let loudest = 0
       const report = await peer.pc.getStats().catch(() => null)
       report?.forEach((entry) => {
         const stat = entry as { type?: string; kind?: string; audioLevel?: number }
         if (stat.type === 'inbound-rtp' && stat.kind === 'audio' && typeof stat.audioLevel === 'number') {
-          level = Math.max(level, stat.audioLevel)
+          loudest = Math.max(loudest, stat.audioLevel)
         }
       })
+      // §28.68: per pair, so this is who is talking rather than that somebody is.
+      if (loudest >= TALKING_LEVEL) talking.push(id)
+      level = Math.max(level, loudest)
     }
     status.inbound = Number(level.toFixed(4))
+    status.talking = talking
     countConnected()
     publish()
   }
@@ -356,6 +394,18 @@ export function createVoice(
     hold(on: boolean) {
       void hold(on)
     },
+    setInput(deviceId: string) {
+      if (deviceId === input) return
+      input = deviceId
+      // Nothing is sent while the key is up, so the new device is picked up by
+      // the next hold rather than mid-sentence.
+      mic?.stop()
+      mic = null
+    },
+    setOutput(deviceId: string) {
+      output = deviceId
+      for (const audio of elements.values()) applyOutput(audio)
+    },
     stop() {
       stopped = true
       window.clearInterval(levelTimer)
@@ -372,6 +422,7 @@ export function createVoice(
       status.state = 'off'
       status.connected = 0
       status.inbound = 0
+      status.talking = []
       status.error = null
       publish()
     },
