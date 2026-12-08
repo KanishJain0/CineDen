@@ -54,13 +54,26 @@ export function DevicePicker({ value, onChange }: Props) {
     <div className="space-y-3">
       {ROWS.map((row) => {
         const options = list.filter((one) => one.kind === row.kind)
+        /**
+         * §28.71: a page that has not been allowed to use the devices yet gets
+         * them back with no id at all, so every entry would mean "the system
+         * default" and the select could not change anything. It says that
+         * instead of offering a choice that silently does nothing.
+         */
+        const choosable = options.some((one) => one.deviceId !== '')
         return (
           <label key={row.kind} className="block space-y-1">
             <span className="text-xs text-muted-foreground">{row.label}</span>
             <select
               value={value[row.key]}
+              disabled={options.length > 0 && !choosable}
+              title={
+                options.length > 0 && !choosable
+                  ? 'Allow this page to use the ' + row.label.toLowerCase() + ' first; the browser is not naming its devices yet.'
+                  : undefined
+              }
               onChange={(event) => onChange({ ...value, [row.key]: event.target.value })}
-              className="w-full rounded-md border bg-background px-2 py-1.5 text-sm text-foreground"
+              className="w-full rounded-md border bg-background px-2 py-1.5 text-sm text-foreground disabled:opacity-50"
             >
               <option value="">System default</option>
               {options.map((one, index) => (

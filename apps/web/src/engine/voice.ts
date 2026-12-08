@@ -38,7 +38,11 @@ export type Voice = {
    * §28.69's toggle on the seat tile latches it, and closing is the same call.
    */
   hold(on: boolean): void
-  /** §28.68: the microphone this tab was told to use; '' is the system default. */
+  /**
+   * §28.68: the microphone this tab was told to use; '' is the system default.
+   * §28.71: an open microphone reopens on the new device at once, because the
+   * tile is claiming it is sending.
+   */
   setInput(deviceId: string): void
   /** §28.68: the speaker remote voices play through; '' is the system default. */
   setOutput(deviceId: string): void
@@ -153,10 +157,26 @@ export function createVoice(
   /**
    * §28.68: put a voice element on the chosen speaker. `setSinkId` is not on the
    * DOM type yet, and a browser without it simply keeps the system output.
+   *
+   * §28.71: this runs on every voice element that already exists, so a speaker
+   * chosen while people are talking moves them then and there rather than on the
+   * next connection. `''` is the system default; a browser that will not take an
+   * empty id takes the device its own list calls `default`, which is the same
+   * speaker by another name.
    */
   function applyOutput(audio: HTMLAudioElement) {
     const sink = audio as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }
-    void sink.setSinkId?.(output).catch(() => trace('voice: that speaker could not be used'))
+    if (!sink.setSinkId) {
+      trace('voice: this browser cannot choose a speaker')
+      return
+    }
+    void sink.setSinkId(output).catch(() => {
+      if (output !== '') {
+        trace('voice: that speaker could not be used')
+        return
+      }
+      void sink.setSinkId('default').catch(() => trace('voice: that speaker could not be used'))
+    })
   }
 
   /** One element per peer, kept for the tab's lifetime: a rebuilt connection reuses it. */
@@ -354,6 +374,35 @@ export function createVoice(
     publish()
   }
 
+  /**
+   * §28.71: the microphone was pointed at another device. A closed one only
+   * remembers the choice — the next open picks it up, so nothing changes
+   * mid-sentence — but an **open** one is reopened straight away: `setInput` used
+   * to stop the track and leave the sender holding a dead one, which is a tile
+   * saying "talking" over a microphone that had stopped. A reopen that fails says
+   * so through §28.69's blocked state, so the toggle goes back to off.
+   */
+  async function swapMic() {
+    const wasOpen = holding && mic !== null
+    mic?.stop()
+    mic = null
+    if (!wasOpen) return
+    try {
+      const track = await ensureMic()
+      // The switch may have been closed while the new device was opening.
+      track.enabled = holding
+      status.state = holding ? 'talking' : 'ready'
+      status.error = null
+      trace('voice: microphone switched')
+    } catch (error) {
+      trace(`voice: microphone switch refused: ${describe(error)}`)
+      status.state = 'blocked'
+      status.error = MIC_BLOCKED
+      holding = false
+    }
+    publish()
+  }
+
   async function sampleLevel() {
     let level = 0
     const talking: PeerId[] = []
@@ -404,14 +453,15 @@ export function createVoice(
     setInput(deviceId: string) {
       if (deviceId === input) return
       input = deviceId
-      // Nothing is sent while the key is up, so the new device is picked up by
-      // the next hold rather than mid-sentence.
-      mic?.stop()
-      mic = null
+      void swapMic()
     },
     setOutput(deviceId: string) {
+      if (deviceId === output) return
       output = deviceId
+      // Every element that is already playing somebody is moved, not just the
+      // ones a later connection makes (§28.71).
       for (const audio of elements.values()) applyOutput(audio)
+      trace(`voice: speaker ${output === '' ? 'system default' : 'changed'}`)
     },
     stop() {
       stopped = true

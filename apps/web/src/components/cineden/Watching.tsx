@@ -262,10 +262,11 @@ export function Watching({
     }
   }, [code, isHost])
 
-  // §28.68: the devices chosen in the seat tile's settings. A speaker change
-  // applies to the voices already playing, a microphone change is picked up by
-  // the next hold, and a camera change reopens the track if one is live. `code`
-  // and `isHost` are here so a rebuilt channel is told the choice again.
+  // §28.68/§28.71: the devices chosen in the seat tile's settings. A speaker
+  // change moves the voices already playing, a microphone change reopens an open
+  // microphone at once and otherwise waits for the next open, and a camera change
+  // reopens a live track without turning it off first. `code` and `isHost` are
+  // here so a rebuilt channel is told the choice again.
   useEffect(() => {
     voice.current?.setInput(devices.mic)
     voice.current?.setOutput(devices.speaker)

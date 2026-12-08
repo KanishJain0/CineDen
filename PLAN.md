@@ -678,8 +678,8 @@ is stated there (§28.23).
 **Built (2026-12-04): the camera (§14.3).** `engine/camera.ts` gives every pair a second, video-only
 connection, tagged `cam`, capped at 1.8 Mbps, at 1280×720 or 640×360 depending on measured headroom,
 off until asked for. The tile is a draggable picture-in-picture (§28.41). Camera bytes are counted
-against §10.4's relay cap since 2026-12-08 (§28.66). **Not built:** camera device selection (the
-browser's default is used) and a self-view.
+against §10.4's relay cap since 2026-12-08 (§28.66). Camera device selection is built and
+reopens a live track (§28.71). **Not built:** a self-view.
 
 ### 14.2 Mixing
 
@@ -3742,10 +3742,10 @@ device settings, to collapse to a name, and to mark who is talking.
   switch — because opening it for the room is what §14.1 refuses to do by default; the tile
   says so on the button ("Hold to talk") instead of pretending to be a mute toggle.
 - Settings (`DevicePicker`) lists the microphones, cameras and speakers the browser reports,
-  plus "System default". A microphone change is used by the next hold; a camera change reopens
-  the live track at once; a speaker change is applied to every voice element through
-  `setSinkId`. RULES C6 allows it: the names are read to offer the choice capture needs, and
-  nothing is stored.
+  plus "System default". All three take effect on what is already running (§28.71): an open
+  microphone reopens on the new input, a camera reopens its live track, and a speaker is applied
+  to every voice element through `setSinkId`. RULES C6 allows it: the names are read to offer
+  the choice capture needs, and nothing is stored.
 - A collapse button on each tile shrinks it to one row: the seat's initial, its name, the
   talking mark and an expand button. The column is 320 px wide, and two previews at 16:9 are
   most of it.
@@ -3862,3 +3862,59 @@ camera legs and §22.2 Run B/C are as §28.69 left them.
 
 The warning on the phone itself — whether the two-line tile copy fits beside a real camera tile
 in a 320–390 px column — is the owner's check to make, not this document's.
+
+## 28.71 The device picker changes what is already running (2026-12-08)
+
+§28.68 shipped the picker with a promise it did not keep: the settings listed the devices the
+browser reports, but a change reached nothing that was already open. Three separate faults, all
+now fixed in `voice.ts`, `camera.ts` and `DevicePicker.tsx`:
+
+- **The microphone died instead of moving.** `setInput` stopped the track and set it to `null`,
+  while `holding` stayed true — so the tile went on saying "talking, microphone on" over a track
+  that had been released, and nothing reopened it until the person toggled the microphone off and
+  on again. An open microphone now reopens on the new input at once (`swapMic`), through the same
+  `ensureMic` every other open uses, and a reopen that fails says so through §28.69's blocked
+  state, which puts the toggle back to off. A **closed** one only remembers the choice, so a
+  switch still cannot land mid-sentence.
+- **The speaker was set to `''` and nothing checked.** `setOutput` did apply to every element, but
+  an empty id is the one value some browsers refuse, so "System default" after a chosen device
+  could leave the element on the old speaker with a trace nobody reads. It now falls back to the
+  device the browser's own list calls `default`, and says in the trace whether a browser has
+  `setSinkId` at all.
+- **The camera could be left on the camera just replaced.** `setDevice` did reopen a live track,
+  but two quick picks raced: the slower `getUserMedia` could resolve last and be adopted. A
+  `generation` counter now decides which open wins and closes the other stream unadopted, a swap
+  no longer flickers the state through `starting` (so the button and the tile stay `live`), and a
+  swap that fails leaves the camera that was already sending alone instead of blanking the room.
+- **A select that could not choose says so.** A page not yet allowed to use the devices gets them
+  back with no `deviceId` at all, so every option meant "the system default" and the control was
+  a no-op that looked live. Such a select is now disabled, with the reason as its tooltip.
+
+**Checked in a real browser**, host tab and one guest tab in a room on the local room service:
+
+- **microphone:** with the microphone open (`state: talking`), choosing a second microphone
+  reopened `getUserMedia` with `deviceId: {exact: mic-b}` and the state stayed `talking`; choosing
+  a third reopened on it and the **previous track was `ended`** while the new one was `live`, which
+  is the release that used to be missing;
+- **speaker:** choosing a device called `setSinkId('spk-b')` on the one voice element already
+  playing the guest, and choosing "System default" called `setSinkId('')` on that same element —
+  no fallback call was needed, so this Chromium accepts the empty id;
+- **camera:** with the camera off, a camera choice only remembered itself (no `getUserMedia`);
+  turning it on opened on the chosen device at 1280 wide and `state: live`; choosing another while
+  live reopened on it, `state` read `live` **immediately after the change** (no `starting`
+  flicker), the first track was `ended`, the second `live`, and turning the camera off ended both;
+- **the disabled select:** after reloading with a browser that reports devices without ids, the
+  microphone and speaker selects render `disabled` and the list still names them.
+
+**How much of this is real hardware.** The machine has no camera and this browser profile reports
+the microphone as blocked (`navigator.permissions.query` says `denied`, `enumerateDevices` returns
+no ids and no labels), so the device sources were **stubbed** for the checks above: a
+`MediaStreamAudioDestination` for microphones, a canvas `captureStream` for cameras, and an
+`enumerateDevices` with invented ids. What that proves is the wiring — React state → `setInput` /
+`setOutput` / `setDevice` → the browser API calls, the track release, the state the screen reads —
+not that a particular pair of real devices sounds or looks right.
+
+**Not checked:** no second human spoke, so the talking ring and the guest hearing the swapped
+microphone were not observed; a real `setSinkId` move to a second physical speaker is unproven,
+as is a real camera swap. §22.2's two-machine legs are untouched, and the preview was not
+republished for this section.

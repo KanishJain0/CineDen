@@ -91,6 +91,12 @@ export function createCamera(
   let localStream: MediaStream | null = null
   /** The size the caller asked for, so a re-enable can reopen at the same one. */
   let quality: CameraQuality = 'small'
+  /**
+   * §28.71: which open is the current one. Two quick camera picks each await a
+   * `getUserMedia`; the newer one wins and the older stream is closed unadopted,
+   * so a slow answer cannot leave the room on the camera that was just replaced.
+   */
+  let generation = 0
   let stopped = false
   const me = seatId()
   const identity = role === 'host' ? HOST_ID : me
@@ -279,16 +285,30 @@ export function createCamera(
   }
   const relayTimer = window.setInterval(() => void sampleRelay(), RELAY_POLL_MS)
 
-  async function start(next: CameraQuality) {
+  /**
+   * §28.71: `swap` is a camera changed while it is already open. The screen stays
+   * `live` for it — the button and the tile must not blink through `starting` for
+   * a change meant to be invisible — and a swap that fails leaves the camera that
+   * was already sending alone instead of blanking the room's picture.
+   */
+  async function start(next: CameraQuality, swap = false) {
     quality = next
-    status.state = 'starting'
-    status.error = null
-    publish()
+    const mine = ++generation
+    if (!swap) {
+      status.state = 'starting'
+      status.error = null
+      publish()
+    }
     try {
       trace('camera: asking for a camera')
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { ...SIZES[quality], ...(device ? { deviceId: { exact: device } } : {}) },
       })
+      // A pick that has since been replaced must not adopt its stream.
+      if (mine !== generation) {
+        for (const stale of stream.getTracks()) stale.stop()
+        return
+      }
       const opened = stream.getVideoTracks()[0]
       if (!opened) throw new Error('the camera gave no video track')
       track?.stop()
@@ -296,16 +316,24 @@ export function createCamera(
       localStream = new MediaStream([opened])
       for (const peer of peers.values()) await peer.sender?.replaceTrack(opened).catch(() => undefined)
       status.state = 'live'
-      trace(`camera: open at ${quality}`)
+      trace(`camera: open at ${quality}${swap ? ' on the chosen device' : ''}`)
     } catch (error) {
+      if (mine !== generation) return
       trace(`camera: refused: ${describe(error)}`)
-      status.state = 'blocked'
-      status.error = CAMERA_BLOCKED
+      if (swap && track) {
+        // The old track never stopped, so the room still has a picture.
+        status.state = 'live'
+      } else {
+        status.state = 'blocked'
+        status.error = CAMERA_BLOCKED
+      }
     }
     publish()
   }
 
   function stopTracks() {
+    // §28.71: a turn-off discards an open still in flight as well.
+    generation += 1
     for (const peer of peers.values()) void peer.sender?.replaceTrack(null).catch(() => undefined)
     track?.stop()
     track = null
@@ -349,7 +377,10 @@ export function createCamera(
       const next = deviceId || null
       if (next === device) return
       device = next
-      if (status.state === 'live' || status.state === 'starting') void start(quality)
+      // A live camera reopens on the new device now; one already opening is
+      // restarted so it does not finish on the device just replaced.
+      if (status.state === 'live') void start(quality, true)
+      else if (status.state === 'starting') void start(quality)
     },
     local() {
       return localStream
