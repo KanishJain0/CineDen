@@ -18,14 +18,18 @@ export type SeatSelf = {
   name: string
   stream: MediaStream | null
   cameraOn: boolean
-  /** The microphone is open, which under §14.1 only lasts as long as the hold. */
+  /**
+   * §28.69: the microphone toggle is open, so this tab is sending. It starts
+   * closed and only the click opens it (§14.1: never open by default).
+   */
   micOn: boolean
   talking: boolean
   /** Why the camera is not offered, if it is not. Shown on the button. */
   cameraNote: string | null
   micNote: string | null
   onCamera: () => void
-  onMic: (held: boolean) => void
+  /** `true` opens the microphone, `false` closes it. */
+  onMic: (open: boolean) => void
 }
 
 type Props = {
@@ -67,18 +71,15 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
               {self.cameraOn ? <Video /> : <VideoOff />}
             </Button>
             <Button
-              variant={self.talking ? 'hero' : 'quiet'}
+              variant={self.micOn ? 'hero' : 'quiet'}
               size="icon"
               className="h-9 w-full rounded-none"
-              aria-label={self.talking ? 'Talking; release to stop' : 'Hold to talk'}
-              aria-pressed={self.talking}
-              title={self.micNote ?? 'Hold to talk'}
-              onPointerDown={() => self.onMic(true)}
-              onPointerUp={() => self.onMic(false)}
-              onPointerLeave={() => self.onMic(false)}
-              onPointerCancel={() => self.onMic(false)}
+              aria-label={self.micOn ? 'Turn the microphone off' : 'Turn the microphone on'}
+              aria-pressed={self.micOn}
+              title={self.micNote ?? (self.micOn ? 'Microphone on' : 'Microphone off')}
+              onClick={() => self.onMic(!self.micOn)}
             >
-              {self.talking ? <Mic /> : <MicOff />}
+              {self.micOn ? <Mic /> : <MicOff />}
             </Button>
             <Popover>
               <PopoverTrigger asChild>
@@ -122,7 +123,7 @@ function SeatCard({ name, stream, talking, mine = false, muted = false, controls
       <div
         role="group"
         aria-label={label}
-        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5"
+        className="flex items-center gap-2 self-start rounded-md border bg-background px-2 py-1.5"
       >
         <span className="relative grid shrink-0 place-items-center">
           <Seat name={name} size="sm" />

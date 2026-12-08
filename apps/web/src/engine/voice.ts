@@ -33,7 +33,10 @@ export type VoiceStatus = {
 }
 
 export type Voice = {
-  /** Push-to-talk: `true` while the key or button is held. */
+  /**
+   * `true` opens the microphone and `false` closes it. The key `V` holds it;
+   * §28.69's toggle on the seat tile latches it, and closing is the same call.
+   */
   hold(on: boolean): void
   /** §28.68: the microphone this tab was told to use; '' is the system default. */
   setInput(deviceId: string): void
@@ -103,7 +106,11 @@ export function createVoice(
   let input = ''
   /** §28.68: the chosen speaker for every voice element; '' is the default. */
   let output = ''
-  /** Set while the key is held, so a slow permission prompt still ends muted. */
+  /**
+   * Whether the microphone should be open. Held down by `V`, latched by the
+   * tile's toggle, and false again the moment it is closed — so a slow
+   * permission prompt that lands after the close still ends muted.
+   */
   let holding = false
   let stopped = false
   const me = seatId()
