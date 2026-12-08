@@ -33,6 +33,12 @@ export type CtrlMessage =
   // §12.5: what the viewer has buffered, so the host waits instead of letting
   // it miss the scene. `buffering` means no data, `ahead` is in seconds.
   | { t: 'buffer'; buffering: boolean; ahead: number }
+  // §28.66: relayed camera bytes this tab measured on its own camera
+  // connections. The host holds the relay budget (A3), and a guest↔guest
+  // camera never crosses it, so the guest reports the delta and the host adds
+  // it. Additive: PROTOCOL_VERSION does not move (§9.1), and a host that does
+  // not know this frame simply does not count it — the state before it existed.
+  | { t: 'camBytes'; bytes: number }
   // Clock sync (PLAN §12.2): one round trip, nothing cached on the host.
   | { t: 'clockReq'; t1: number }
   | { t: 'clockRes'; t1: number; t2: number }

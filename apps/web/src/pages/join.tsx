@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Bar, CenteredPage } from '@/components/cineden/Shell'
 import { NameDialog } from '@/components/cineden/NameDialog'
-import { session, useSession } from '@/lib/session'
+import { forgetSeat, rememberSeat, session, useRestoredSeat, useSession } from '@/lib/session'
 import { openRoom } from '@/room/bus'
 
 type Status = 'connecting' | 'gone' | 'full' | 'unreachable'
@@ -15,6 +15,11 @@ export function Join() {
   const { code } = useParams({ from: '/join/$code' })
   const navigate = useNavigate()
   const { name } = useSession()
+  // §28.64: an invite link is a page people reload (a phone reopens the link),
+  // so it restores the seat the room page stored for this code. Without this a
+  // reload asked for a name that had already been given, one screen before the
+  // room that would have remembered it.
+  const { restoring } = useRestoredSeat(code)
   const [status, setStatus] = useState<Status>('connecting')
   const navigated = useRef(false)
 
@@ -82,9 +87,32 @@ export function Join() {
     }
   }, [code, name, navigate])
 
+  /**
+   * Backing out of the invite is leaving, not reloading: the seat this tab
+   * would restore is forgotten, so opening the same link again asks.
+   */
+  const leave = () => {
+    forgetSeat(code)
+    session.reset()
+    void navigate({ to: '/' })
+  }
+
+  if (restoring) return null
+
   return (
     <CenteredPage>
-      <NameDialog open={!name} onCancel={() => void navigate({ to: '/' })} onDone={(value) => session.set({ name: value, isHost: false })} />
+      <NameDialog
+        open={!name}
+        onCancel={() => void navigate({ to: '/' })}
+        onDone={(value) => {
+          // §28.64: the name just given is this tab's seat for this room, so a
+          // reload of the invite link comes back to it instead of asking again.
+          // The room page writes the same key when it mounts; the join path
+          // used to write nothing, which is why only this page asked.
+          rememberSeat(code, { name: value, isHost: false })
+          session.set({ name: value, isHost: false })
+        }}
+      />
       <div className="mx-auto max-w-lg py-10 text-center">
         <p className="mb-4 font-hand text-2xl text-muted-foreground">a spot with your name on it</p>
         <h1 className="font-display text-4xl font-bold">
@@ -106,7 +134,7 @@ export function Join() {
                     ? "We can't reach the room service. The room itself is probably fine — check your connection, we keep trying."
                     : 'This room is full. It holds three people.'}
               </p>
-              <Button variant="hero" size="xl" className="w-full" onClick={() => void navigate({ to: '/' })}>
+              <Button variant="hero" size="xl" className="w-full" onClick={leave}>
                 Back to start
               </Button>
             </div>

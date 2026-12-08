@@ -55,7 +55,13 @@ type ActiveRange = {
 /** A range is re-requested from where it stopped; past this it is really broken. */
 const RANGE_RETRIES = 3
 
-export type Viewer = { stop(): void; startPlayback(at?: number): Promise<void>; pausePlayback(): void }
+export type Viewer = {
+  stop(): void
+  startPlayback(at?: number): Promise<void>
+  pausePlayback(): void
+  /** §28.66: this tab's relayed camera bytes, for the host's relay budget (A3). */
+  reportCameraBytes(bytes: number): void
+}
 
 /** Same URL in dev and in the build: dev serves it through the vite.config plugin. */
 const SW_URL = '/sw.js'
@@ -968,6 +974,9 @@ export function createViewer(
   })
 
   return {
+    reportCameraBytes(bytes: number) {
+      sendCtrl({ t: 'camBytes', bytes })
+    },
     async startPlayback(_at = 0) {
       // Manual fallback if the browser refuses the host's play event. Marking the
       // viewer started lets the heartbeat pull it to the host's position. The

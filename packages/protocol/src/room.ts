@@ -107,16 +107,20 @@ export const ROOM_ALARM_MS = 60_000
 export const CHAT_LIMIT = { count: 10, windowMs: 10_000 } as const
 export const TYPING_LIMIT = { count: 1, windowMs: 2000 } as const
 /**
- * 60, not 20. A full room is four connections per tab — a movie connection and
- * a voice connection to each of the other two seats (§14.1) — and one
- * connection gathers **9 candidates** (2 host, 1 srflx, 6 relay) with the ICE
- * list the room service hands out; each candidate is its own frame. The burst is
- * therefore 4 × (1 offer + 9) = 40 from the host and 52 if one of those offers is
- * retried, before the viewers' repair asks and joins. A dropped candidate is a
- * pair that never forms, so the limit is sized for the burst rather than the
- * average: 60 leaves one retry in hand.
+ * 90, not 60 (§28.65). A full room is **three connections per pair** — movie,
+ * voice (§14.1) and the optional camera (§14.3) — and two pairs per tab, so one
+ * tab negotiates **six** connections: two offers and four answers for the tab
+ * that was already in the room, or four answers and two offers for one joining
+ * later. One connection gathers **9 candidates** (2 host, 1 srflx, 6 relay) with
+ * the ICE list the room service hands out, and each candidate is its own frame.
+ * The burst is therefore 6 × (1 offer + 9) = 60, plus the viewer repair asks
+ * (voice and camera each ask every 3 s for a minute: at most 7 in a window), and
+ * one retried offer adds 10 more — 77. A dropped candidate is a pair that never
+ * forms, so the limit is sized for the burst rather than the average: 90 leaves
+ * a retry in hand and room for a third kind of connection if one is ever added.
+ * The camera's own negotiating did not fit under 60: that is why this moved.
  */
-export const SIGNAL_LIMIT = { count: 60, windowMs: 10_000 } as const
+export const SIGNAL_LIMIT = { count: 90, windowMs: 10_000 } as const
 
 /** A frame larger than this is not one of ours; SDP is a few KB at most. */
 export const ROOM_FRAME_MAX = 64 * 1024

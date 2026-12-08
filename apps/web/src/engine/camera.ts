@@ -17,6 +17,7 @@
  */
 import { describe } from './loopback'
 import { peerConfiguration } from './ice'
+import { sampleRelayed, type RelayedPair } from './relay'
 import { HOST_ID, openSignal, seatId, type PeerId } from './signal'
 import { trace } from '@/lib/trace'
 
@@ -49,6 +50,8 @@ const ASK_MS = 3000
 const OFFER_RETRY_MS = 8000
 /** Enough asks for a minute; after that the room is what it is. */
 const ASKS = 20
+/** §28.66: how often the camera's own relayed bytes are measured for the cap. */
+const RELAY_POLL_MS = 1000
 
 const CAMERA_BLOCKED = 'The camera is blocked. Allow it in the browser, then turn it on again.'
 
@@ -71,6 +74,8 @@ export function createCamera(
   { room, role }: { room: string | null; role: 'host' | 'viewer' },
   onStatus: (status: CameraStatus) => void,
   onRemote: (id: PeerId, stream: MediaStream | null) => void,
+  /** §28.66: relayed bytes this camera put on the wire, counted by the session. */
+  onRelayBytes: (bytes: number) => void = () => undefined,
 ): Camera {
   const status: CameraStatus = { state: 'off', connected: 0, error: null }
   const peers = new Map<PeerId, Peer>()
@@ -98,6 +103,7 @@ export function createCamera(
     const peer = peers.get(id)
     if (!peer) return
     peers.delete(id)
+    relayedSeen.delete(id)
     peer.pc.onicecandidate = null
     peer.pc.ontrack = null
     peer.pc.onconnectionstatechange = null
@@ -233,6 +239,34 @@ export function createCamera(
     })()
   }, room)
 
+  /**
+   * §28.66: camera bytes are relay bytes, and the relay allowance belongs to the
+   * account, so they count against §10.4's cap. This tab measures its own camera
+   * connections — a guest↔guest camera never crosses the host, which is the only
+   * tab holding a budget (A3) — and hands the deltas over: straight into the
+   * budget on a host, or over `ctrl` to it on a guest. Only relayed pairs count,
+   * exactly as the movie's counter decides it.
+   */
+  const relayedSeen = new Map<PeerId, RelayedPair>()
+  async function sampleRelay() {
+    if (stopped) return
+    for (const [id, peer] of peers) {
+      if (peer.pc.connectionState === 'closed') {
+        relayedSeen.delete(id)
+        continue
+      }
+      const pair = await sampleRelayed(peer.pc)
+      if (!pair) continue
+      const before = relayedSeen.get(id)
+      if (before && before.id === pair.id && pair.relayed) {
+        const delta = Math.max(0, pair.sent - before.sent) + Math.max(0, pair.received - before.received)
+        if (delta > 0) onRelayBytes(delta)
+      }
+      relayedSeen.set(id, pair)
+    }
+  }
+  const relayTimer = window.setInterval(() => void sampleRelay(), RELAY_POLL_MS)
+
   async function start(next: CameraQuality) {
     quality = next
     status.state = 'starting'
@@ -293,6 +327,8 @@ export function createCamera(
     stop() {
       stopped = true
       window.clearInterval(askTimer)
+      window.clearInterval(relayTimer)
+      relayedSeen.clear()
       for (const id of [...peers.keys()]) closePeer(id)
       stopTracks()
       signal.close()

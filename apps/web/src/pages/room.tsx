@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CompanionStat } from '@cineden/protocol'
 import { Button } from '@/components/ui/button'
 import { CenteredPage } from '@/components/cineden/Shell'
@@ -7,7 +7,7 @@ import { NameDialog } from '@/components/cineden/NameDialog'
 import { Lobby } from '@/components/cineden/Lobby'
 import { Watching } from '@/components/cineden/Watching'
 import { Ended } from '@/components/cineden/Ended'
-import { forgetSeat, recallSeat, rememberSeat, session, useSession } from '@/lib/session'
+import { forgetSeat, rememberSeat, session, useRestoredSeat, useSession } from '@/lib/session'
 import { useRoom } from '@/room/useRoom'
 import { pairing } from '@/lib/pairing'
 import { companionBase } from '@/engine/pair'
@@ -20,21 +20,13 @@ export function Room() {
   // host instead of leaving the room with nobody in charge.
   const hostedHere = useMemo(() => new URLSearchParams(location.hash.replace(/^#/, '')).get('host') === '1', [])
 
-  /**
-   * §28.60: a reload is the same tab and the same room, so it asks nobody for
-   * a name they already gave. The seat is read here, during render — a plain
-   * `sessionStorage` read — and put into the session in a layout effect, before
-   * the first paint, so the dialog never flashes in front of someone who has
-   * already answered.
-   */
-  const seat = useMemo(() => (name ? null : recallSeat(code)), [code, name])
-  useLayoutEffect(() => {
-    if (!name && seat) session.set(seat)
-  }, [name, seat])
+  // §28.60/§28.64: a reload is the same tab and the same room, so it asks
+  // nobody for a name they already gave.
+  const { restoring } = useRestoredSeat(code)
 
   if (!name) {
     // Restoring: one frame of nothing, then the room. Never the question.
-    if (seat) return null
+    if (restoring) return null
     return (
       <CenteredPage>
         <NameDialog open onCancel={() => void navigate({ to: '/' })} onDone={(value) => session.set({ name: value, isHost: hostedHere })} />

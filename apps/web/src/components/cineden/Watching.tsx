@@ -228,6 +228,12 @@ export function Watching({
         setCams((current) =>
           stream ? [...current.filter((one) => one.id !== id), { id, stream }] : current.filter((one) => one.id !== id),
         ),
+      // §28.66: camera bytes are relay bytes. On the host the budget that stops
+      // playback is right here; on a guest the count goes over `ctrl` to it.
+      (bytes) => {
+        if (isHost) (engine.current as Host | null)?.addRelayBytes(bytes)
+        else (engine.current as Viewer | null)?.reportCameraBytes(bytes)
+      },
     )
     camera.current = channel
     return () => {
