@@ -156,6 +156,20 @@ export function Watching({
   /** §28.68: the devices this tab's seat tile chose; `''` is the system default. */
   const [devices, setDevices] = useState<Devices>(NO_DEVICES)
   const [idle, setIdle] = useState(false)
+  /**
+   * §28.69: the microphone toggle, closed at mount so the tile starts the way the
+   * sketch does — a slashed microphone over the seat.
+   */
+  const [micOpen, setMicOpen] = useState(false)
+  /**
+   * One place opens and closes the microphone, so the tile's toggle, the
+   * player's button and the held `V` key cannot disagree about it: §14.1's
+   * engine is told the truth and the screen follows what it was told.
+   */
+  const setMic = useCallback((open: boolean) => {
+    setMicOpen(open)
+    voice.current?.hold(open)
+  }, [])
   const seen = useRef(msgs.length)
   const shownVoiceError = useRef<string | null>(null)
   const shownRelayWarning = useRef(false)
@@ -392,29 +406,29 @@ export function Watching({
       } else if (event.key === 'ArrowRight') seek((element?.currentTime ?? 0) + (event.shiftKey ? 30 : 5))
       else if (event.key === 'ArrowLeft') seek((element?.currentTime ?? 0) - (event.shiftKey ? 30 : 5))
       else if ((event.key === 'v' || event.key === 'V') && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        if (!event.repeat) voice.current?.hold(true)
+        if (!event.repeat) setMic(true)
       } else if (event.key === 'm' || event.key === 'M') setMuted((current) => !current)
       else if (event.key === 'c' || event.key === 'C') setChatOpen((current) => !current)
       else if (event.key === 'f' || event.key === 'F') void document.documentElement.requestFullscreen?.().catch(() => {})
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggle, seek])
+  }, [toggle, seek, setMic])
 
   // Letting go of V closes the microphone, and so does losing the window: a tab
-  // switched away with the key down must not keep sending (§14.1).
+  // switched away with the microphone open must not keep sending (§14.1).
   useEffect(() => {
     const release = (event: KeyboardEvent) => {
-      if (event.key === 'v' || event.key === 'V') voice.current?.hold(false)
+      if (event.key === 'v' || event.key === 'V') setMic(false)
     }
-    const blurred = () => voice.current?.hold(false)
+    const blurred = () => setMic(false)
     window.addEventListener('keyup', release)
     window.addEventListener('blur', blurred)
     return () => {
       window.removeEventListener('keyup', release)
       window.removeEventListener('blur', blurred)
     }
-  }, [])
+  }, [setMic])
 
   // §10.4: the 80% notice is said once per session, not on every status tick.
   useEffect(() => {
@@ -460,6 +474,12 @@ export function Watching({
     shownVoiceError.current = message
     toast(message)
   }, [voiceStatus])
+
+  // A refused microphone puts the toggle back to closed, so the button never
+  // claims to be on while the browser is blocking it.
+  useEffect(() => {
+    if (voiceStatus?.state === 'blocked') setMicOpen(false)
+  }, [voiceStatus?.state])
 
   useEffect(() => {
     if (!playing) return setIdle(false)
@@ -1007,17 +1027,20 @@ export function Watching({
                 </label>
               </PopoverContent>
             </Popover>
-            {/* §14.1: push-to-talk, on the key or on the button. */}
+            {/* §28.69: one microphone, one switch — held on `V`, clicked here. */}
             <Button
               variant={talking ? 'hero' : 'quiet'}
               size="icon"
-              aria-label={talking ? 'Talking; release to stop' : 'Hold to talk'}
+              aria-label={talking ? 'Turn the microphone off' : 'Turn the microphone on'}
               aria-pressed={talking}
-              title={voiceStatus?.state === 'blocked' ? (voiceStatus.error ?? 'Microphone blocked') : 'Hold V to talk'}
-              onPointerDown={() => voice.current?.hold(true)}
-              onPointerUp={() => voice.current?.hold(false)}
-              onPointerLeave={() => voice.current?.hold(false)}
-              onPointerCancel={() => voice.current?.hold(false)}
+              title={
+                voiceStatus?.state === 'blocked'
+                  ? (voiceStatus.error ?? 'Microphone blocked')
+                  : talking
+                    ? 'Turn the microphone off'
+                    : 'Turn the microphone on'
+              }
+              onClick={() => setMic(!talking)}
             >
               {voiceStatus?.state === 'blocked' ? <MicOff /> : <Mic />}
             </Button>
@@ -1073,12 +1096,12 @@ export function Watching({
                     name: me,
                     stream: camera.current?.local() ?? null,
                     cameraOn: cameraLive,
-                    micOn: voiceStatus?.state !== 'off',
+                    micOn: talking,
                     talking,
                     cameraNote: cameraReason,
                     micNote: voiceStatus?.state === 'blocked' ? (voiceStatus.error ?? 'Microphone blocked') : null,
                     onCamera: toggleCamera,
-                    onMic: (held) => voice.current?.hold(held),
+                    onMic: setMic,
                   }}
                   others={seats}
                   devices={devices}

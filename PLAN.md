@@ -654,9 +654,12 @@ for.
   `RTCPeerConnection` per pair dedicated to voice, so media audio is completely independent of
   the file transport.
 - ~24–32 kbps mono with DTX.
-- **Push-to-talk is the default.** Holding `V` (configurable) opens the mic; releasing closes
-  it. This eliminates echo and feedback as the default experience.
-- An open-mic toggle exists, with a visible warning that headphones are effectively required.
+- **The microphone starts closed.** Holding `V` (configurable) opens it and releasing closes
+  it; the button is a click-to-open, click-to-close toggle. Nothing is sent until one of those
+  is used, which is what eliminates echo and feedback as the default experience (amended
+  2026-12-08 at the owner's request, §28.69 — the toggle used to be push-to-talk only).
+- Because the toggle can be left open, the warning that headphones are effectively required
+  still applies to it: the microphone button, not the key, is the one that lingers.
 - Constraints: `echoCancellation:true, noiseSuppression:true, autoGainControl:true`.
 - Device selection for input; output uses the system device.
 
@@ -666,7 +669,7 @@ the mic button. The microphone is not opened until the first hold, and a window 
 releases it. Measured on one machine with Chrome's fake capture device (§28.20), with a full room's
 three connections — host↔guest and guest↔guest — since §14.1's "per pair" is three pairs at capacity.
 **Not built:**
-the open-mic toggle, input device selection, and the §14.2 mixing (separate voice volume, ducking,
+the §14.2 mixing (separate voice volume, ducking,
 per-person mute). These voice connections are not counted toward §10.4's relay cap; that cap's scope
 is stated there (§28.23).
 
@@ -3762,3 +3765,43 @@ dropped 25 of them.
 tiles were built and typechecked (`tsc --noEmit`, exit 0) against a passing `vite build`, and
 their behaviour was not run: no self preview, no device switch, no talking ring. The web
 preview was not redeployed — the phone still loads §28.66's build until it is.
+
+## 28.69 The microphone is a switch, not a hold (2026-12-08)
+
+§28.68 left the microphone button as push-to-talk, because §14.1 says the microphone is not
+opened by default. The owner asked for the sketch's behaviour instead: a click opens it, a click
+closes it, and it starts closed. That is still "not opened by default" — the click is the
+person's choice — so §14.1's wording is amended rather than broken.
+
+- `SeatPanel`'s microphone button is a toggle: `onClick` with `aria-pressed`, "Turn the
+  microphone on" / "Turn the microphone off", starting off with the slashed microphone the sketch
+  has. The player's microphone button is the same switch, because one microphone with two
+  different behaviours is a way to hang up on yourself: opening it on the tile and releasing a
+  hold on the player would close it.
+- `V` still holds it. Pressing it opens the microphone, letting go closes it, and a window that
+  loses focus closes it too — the latch is closed by the same call the hold uses.
+- A refused microphone puts the switch back to off, so the button never claims to be sending
+  while the browser is blocking it.
+- A collapsed tile now starts at its own top edge (`self-start`), which is what makes it a thin
+  row: without it the grid stretched the row to a neighbour's height and a "collapsed" tile was
+  a tall empty box.
+
+**Checked in a real browser this time** (the owner was done with the device, so the local stack
+was run: `npm run dev`, `npm run room`, the companion serving `avengers-1080p-h264-8min.mp4`,
+one host tab and one guest tab):
+
+- the tiles render in the chat column — own seat first with the three-cell control row, then the
+  guest's seat, both as the sketch's placeholder when no camera is on;
+- the microphone starts off ("Turn the microphone on", `aria-pressed=false`), one click opens it
+  (`__cinedenVoice.state` went `off` → `talking`, trace `voice: microphone open`), the next click
+  closes it (`talking` → `ready`, both buttons back to "on");
+- the settings popover lists the real devices ("Microphone 1", "Speaker 1", camera default only);
+- collapse gives a 37 px row with the initial, the name and the expand button; expand restores the
+  tile.
+
+**Not checked:** there is no camera on this machine, so the camera button, the self preview and
+the mirrored picture were not exercised; and nobody spoke, so the talking ring and dot were not
+seen. The Room's relay/TURN path and the two-machine legs (§22.2 Run B/C) are untouched.
+
+**The preview is republished** — `sites_deploy` to the preview environment at 13:38 UTC, so the
+phone loads this build: `index-D7L23YfP.js`.
