@@ -1,0 +1,204 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, Mic, MicOff, Settings, Video, VideoOff } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Seat } from './Shell'
+import { DevicePicker, type Devices } from './DevicePicker'
+
+/** A seat in the column that is not this tab's: a name, a picture, a voice. */
+export type SeatOther = {
+  id: string
+  name: string
+  stream: MediaStream | null
+  talking: boolean
+}
+
+/** This tab's own seat: the one that carries the camera, mic and device controls. */
+export type SeatSelf = {
+  name: string
+  stream: MediaStream | null
+  cameraOn: boolean
+  /** The microphone is open, which under §14.1 only lasts as long as the hold. */
+  micOn: boolean
+  talking: boolean
+  /** Why the camera is not offered, if it is not. Shown on the button. */
+  cameraNote: string | null
+  micNote: string | null
+  onCamera: () => void
+  onMic: (held: boolean) => void
+}
+
+type Props = {
+  self: SeatSelf
+  others: SeatOther[]
+  devices: Devices
+  onDevices: (next: Devices) => void
+}
+
+/**
+ * §28.68: the seats under the chat. Each one is the same tile — a picture or a
+ * name on a quiet surface, a ring while that person is talking — and the tab's
+ * own tile adds the camera and microphone buttons and the device settings.
+ *
+ * A tile collapses to one thin row, because two video previews in a 320 px
+ * column is most of the column: the name stays, and so does the talking ring,
+ * which is the one thing a collapsed tile still has to say.
+ */
+export function SeatPanel({ self, others, devices, onDevices }: Props) {
+  return (
+    <div className="grid grid-cols-2 gap-2 md:grid-cols-1">
+      <SeatCard
+        name={`${self.name} (you)`}
+        stream={self.stream}
+        mine
+        talking={self.talking}
+        muted={!self.micOn}
+        controls={
+          <>
+            <Button
+              variant="quiet"
+              size="icon"
+              className={`h-9 w-full rounded-none ${self.cameraNote && !self.cameraOn ? 'opacity-50' : ''}`}
+              aria-label={self.cameraOn ? 'Turn the camera off' : 'Turn the camera on'}
+              aria-pressed={self.cameraOn}
+              title={self.cameraNote ?? (self.cameraOn ? 'Turn the camera off' : 'Turn the camera on')}
+              onClick={self.onCamera}
+            >
+              {self.cameraOn ? <Video /> : <VideoOff />}
+            </Button>
+            <Button
+              variant={self.talking ? 'hero' : 'quiet'}
+              size="icon"
+              className="h-9 w-full rounded-none"
+              aria-label={self.talking ? 'Talking; release to stop' : 'Hold to talk'}
+              aria-pressed={self.talking}
+              title={self.micNote ?? 'Hold to talk'}
+              onPointerDown={() => self.onMic(true)}
+              onPointerUp={() => self.onMic(false)}
+              onPointerLeave={() => self.onMic(false)}
+              onPointerCancel={() => self.onMic(false)}
+            >
+              {self.talking ? <Mic /> : <MicOff />}
+            </Button>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="quiet" size="icon" className="h-9 w-full rounded-none" aria-label="Device settings" title="Devices">
+                  <Settings />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="cinema-theme w-64 rounded-lg" align="end">
+                <p className="mb-3 text-sm font-medium">Devices</p>
+                <DevicePicker value={devices} onChange={onDevices} />
+              </PopoverContent>
+            </Popover>
+          </>
+        }
+      />
+      {others.map((one) => (
+        <SeatCard key={one.id} name={one.name} stream={one.stream} talking={one.talking} />
+      ))}
+    </div>
+  )
+}
+
+type CardProps = {
+  name: string
+  stream: MediaStream | null
+  talking: boolean
+  /** This tab's own picture, which is drawn mirrored like any selfie camera. */
+  mine?: boolean
+  /** The microphone is closed, so the tile wears the badge the screenshot has. */
+  muted?: boolean
+  /** Camera, microphone and settings, on this tab's own tile only. */
+  controls?: ReactNode
+}
+
+function SeatCard({ name, stream, talking, mine = false, muted = false, controls }: CardProps) {
+  const [collapsed, setCollapsed] = useState(false)
+  const label = talking ? `${name}, talking` : name
+
+  if (collapsed) {
+    return (
+      <div
+        role="group"
+        aria-label={label}
+        className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5"
+      >
+        <span className="relative grid shrink-0 place-items-center">
+          <Seat name={name} size="sm" />
+          {talking && (
+            <span aria-hidden className="pointer-events-none absolute -inset-1 rounded-full border-2 border-primary animate-talk-ring" />
+          )}
+        </span>
+        <span className="min-w-0 truncate text-xs">{name}</span>
+        {talking && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary animate-talk-dot" />}
+        <Button
+          variant="quiet"
+          size="icon"
+          className="ml-auto size-6 shrink-0"
+          aria-label={`Expand ${name}`}
+          title="Expand"
+          onClick={() => setCollapsed(false)}
+        >
+          <ChevronUp className="size-3.5" />
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <div role="group" aria-label={label} className="overflow-hidden rounded-md border bg-background">
+      <div className="relative aspect-video w-full">
+        {stream ? (
+          <Preview stream={stream} mine={mine} />
+        ) : (
+          <span className="flex h-full flex-col items-center justify-center gap-2 px-3">
+            <span className="relative grid place-items-center">
+              <Seat name={name} />
+              {talking && (
+                <span aria-hidden className="pointer-events-none absolute -inset-1.5 rounded-full border-2 border-primary animate-talk-ring" />
+              )}
+            </span>
+            <span className="max-w-full truncate text-sm font-medium">{name}</span>
+          </span>
+        )}
+        {stream && (
+          <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px]">{name}</span>
+        )}
+        <Button
+          variant="quiet"
+          size="icon"
+          className="absolute left-1 top-1 size-6 bg-background/80"
+          aria-label={`Collapse ${name}`}
+          title="Collapse"
+          onClick={() => setCollapsed(true)}
+        >
+          <ChevronDown className="size-3.5" />
+        </Button>
+        {muted && (
+          <span
+            title="Microphone off"
+            className="absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-background/80 text-muted-foreground"
+          >
+            <MicOff className="size-3.5" />
+          </span>
+        )}
+      </div>
+      {controls && <div className="grid grid-cols-3 divide-x border-t">{controls}</div>}
+    </div>
+  )
+}
+
+/** The tile's picture: the same stream re-attached when it changes, never copied. */
+function Preview({ stream, mine }: { stream: MediaStream; mine: boolean }) {
+  const media = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const element = media.current
+    if (!element) return
+    element.srcObject = stream
+    return () => {
+      element.srcObject = null
+    }
+  }, [stream])
+  return <video ref={media} autoPlay playsInline muted className={`h-full w-full object-cover ${mine ? '-scale-x-100' : ''}`} />
+}

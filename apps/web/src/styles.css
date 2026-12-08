@@ -194,6 +194,15 @@ html.untested-browser .min-h-screen { min-height: calc(100dvh - var(--untested-b
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 @utility animate-rise { animation: rise 200ms ease-out both; }
 @utility animate-indeterminate { animation: slide 1.2s ease-in-out infinite; }
+
+/* §28.68: the talking mark. It is a change of state, not decoration (RULES F6):
+   the ring breathes while that seat's voice is above the threshold, and the ring
+   itself is drawn either way, so someone who asked for less motion still sees
+   who is speaking instead of nothing. Transform and opacity only. */
+@keyframes talk-ring { 0%, 100% { opacity: 0.25; transform: scale(1); } 50% { opacity: 0.9; transform: scale(1.22); } }
+@keyframes talk-dot { 0%, 100% { opacity: 0.45; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.15); } }
+@utility animate-talk-ring { animation: talk-ring 1.4s ease-in-out infinite; }
+@utility animate-talk-dot { animation: talk-dot 1.1s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* §28.49: a reaction climbs from the bottom of the stage and fades on the way
