@@ -659,7 +659,9 @@ for.
   is used, which is what eliminates echo and feedback as the default experience (amended
   2026-12-08 at the owner's request, §28.69 — the toggle used to be push-to-talk only).
 - Because the toggle can be left open, the warning that headphones are effectively required
-  still applies to it: the microphone button, not the key, is the one that lingers.
+  still applies to it: the microphone button, not the key, is the one that lingers. Built
+  2026-12-08 (§28.70): while the microphone is open, this tab's seat tile and the player's header
+  both say so rather than leaving it to a rule in this document.
 - Constraints: `echoCancellation:true, noiseSuppression:true, autoGainControl:true`.
 - Device selection for input; output uses the system device.
 
@@ -3805,3 +3807,48 @@ seen. The Room's relay/TURN path and the two-machine legs (§22.2 Run B/C) are u
 
 **The preview is republished** — `sites_deploy` to the preview environment at 13:38 UTC, so the
 phone loads this build: `index-D7L23YfP.js`.
+
+## 28.70 The open microphone wears its warning (2026-12-08)
+
+§28.69 made the microphone a switch, so it can now be left open while the movie plays. §14.1
+already said headphones are effectively required — echo and feedback are the price of a speaker
+playing the film back into an open microphone — but that rule lived only in this document, where
+the person about to be told off by their own room would not read it.
+
+- **The seat tile says it.** While this tab's microphone is open, its tile carries a line under
+the control row: a headphones mark and "Headphones, or the room hears the echo.", in §28.49's
+butter, the colour this screen already uses for "this is the thing that costs". The sentence is
+short on purpose — a phone's tile is 164 px wide, and the measured line is two lines (33 px)
+there rather than the three a longer copy took. The full reason is the line's tooltip. The tile's
+group label gains `, microphone on` for a screen reader.
+- **A collapsed tile keeps the mark.** A 38 px row has no room for the sentence, so it shows the
+headphones icon alone with the full sentence as its tooltip; the label still carries
+`microphone on`.
+- **The header says it too.** The player's header gets a `Headphones needed` pill next to the
+Direct/Relayed badge, with `role="status"` so it is announced when it appears, and the full
+sentence as its tooltip. The tile scrolls with the chat; the header does not, which is why the
+warning is in both.
+- It appears and disappears with the same state the microphone button reads (`micOpen`), so it
+cannot say headphones are needed while the microphone is closed, and a refused microphone —
+which resets that state (§28.69) — takes the warning with it.
+
+**Checked in a real browser** (local stack: `npm run room`, the dev server on 5173, the companion
+serving `avengers-1080p-h264-8min.mp4`, host tab and one guest tab):
+
+- with the microphone closed nothing on the page says headphones, and the header reads
+  `R8VER9 · Direct · …`;
+- one click on the tile's microphone: `__cinedenVoice.state` `off` → `talking`, the header gains
+  the `Headphones needed` pill (`role="status"`, 21 px tall) and the tile gains the butter line,
+  and the tile's group label becomes `Kani (you), talking, microphone on`;
+- at 390 px wide the header grows to 89 px and wraps the pill onto the second row without
+  overflow (pill ends at 304 px of 390), and the tile's line is two lines (33 px) in a 164 px
+  tile;
+- collapsed, the row is 38 px, carries the headphones icon with the full sentence as its
+  tooltip, and the label keeps `microphone on`;
+- the second click closes it: `talking` → `ready`, the pill and the tile line both leave, no
+  "Headphones" text remains anywhere on the page, and both microphone buttons read `false`.
+
+**Not checked:** nobody on this machine can hear the echo the warning is about, so the warning's
+*claim* was not experienced — only its appearance and its rise and fall with the microphone. The
+camera legs and §22.2 Run B/C are as §28.69 left them. The preview was not republished for this
+section, so the phone still loads `index-D7L23YfP.js` without the warning until a deploy asks for it.
