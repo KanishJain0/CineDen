@@ -9,6 +9,7 @@ import {
   Send,
   RefreshCw,
   Film,
+  Headphones,
   Mic,
   MicOff,
   RotateCcw,
@@ -719,6 +720,19 @@ export function Watching({
           >
             <span className={`size-1.5 rounded-full ${relayed ? 'bg-butter' : 'bg-ok'}`} />
             {relayed ? (relayMinutes > 0 ? `Relayed · ${relayMinutes} min left` : 'Relayed') : 'Direct'}
+          </span>
+        )}
+        {/* §28.70: an open microphone is the one thing on this screen that spends
+            something the room can hear, so the header carries it as well as the
+            tile — the tile scrolls away, the header does not. */}
+        {micOpen && (
+          <span
+            role="status"
+            className="flex items-center gap-1.5 rounded-full border border-butter/60 px-2 py-0.5 font-mono text-[10px] tracking-wide text-butter"
+            title="Your microphone is open. Without headphones the room hears the movie echoed back through it."
+          >
+            <Headphones aria-hidden className="size-3" />
+            Headphones needed
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">

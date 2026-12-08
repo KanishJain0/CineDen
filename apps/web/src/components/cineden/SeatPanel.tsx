@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Mic, MicOff, Settings, Video, VideoOff } from 'lucide-react'
+import { ChevronDown, ChevronUp, Headphones, Mic, MicOff, Settings, Video, VideoOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Seat } from './Shell'
@@ -57,6 +57,7 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
         mine
         talking={self.talking}
         muted={!self.micOn}
+        micOpen={self.micOn}
         controls={
           <>
             <Button
@@ -110,13 +111,18 @@ type CardProps = {
   mine?: boolean
   /** The microphone is closed, so the tile wears the badge the screenshot has. */
   muted?: boolean
+  /**
+   * §28.70: this tab's microphone is open, so the tile says what an open
+   * microphone costs without headphones — the room hears the movie come back.
+   */
+  micOpen?: boolean
   /** Camera, microphone and settings, on this tab's own tile only. */
   controls?: ReactNode
 }
 
-function SeatCard({ name, stream, talking, mine = false, muted = false, controls }: CardProps) {
+function SeatCard({ name, stream, talking, mine = false, muted = false, micOpen = false, controls }: CardProps) {
   const [collapsed, setCollapsed] = useState(false)
-  const label = talking ? `${name}, talking` : name
+  const label = [talking ? `${name}, talking` : name, micOpen ? 'microphone on' : null].filter(Boolean).join(', ')
 
   if (collapsed) {
     return (
@@ -133,6 +139,7 @@ function SeatCard({ name, stream, talking, mine = false, muted = false, controls
         </span>
         <span className="min-w-0 truncate text-xs">{name}</span>
         {talking && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary animate-talk-dot" />}
+        {micOpen && <HeadphonesWarning icon />}
         <Button
           variant="quiet"
           size="icon"
@@ -186,7 +193,36 @@ function SeatCard({ name, stream, talking, mine = false, muted = false, controls
         )}
       </div>
       {controls && <div className="grid grid-cols-3 divide-x border-t">{controls}</div>}
+      {micOpen && (
+        <div className="border-t">
+          <HeadphonesWarning />
+        </div>
+      )}
     </div>
+  )
+}
+
+/**
+ * §28.70: the microphone can be left open now, so an open one says out loud what
+ * §14.1 only wrote down — without headphones the room hears the movie playing
+ * back into the microphone. `icon` is the collapsed tile's whole version: a thin
+ * row has room for the mark and the tooltip, not the sentence.
+ */
+const HEADPHONES_NOTE = 'Microphone on. Without headphones the room hears the movie echoed back through it.'
+
+function HeadphonesWarning({ icon = false }: { icon?: boolean }) {
+  if (icon) {
+    return (
+      <span title={HEADPHONES_NOTE} className="shrink-0 text-butter">
+        <Headphones aria-hidden className="size-3" />
+      </span>
+    )
+  }
+  return (
+    <p title={HEADPHONES_NOTE} className="flex items-start gap-1.5 px-2 py-1 text-[10px] leading-tight text-butter">
+      <Headphones aria-hidden className="mt-px size-3 shrink-0" />
+      <span>Headphones, or the room hears the echo.</span>
+    </p>
   )
 }
 
