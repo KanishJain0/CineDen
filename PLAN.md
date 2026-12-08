@@ -3850,5 +3850,15 @@ serving `avengers-1080p-h264-8min.mp4`, host tab and one guest tab):
 
 **Not checked:** nobody on this machine can hear the echo the warning is about, so the warning's
 *claim* was not experienced — only its appearance and its rise and fall with the microphone. The
-camera legs and §22.2 Run B/C are as §28.69 left them. The preview was not republished for this
-section, so the phone still loads `index-D7L23YfP.js` without the warning until a deploy asks for it.
+camera legs and §22.2 Run B/C are as §28.69 left them.
+
+**The preview is republished** at 14:03 UTC (receipt `7ce98dbd-56fb-47d9-a6ae-9af176c7a905`,
+`succeeded`, environment `preview`, still `published: true`), so the phone loads this build:
+
+- the root document asks for `assets/index-CVUz2O4W.js`, and that file answers **200**;
+- §28.69's `assets/index-D7L23YfP.js` answers **404**, so nothing is falling back to the old build;
+- the served bundle contains `Headphones needed`, which is the header pill's text, so the bytes
+  the phone downloads are the ones with the warning and not merely a renamed older build.
+
+The warning on the phone itself — whether the two-line tile copy fits beside a real camera tile
+in a 320–390 px column — is the owner's check to make, not this document's.
