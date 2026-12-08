@@ -38,6 +38,8 @@ export type HostStatus = {
 }
 
 export type Host = {
+  /** §28.66: relayed camera bytes a viewer measured on its own connection. */
+  addRelayBytes(bytes: number): void
   stop(): void
   /** `at` resumes a room that was already running, for a host that reloaded. */
   startPlayback(at?: number): Promise<void>
@@ -566,6 +568,11 @@ export function createHost(
         peer.ahead = message.ahead
         peer.bufferAt = localNow()
         refreshWaitingFor()
+      } else if (message.t === 'camBytes') {
+        // §28.66: a guest's camera is another connection per pair, and its
+        // guest↔guest half never reaches this tab, so the guest measures it and
+        // says so here. The budget clamps what one report may claim.
+        cost.addReported(message.bytes)
       }
     }
 
@@ -656,6 +663,9 @@ export function createHost(
   })()
 
   return {
+    addRelayBytes(bytes: number) {
+      cost.addReported(bytes)
+    },
     async preflight() {
       // §13.4's bitrate needs the element's duration, and that comes from the
       // first range the browser asks for — so this is done before the probe, not

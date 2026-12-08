@@ -10,7 +10,10 @@
  *
  * The count is per page, which is the same number as per pair: this side's
  * `bytesSent + bytesReceived` on a relayed pair is what the provider meters for
- * that pair, because the other side's egress is this side's ingress.
+ * that pair, because the other side's egress is this side's ingress. §28.66 adds
+ * the camera: it is another connection per pair, and one pair (guest↔guest)
+ * never crosses the tab that holds this budget, so the camera's own tab measures
+ * it and reports the delta through `addReported`.
  *
  * §10.4's figures: warn once at 80% of 6 GB, stop at 100%.
  */
@@ -39,7 +42,40 @@ export type RelayState = {
 export type RelayBudget = {
   /** Count one connection. Call it once per `RTCPeerConnection` the session opens. */
   watch(connection: RTCPeerConnection): void
+  /** §28.66: relayed camera bytes another tab measured on its own connection. */
+  addReported(bytes: number): void
   stop(): void
+}
+
+/** One report cannot claim more than this, so a wrong number cannot spend the cap alone. */
+const REPORT_MAX = 2_500_000
+
+/** The nominated pair carrying a connection's traffic, and whether it is relayed. */
+export type RelayedPair = { id: string; sent: number; received: number; relayed: boolean }
+
+/**
+ * Read one connection's live pair. Shared with the camera (§28.66), so a camera
+ * connection is measured exactly as the movie's is: the nominated succeeded pair
+ * decides the path, and either end being a relay candidate counts as relayed.
+ */
+export async function sampleRelayed(connection: RTCPeerConnection): Promise<RelayedPair | null> {
+  const report = await connection.getStats().catch(() => null)
+  if (!report) return null
+  let pair: PairStats | null = null
+  report.forEach((entry) => {
+    const stat = entry as unknown as { type?: string; state?: string; nominated?: boolean }
+    if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && stat.nominated) pair = entry as unknown as PairStats
+  })
+  if (!pair) return null
+  const stats = pair as PairStats
+  const typeOf = (id?: string) =>
+    (id ? (report.get(id) as unknown as { candidateType?: string } | undefined)?.candidateType : undefined) ?? 'unknown'
+  return {
+    id: stats.id,
+    sent: stats.bytesSent ?? 0,
+    received: stats.bytesReceived ?? 0,
+    relayed: typeOf(stats.localCandidateId) === 'relay' || typeOf(stats.remoteCandidateId) === 'relay',
+  }
 }
 
 /** §10.4: 6 GB of relayed traffic per session, ingress and egress together. */
@@ -170,33 +206,16 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
   }
 
   async function sample(connection: RTCPeerConnection) {
-    const report = await connection.getStats().catch(() => null)
-    if (!report) return
-
-    let pair: PairStats | null = null
-    report.forEach((entry) => {
-      const stat = entry as unknown as { type?: string; state?: string; nominated?: boolean }
-      // The nominated succeeded pair is the one carrying traffic; a connection
-      // can hold several candidates but only one of these.
-      if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && stat.nominated) pair = entry as unknown as PairStats
-    })
+    const pair = await sampleRelayed(connection)
     if (!pair) return
-    const stats = pair as PairStats
-
-    const typeOf = (id?: string) =>
-      (id ? (report.get(id) as unknown as { candidateType?: string } | undefined)?.candidateType : undefined) ?? 'unknown'
-    const overRelay = typeOf(stats.localCandidateId) === 'relay' || typeOf(stats.remoteCandidateId) === 'relay'
-
-    const sent = stats.bytesSent ?? 0
-    const received = stats.bytesReceived ?? 0
     const before = seen.get(connection)
     // A different pair starts its own totals at zero, so the difference against
     // the old pair's would be meaningless; it becomes the new baseline instead.
-    if (before && before.pair === stats.id && overRelay) {
-      add(Math.max(0, sent - before.sent) + Math.max(0, received - before.received))
+    if (before && before.pair === pair.id && pair.relayed) {
+      add(Math.max(0, pair.sent - before.sent) + Math.max(0, pair.received - before.received))
     }
-    seen.set(connection, { pair: stats.id, sent, received })
-    connections.set(connection, overRelay)
+    seen.set(connection, { pair: pair.id, sent: pair.sent, received: pair.received })
+    connections.set(connection, pair.relayed)
   }
 
   async function tick() {
@@ -221,6 +240,16 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
       if (connections.has(connection)) return
       connections.set(connection, false)
       seen.delete(connection)
+    },
+    /**
+     * §28.66: a viewer's camera bytes, measured there and reported here. A
+     * guest↔guest camera connection never crosses this tab, so without the
+     * report that traffic would sit outside a cap that claims to count the
+     * session. One report is clamped to a few seconds of the camera's own cap.
+     */
+    addReported(bytes: number) {
+      if (!Number.isFinite(bytes) || bytes <= 0) return
+      add(Math.min(bytes, REPORT_MAX))
     },
     stop() {
       window.clearInterval(timer)

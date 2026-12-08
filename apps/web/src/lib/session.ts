@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 
 /** What the host's companion app reports about the file it is serving. */
 export type SessionFile = { name: string; size: number; mime: string }
@@ -74,4 +74,21 @@ export function useSession() {
     () => state,
     () => state,
   )
+}
+
+/**
+ * §28.64: every page that can be entered cold restores the same way — the room
+ * and, since the invite link is a page people reload too, the join path. The
+ * seat is read during render (a plain `sessionStorage` read) and put into the
+ * session in a layout effect, before the first paint, so the dialog never
+ * flashes in front of someone who has already answered. While the answer is
+ * being restored, the page renders `restoring` for one frame and nothing else.
+ */
+export function useRestoredSeat(room: string): { restoring: boolean } {
+  const { name } = useSession()
+  const seat = useMemo(() => (name ? null : recallSeat(room)), [room, name])
+  useLayoutEffect(() => {
+    if (!name && seat) session.set(seat)
+  }, [name, seat])
+  return { restoring: !name && seat !== null }
 }

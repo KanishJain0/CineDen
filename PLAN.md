@@ -257,12 +257,14 @@ session, which is acceptable: rooms are temporary by design.
 Per connection: 10 chat messages per 10s, 1 typing event per 2s, 60 signaling messages per 10s.
 Exceeding a limit drops the message silently (no error UI for spam).
 
-Signalling is 60 and not 20 because a full room is four connections per tab — a movie connection
-and a voice connection to each of the other two seats (§14.1). Measured on 2026-12-01, one connection
-gathers 9 candidates (2 host, 1 srflx, 6 relay) from the ICE list the room service serves, and each is
-its own frame, so the burst is 4 × (1 offer + 9) = 40 from the host, 52 with one retried offer,
-before the viewers' repair asks. 60 is that plus one more retry — a limit below the burst silently
-drops candidates, and a dropped candidate is a pair that never forms (§28.22).
+Signalling is 90 and not 60 because a full room is **three connections per pair** — movie, voice
+(§14.1) and the optional camera (§14.3) — and two pairs per tab, so one tab negotiates six
+connections. Measured on 2026-12-01, one connection gathers 9 candidates (2 host, 1 srflx, 6 relay)
+from the ICE list the room service serves, and each is its own frame, so the burst is 6 × (1 offer +
+9) = 60, plus the viewer repair asks (voice and camera each ask every 3 s for a minute: at most 7 in
+a window), and one retried offer adds 10 — 77. 90 leaves a retry in hand. A limit below the burst
+silently drops candidates, and a dropped candidate is a pair that never forms (§28.22). This moved
+when the camera arrived: at 60 the third connection per pair had no room in the budget (§28.65).
 
 ---
 
@@ -383,6 +385,13 @@ succeeded candidate pair, and checks the `candidateType` of both ends. A relayed
   mean every tab counting, because at capacity one voice connection (guest↔guest) never crosses
   the host — the only tab that holds the budget (A3) — and a cap that silently misses traffic is
   worse than a cap that states its scope.
+- **It counts the camera (2026-12-08, §28.66).** The camera is a third `RTCPeerConnection` per pair
+  (§14.3), and its relayed bytes are part of what the provider meters, so they count against the
+  same 6 GB. A guest↔guest camera never crosses the host — the only tab holding the budget (A3) —
+  so the guest measures its own camera connections and reports the deltas over `ctrl`, and the
+  host's counter adds them. At 1.8 Mbps one camera is about 0.81 GB an hour, two is 1.6 GB/h, and
+  three (a full room) 2.4 GB/h: the camera can now spend the session's allowance on its own, which
+  is the honest reading of a cap that says it counts the session.
 - **A relay the network needed is free for 20 minutes per room**, and three such sessions per visitor
   IP per day (§28.36). The twenty minutes start with the **first relayed byte**, not with the first
   `/turn`: a voice connection or an idle tab ahead of the movie must not spend the window (§28.37).
@@ -663,9 +672,9 @@ is stated there (§28.23).
 
 **Built (2026-12-04): the camera (§14.3).** `engine/camera.ts` gives every pair a second, video-only
 connection, tagged `cam`, capped at 1.8 Mbps, at 1280×720 or 640×360 depending on measured headroom,
-off until asked for. The tile is a draggable picture-in-picture (§28.41). **Not built:** camera device
-selection (the browser's default is used), a self-view, and counting camera bytes toward §10.4's cap
-— which that cap's note now says out loud.
+off until asked for. The tile is a draggable picture-in-picture (§28.41). Camera bytes are counted
+against §10.4's relay cap since 2026-12-08 (§28.66). **Not built:** camera device selection (the
+browser's default is used) and a self-view.
 
 ### 14.2 Mixing
 
@@ -2889,11 +2898,11 @@ tile's drag, the two sizes, the cap, the gate's wording, and a real call between
 all unmeasured. Nothing here was tested against a movie in flight either, so the claim that a
 camera does not disturb playback is a design property, not an observation.
 
-**Accounting, stated plainly.** Camera bytes cross the relay when the pair is relayed, and §10.4's
-counter watches the movie connection only — the same scope that already excludes voice (§28.23). At
-1.8 Mbps a camera adds roughly 0.8 GB an hour per viewer outside the 6 GB session cap, up to about
-1.6 GB/h at capacity. Metered's 20 GB is still the real ceiling; this is a gap in the budget, not a
-claim that it is covered, and it is written down rather than fixed quietly.
+**Accounting, stated plainly.** Camera bytes cross the relay when the pair is relayed, and at the
+time this counter watched the movie connection only — the same scope that already excludes voice
+(§28.23). At 1.8 Mbps a camera adds roughly 0.8 GB an hour per viewer outside the 6 GB session cap,
+up to about 1.6 GB/h at capacity. That gap was written down rather than fixed quietly, and it was
+closed on 2026-12-08: camera bytes are now counted (§28.66).
 
 ## 28.42 The companion prints the page a host needs (2026-12-04)
 
@@ -3599,3 +3608,94 @@ and, after its reload, fell to the "Can't reach the room service" page (which
 offers "Back to start", the same `leave` handler). The second run used a fresh
 code and stayed in the lobby before and after the reload, so that was stale-room
 behaviour, not the restore path. Neither run's seat behaviour differed.
+
+## 28.64 The invite link restores the seat too (2026-12-08)
+
+`/join/<code>` asked for the name on every reload. The room page did not, because it restored the
+seat §28.60 stores (`cineden.seat.<code>`); the join page read the name only from memory and, worse,
+never wrote the seat at all — only `Session` on the room page did, so a tab that had entered its
+name on the invite link had nothing to restore.
+
+The restore is now one piece of code, `useRestoredSeat(room)` in `lib/session.ts`: it reads the seat
+during render, puts it into the session in a layout effect before the first paint, and reports
+`restoring` for the one frame where the name is not in memory yet. The room page uses it instead of
+its own copy, and the join page uses it too, rendering nothing for that frame. The join dialog's
+`onDone` now writes the seat as a viewer (the invite is the guest path), and "Back to start" forgets
+it and resets the session: backing out of an invite is leaving, not reloading, so the next visit asks.
+A tab that restores a host seat and then opens the invite is still restored as the host — it was that
+tab's seat in that room.
+
+**Verified headlessly on the deployed preview**, the same way as §28.63 — headless Chrome over CDP,
+its own throwaway profile, no window and nothing in the owner's browser — at 390×844, on
+`/join/SJOINC16`:
+
+| Step | Observed |
+|---|---|
+| Cold visit | the dialog |
+| Name typed | `cineden.seat.SJOINC16` = `{"name":"Buffy","isHost":false}`, dialog gone, page probes and reports "That room has ended" (no host behind the code) |
+| `Page.reload({ignoreCache:true})` | **no dialog**; a `MutationObserver` armed before the reload never saw one; key still stored; page back to "Connecting..." |
+| "Back to start" | `/`, key `null` |
+| The link again | the dialog, no key |
+
+The room page was re-run against the same build and still passes §28.63's six steps, so the shared
+hook did not change it.
+
+**Not checked:** a join that actually reaches a host. The probe found no host, so the join page
+stopped at "That room has ended"; the restore is the same code on both pages and was measured on
+both, but nobody was seen arriving in a lobby through the invite link.
+
+## 28.65 A third connection per pair, and its signalling budget (2026-12-08)
+
+Every place that counted connections assumed two per pair — the movie and voice (§14.1). The camera
+adds a third (§14.3), so a tab at capacity negotiates six connections rather than four, and
+`SIGNAL_LIMIT` was sized for four.
+
+- `SIGNAL_LIMIT` is **90 per 10 s**, up from 60 (`packages/protocol/src/room.ts`). The arithmetic is
+  written at the constant and in §8.5: 6 × (1 offer + 9 candidates) = 60 for the burst, about 7
+  viewer repair asks in a window (voice and camera each ask every 3 s), 10 more for one retried
+  offer — 77, with 90 leaving a retry in hand.
+- The failure this prevents is silent: a dropped frame is a dropped ICE candidate, and a dropped
+  candidate is a pair that never forms. The room service drops over-limit frames without an error,
+  so a 60 limit would show up as a camera that "does not connect" on some pairs, not as a warning.
+- The rest of the count still holds: one socket per tab (§8) and three people, so `VIEWER_CAPACITY`
+  and the per-socket limits are unaffected; only the signalling burst grew.
+
+**The limit is server-side.** The page reaches the room service at
+`https://cineden-room.cineden.workers.dev` — the origin is baked into the lazy `viewer-*.js` chunk by
+`vite.config.ts`'s `roomOrigin` plugin, and a socket to `wss://…/ws?code=…` there answered `pong`
+when probed on 2026-12-08. The new 90 only applies once that Worker is deployed (`wrangler deploy` in
+`workers/room`), which this change did not do: until then the live service still enforces 60. The
+preview's own origin has no `/ws`, so the room socket has always had to be that Worker.
+
+## 28.66 Camera bytes are in the relay allowance (2026-12-08)
+
+§28.41 wrote down that camera bytes crossed the relay outside §10.4's counter. They are counted now.
+
+- `relay.ts` exports `sampleRelayed(connection)`, the one sampler both counters use: the nominated
+  succeeded candidate pair, relayed if either end is a relay candidate. The host's budget uses it
+  exactly as before.
+- The budget gained `addReported(bytes)`, clamped to 2.5 MB per report — about eleven seconds of a
+  1.8 Mbps camera — so one wrong or hostile number cannot spend the allowance by itself.
+- `camera.ts` measures its own camera connections every second and hands over the deltas: straight
+  into the budget on a host, and over the `ctrl` channel on a guest as `{t:'camBytes', bytes}`. The
+  host adds them with the same `add()`, so the 80% notice and the 6 GB stop include camera traffic.
+- The report exists because of A3: the host holds the only counter, and at capacity one camera pair
+  (guest↔guest) never crosses it. A counter that silently misses a third of the camera's traffic is
+  the thing §10.4 calls worse than a stated scope.
+- `PROTOCOL_VERSION` stays 1: `camBytes` is additive, and a host that has never heard of it counts
+  what it counted before (§9.1).
+- Voice is unchanged and still outside the cap (§10.4, §28.23).
+
+**Not verified at all.** No camera device exists in this machine's browser, no relayed pair was
+measured, and no movie was played. The accounting is typechecked (`tsc --noEmit`, exit 0) and built;
+the figures (0.81 GB/h per camera at 1.8 Mbps, 2.4 GB/h for three) are arithmetic, not observation.
+What would show it working is a forced-relay pair with a camera on, watching
+`window.__cinedenRelay.bytes` rise by the camera's share — §22.2's Run B is where that belongs.
+
+**Deployed.** `join-restore-camera-bytes-20261208b-001` (preview, succeeded 2026-12-08T12:23:14Z;
+the first attempt, `…-20261208a-001`, lacked the join page's own `rememberSeat` and was replaced
+after the headless run caught it). The preview answers `GET /` 200 naming
+`assets/index-BJOAJPRv.js`, which is 330,625 bytes, SHA-1 `7d3ef23c9555fa14c808f9ce8e47222e96b82d3d`
+— identical to the local build; `assets/viewer-Bq3yokoV.js` is 29,875 bytes, SHA-1
+`720aa2b7c9ec26415ba66dc7116646fccb165d79`, and carries `camBytes` and the room origin; the CSS hash
+is unchanged (`index-DCQbSWwQ.css`); the previous chunk `index-Ba-9-hNl.js` now answers 404.
