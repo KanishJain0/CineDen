@@ -1139,7 +1139,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, one release | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `f6aad15`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`; `releases/latest` resolves to it, which is what §21.2 uses |
-| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees. Republished again on 2026-12-04 (§28.39) from a bundle carrying §28.37's `/turn/start` and the panel's new wording, so the phone that joins for the §22.2 pass loads the same code the PC runs |
+| Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees. Republished again on 2026-12-04 (§28.39) from a bundle carrying §28.37's `/turn/start` and the panel's new wording, so the phone that joins for the §22.2 pass loads the same code the PC runs. Republished again on 2026-12-09 (§28.71.2) with the headphones warning and the device switching, for the owner's phone |
 | Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN`. Redeployed on 2026-12-04 (version `881e4093`) with §28.36/§28.37's relay: `TURN_UNLOCK` is a Worker secret, `TURN_KEY` is not deployed, and `/turn`, `/turn/start` and `/unlock` answer on that origin exactly as they do locally (§28.38) |
 | wrangler | present | 4.169.0 as a root dev dependency, with `@cloudflare/workers-types` for the worker's typecheck. Runs the room service locally (`npm run room`, workerd on `127.0.0.1:8787`). Never shipped and never in the site's bundle |
 | Cloudflare account | free plan, **in use** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The account holds one Worker and its `Room` namespace (`cineden-room`, §28.19), created after `wrangler login` on 2026-11-28 and nothing else. That login is still the only setup step that needs a person; it is done, and deployments from here run unattended under the stored auth |
@@ -3954,7 +3954,30 @@ sources stubbed as above (mic B is slow on purpose, mic C is fast):
   (it lost the race and was closed unadopted), and `state` still `talking` — the leak that would
   have left a live microphone behind the chosen one did not happen.
 
-**Not checked:** the run stopped there, because the browser tools left the session before the
-close-then-pick leg could be replayed; that leg is covered by reading the code path only. Nobody
-spoke, so nothing was heard. The speaker and camera legs were not re-run — they were not touched
-by this pass. §22.2's two-machine legs are untouched, and the preview was not republished.
+**The close-then-pick leg, replayed on 2026-12-09** in the same local stack (host and guest in
+one room, the same stubs, the first microphone a plain source and mic B the slow one):
+
+- the microphone was opened, so `state` read `talking`, one `getUserMedia` had asked for the
+  system default, and that track was `live`;
+- closing it left `state: ready` and the same track still `live` — the muted track §28.69 keeps
+  for a fast reopen, which is the state this leg needs;
+- choosing **Mic B** then called **no `getUserMedia`**: the held track went `ended`, the engine
+  said `off`, and the tile went back to "Turn the microphone on". The false `ready` this pass set
+  out to remove did not appear, and `mic-b` was only remembered — not opened on a closed mic;
+- turning the microphone on again asked for **`mic-b`** and read `talking`, with `mic-b` `live`
+  and the earlier track still `ended`. The remembered choice was picked up by the next open, as
+  §28.71 promised.
+
+**Not checked:** nobody spoke, so nothing was heard. The speaker and camera legs were not re-run —
+they were not touched by this pass. §22.2's two-machine legs are untouched.
+
+### 28.71.2 The preview republished for the phone (2026-12-09)
+
+Built with `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` (`index-CK-6Y3TR.js`,
+the same chunk the local stack served for the checks above) and deployed to the **preview**
+environment: operation `5b75a531-2b84-46c1-ae03-89be11ef6105`, request
+`b1f6a2d4-7c93-4e15-9a68-2d5b0e7f3c21`, **succeeded**, `deployed_at` 2026-12-09T11:36:55Z, and
+`sites inspect` reads `published: true` with `unpublished_at` null. Production stays unpublished.
+The page was opened afterwards: it serves that chunk, renders the landing page and logs no console
+error. So the phone now loads §28.70's headphones warning **and** §28.71's device switching,
+which the last republish did not have. What the phone does with it is still the owner's report.
