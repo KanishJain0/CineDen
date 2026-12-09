@@ -3995,7 +3995,8 @@ names in the settings, and the microphone closing when the tab closes.
 the camera's own answer was then refused (its connection was no longer in `have-local-offer`), so
 no remote picture ever arrived, and the movie's connection was given a video answer it had not
 asked for. Both files now ignore **every** tagged message; the movie's own handshake is the only
-one that carries no tag.
+one that carries no tag. That was one cause, and §28.72.2 found the second one — the id the
+picture is filed under.
 
 **A camera the room cannot see is now a claim, not a stream.** A `presence` event carries this
 seat's `mic` and `cam` (§28.72), sent when either changes and repeated with the 4 s heartbeat, so
@@ -4075,3 +4076,44 @@ request `c4f7a1e2-9d63-4b58-8a71-2e5f0d9b3c46`, **succeeded**, `deployed_at`
 2026-12-09T14:33:56.861Z, and `sites inspect` reads `published: true` with `unpublished_at` null.
 Production stays unpublished. A phone on the preview gets §28.72 from now on; the camera, the
 seats and the relay are still to be seen on real devices.
+
+### 28.72.2 The camera proved with two tabs, and the id it was filed under
+
+The stub run found a second, larger cause. `useRoom` made the room's member id with its own
+`crypto.randomUUID()`, while every peer connection names itself with `seatId()` — a **different**
+random UUID. The camera engine files a remote picture under the peer's signalling name, and the
+chat looks it up under the member's room id, so the two never met for a guest. Only the host
+worked, because its signalling name is the fixed `host`. The same mismatch is why §28.68's talking
+ring lit on the tab whose microphone was open and on no other: `voiceStatus.talking` carries
+signalling names too. `useRoom` now takes its id from `seatId()`, so a seat, a voice connection, a
+camera connection and a `presence` line all speak of one id.
+
+**Checked in two tabs of this browser**, one local stack, the 8-minute file, and a stubbed camera
+in each tab: `getUserMedia` returned `canvas.captureStream(10)` — the host's canvas orange with
+`PC CAMERA` painted on it, the guest's blue with `PHONE CAMERA`.
+
+- each tab reported `__cinedenCamera` `state: live`, one connection, and drew its own picture;
+- the **host drew the guest's** picture at 640 × 360, and a pixel read from that element was
+  `69, 123, 156` — the blue of the guest's canvas;
+- the **guest drew the host's** picture, pixel `231, 110, 81` — the orange of the host's canvas;
+- the seats agreed: the host saw `Phone, microphone off, camera on`, the guest saw
+  `PC, microphone off, camera on`;
+- with the chat folded the guest's tile sat over the movie at its default corner; a mouse drag
+  from the tile (x 351 → 451, in a stage 475 wide) and a release there removed the tile and left
+  one tab, `Show Phone's camera`; pressing the tab put the tile back at 351 with the same blue
+  picture and removed the tab;
+- the default corner was moved to 84 px above the stage's bottom, because the round Open chat
+  button floats in that corner while the chat is folded and was covering the tile's label.
+
+**Not checked:** a real camera, a phone, and a guest↔guest camera (that needs a third tab). The
+stubbed tracks are canvas frames, so this proves the connection, the filing and the two gestures —
+not the picture quality or the camera's own constraints.
+
+### 28.72.3 The preview republished with the id fix (2026-12-09)
+
+Built with `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` (`index-g_yGJ0gb.js`) and
+deployed to the **preview** environment: operation `5e0fda41-aa33-451b-91eb-f895003a728d`,
+request `f2b8c4d6-3a19-4e72-9c05-6d8b2f4a7e13`, **succeeded**, `deployed_at`
+2026-12-09T14:44:12.328Z; `sites inspect` reads `published: true` with `unpublished_at` null.
+Production stays unpublished. The preview before this one had the id mismatch, so a camera could
+only ever appear when the host shared it; this republish is the one the three-device test needs.

@@ -119,7 +119,15 @@ export function CameraTile({ stream, name, index, inline = false }: Props) {
       onPointerMove={inline ? undefined : move}
       onPointerUp={inline ? undefined : up}
       onPointerCancel={inline ? undefined : up}
-      style={inline ? undefined : at ? { left: at.x, top: at.y, right: 'auto', bottom: 'auto' } : { right: 12 + index * 16, bottom: 12 + index * 16 }}
+      style={
+        inline
+          ? undefined
+          : at
+            ? { left: at.x, top: at.y, right: 'auto', bottom: 'auto' }
+            : // §28.72: clear of the round Open chat button that floats at this
+              // corner while the chat is folded, so neither hides the other.
+              { right: 12 + index * 16, bottom: 84 + index * 16 }
+      }
       className={
         inline
           ? 'relative w-full overflow-hidden rounded-md border border-line bg-surface'
