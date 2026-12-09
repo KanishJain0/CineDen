@@ -3981,3 +3981,97 @@ environment: operation `5b75a531-2b84-46c1-ae03-89be11ef6105`, request
 The page was opened afterwards: it serves that chunk, renders the landing page and logs no console
 error. So the phone now loads §28.70's headphones warning **and** §28.71's device switching,
 which the last republish did not have. What the phone does with it is still the owner's report.
+
+### 28.72 The three-phone room: what it showed (2026-12-09)
+
+The owner ran a three-device room — one PC on the home Wi-Fi, one iPhone on the same Wi-Fi, one
+Android on mobile data — and reported seventeen points. This section answers them. Items that
+were already right keep no entry: the microphone, the headphones warning following it, the device
+names in the settings, and the microphone closing when the tab closes.
+
+**The camera handshake was landing on the movie's connection.** `viewer.ts` and `host.ts` dropped
+`voice`-tagged messages and nothing else, so a `cam` offer addressed to a seat was answered on the
+**movie's** peer connection, and a `cam` answer was applied to the movie's own offer. Two effects:
+the camera's own answer was then refused (its connection was no longer in `have-local-offer`), so
+no remote picture ever arrived, and the movie's connection was given a video answer it had not
+asked for. Both files now ignore **every** tagged message; the movie's own handshake is the only
+one that carries no tag.
+
+**A camera the room cannot see is now a claim, not a stream.** A `presence` event carries this
+seat's `mic` and `cam` (§28.72), sent when either changes and repeated with the 4 s heartbeat, so
+a late joiner learns it. Nothing is stored. The chat's seats and the tiles over the movie read it:
+a person whose camera is off gets a thin row, not an empty 16:9 box, and only a camera the room
+says is on is drawn over the film. That is what produced the stack of black `Guest` tiles: every
+reloaded phone left a receiver track behind, and nothing tied it to a person.
+
+**The seats carry the marks.** Each tile and each row shows that person's microphone and camera
+with the plain or slashed icon, and the row shows them on the far side from the name; the own
+tile keeps the buttons it had. Mic and camera are no longer in the progress bar while the chat is
+open — the tile owns them there — and only appear in the bar once the chat is collapsed. `V`
+still holds the microphone either way.
+
+**A camera can be put away.** With the chat collapsed the tile may be dragged past the right edge;
+letting go there hides it and leaves one tab at the edge per hidden tile, which brings the picture
+back. Dragging still cannot lose a tile past the other three edges.
+
+**The movie fills its stage.** The element is now inset in the stage rather than sized by the flex
+row, and the stage gives up its padding, so a phone in portrait gets every pixel it has. The
+fullscreen button was a no-op on an iPhone, which has no `requestFullscreen` on the document; it
+now falls back to the element's own `webkitEnterFullscreen`. A touch (not only a move) brings the
+controls back.
+
+**The movie starts with sound.** A guest used to mount muted (§28.72 item 14). It now plays with
+sound, and a browser that refuses sound on its own still gets a picture: the first refusal starts
+it muted and the next touch turns the sound back on. The voice elements do the same — an iPhone
+would not play the room's voices until a microphone prompt happened to be the click that allowed
+them, which is exactly the report.
+
+**The talking ring on the other screens.** Safari reports the inbound level as `mediaType`, not
+`kind`, so the ring for a guest could never light on a phone. Both are read now.
+
+**Why the relay was used while the badge said Direct.** The badge describes the **movie's**
+nominated pair. ICE does not find that pair first: every connection is created with the relay in
+its server list, so the browser gathers a relay candidate for it — an allocation the provider
+meters — before it tries the direct one and wins. A three-device room has three connections per
+pair (movie, voice, camera), so the relay was being asked for six allocations per tab while the
+movie went direct. Voice and the camera now ask for no relay at all (`peerConfiguration({ relay:
+false })`, §28.72): they are optional, and a room whose only path is the relay keeps the movie.
+The movie's connections still gather a relay candidate as the backup §10.3 promises; removing
+that would need a second ICE attempt after a direct failure, which is not built.
+
+**What this pass did not fix, and cannot from here.** The iPhone played the movie's sound but not
+its picture. That is a decode failure of that file on that phone — Chrome and the Android browser
+decoded it — and no camera or layout change touches it; the file's video codec has to be checked
+(`ffprobe`), or another file tried on the same iPhone. The audio that "chipped" once the iPhone's
+microphone was allowed is most likely the phone's own echo canceller working on the earphone
+path; nothing in this pass changes it. Neither was measured here: there is still no iPhone, no
+second network and no camera in this workspace.
+
+**Checked:** `npm run typecheck` (both workspaces) and `npm run build`
+(`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev`, chunk `index-CpJbUHnr.js`), both
+exit 0. Then one room on this machine, a host and a guest tab and the 8-minute file:
+
+- both seats under the chat were one thin row each — `PC (you)` with its three buttons under it,
+  and `Phone` without any — where an empty 16:9 box used to be, and each row carried the two
+  marks (`microphone is off`, `camera is off`);
+- the guest's row for the host said the same, so `presence` crosses the room both ways;
+- the progress bar had **no** microphone or camera button while the chat was open, and had both
+  once the chat was folded, with no seat rows left on the screen;
+- the video element measured exactly the stage it was given (390 × 312 CSS px in a 390 × 844
+  window) and the film was centred in it; with the window at 844 × 390 the chat stood as a
+  320 px column on the right and the stage took the other 524 px;
+- after the tag filter, the guest was still playing the file (readyState 4, 1920 × 1040, its own
+  clock running), so the movie's handshake did not lose anything to the stricter filter.
+
+The camera, the hidden-tile tab, the iPhone and the relay spend were **not** observed: they need
+three devices, two networks and the provider's dashboard. The cameras could not even be stubbed
+here without a stream to hide, so §28.72's tile and its tab are reasoned, not seen.
+
+### 28.72.1 The preview republished with this pass (2026-12-09)
+
+Built with `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` (`index-DnKGd05c.js`) and
+deployed to the **preview** environment: operation `adfc55bc-03f9-4c46-ba41-17b64d662676`,
+request `c4f7a1e2-9d63-4b58-8a71-2e5f0d9b3c46`, **succeeded**, `deployed_at`
+2026-12-09T14:33:56.861Z, and `sites inspect` reads `published: true` with `unpublished_at` null.
+Production stays unpublished. A phone on the preview gets §28.72 from now on; the camera, the
+seats and the relay are still to be seen on real devices.

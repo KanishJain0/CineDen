@@ -15,8 +15,14 @@
 
 export type Role = 'host' | 'viewer'
 
-/** A member as the room sees it: name in memory only, never stored (§8.3). */
-export type Member = { id: string; name: string; role: Role; seen: number }
+/**
+ * A member as the room sees it: name in memory only, never stored (§8.3).
+ *
+ * §28.72: `mic` and `cam` are what the other seats show — whether that person's
+ * microphone is open and whether their camera is sending. They are part of the
+ * presence the room already carries, not a stored profile.
+ */
+export type Member = { id: string; name: string; role: Role; seen: number; mic?: boolean; cam?: boolean }
 
 export type RoomFile = { name: string; size: number; mime: string }
 
@@ -53,6 +59,13 @@ export type RoomEvent =
    * sender's own key, which is what lets the sender draw its copy at once.
    */
   | { t: 'reaction'; id: string; emoji: string }
+  /**
+   * §28.72: this seat's microphone and camera, so every other seat can show
+   * whether the person is muted or sharing a picture. Sent when either changes
+   * and with the heartbeat, so a late joiner learns it within a few seconds.
+   * The room relays it like the rest; nothing is stored.
+   */
+  | { t: 'presence'; id: string; mic: boolean; cam: boolean }
 
 /** The room's first frame to a socket that has been given a seat (§9.3). */
 export type Welcome = {

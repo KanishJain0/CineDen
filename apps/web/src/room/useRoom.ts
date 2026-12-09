@@ -59,6 +59,8 @@ export function useRoom({ code, me, role, file }: Options) {
   const hostGone = useRef<number | null>(null)
   /** The viewer's playhead, handed to a host that reloads mid-movie. */
   const position = useRef(0)
+  /** §28.72: this tab's own microphone and camera, repeated with the heartbeat. */
+  const media = useRef({ mic: false, cam: false })
 
   const flush = useCallback(() => setMembers([...known.current.values()]), [])
 
@@ -193,6 +195,16 @@ export function useRoom({ code, me, role, file }: Options) {
         case 'notice':
           push({ id: `${event.id}-notice-${Date.now()}`, from: '', at: 0, text: event.text, notice: true })
           return
+        // §28.72: another seat said whether it is muted or sharing a picture.
+        // The member is updated in place, so names, roles and seats stay put.
+        case 'presence': {
+          const member = known.current.get(event.id)
+          if (!member) return
+          member.mic = event.mic === true
+          member.cam = event.cam === true
+          flush()
+          return
+        }
         case 'chat':
           setMsgs((prev) =>
             [...prev, { id: `${event.id}-${event.sentAt}`, from: event.from, at: event.at, text: event.text }].slice(-CHAT_LIMIT),
@@ -220,6 +232,9 @@ export function useRoom({ code, me, role, file }: Options) {
 
     const timer = window.setInterval(() => {
       announce()
+      // §28.72: repeated, because a seat that joined after the last change has
+      // seen no presence for this tab yet.
+      post({ t: 'presence', id, mic: media.current.mic, cam: media.current.cam })
       const now = Date.now()
       let changed = false
       for (const [key, member] of known.current) {
@@ -298,6 +313,26 @@ export function useRoom({ code, me, role, file }: Options) {
     position.current = at
   }, [])
 
+  /**
+   * §28.72: the open microphone and the live camera, said to the room so the
+   * other seats can mark them. Sent only when one of them changes, plus the
+   * heartbeat's repeat; the room stores nothing.
+   */
+  const reportMedia = useCallback(
+    (mic: boolean, cam: boolean) => {
+      if (media.current.mic === mic && media.current.cam === cam) return
+      media.current = { mic, cam }
+      bus.current?.post({ t: 'presence', id, mic, cam })
+      const self = known.current.get(id)
+      if (self) {
+        self.mic = mic
+        self.cam = cam
+        flush()
+      }
+    },
+    [id, flush],
+  )
+
   /** A system line in the chat: "Alex paused at 4:12." (§15.4). */
   const notify = useCallback(
     (text: string) => {
@@ -365,6 +400,7 @@ export function useRoom({ code, me, role, file }: Options) {
     end,
     notify,
     reportPosition,
+    reportMedia,
     sendChat,
     sendTyping,
     sendReaction,

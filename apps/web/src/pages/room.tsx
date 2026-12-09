@@ -143,6 +143,7 @@ function Session({ code }: { code: string }) {
         notify={room.notify}
         startAt={room.resumeAt}
         reportPosition={room.reportPosition}
+        reportMedia={room.reportMedia}
         hostName={room.hostName}
         members={room.members}
         link={room.link}

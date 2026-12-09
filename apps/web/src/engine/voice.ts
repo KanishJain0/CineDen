@@ -199,6 +199,20 @@ export function createVoice(
     return audio
   }
 
+  /**
+   * §28.72: a phone will not start an audio element that no touch has allowed,
+   * so a guest could hear the movie and not the room until a microphone prompt
+   * happened to be the click that unlocked it. The first touch or key press
+   * after a voice arrives is asked to start every element again.
+   */
+  const unlockAudio = () => {
+    for (const audio of elements.values()) {
+      if (audio.srcObject && audio.paused) void audio.play().catch(() => undefined)
+    }
+  }
+  document.addEventListener('pointerdown', unlockAudio, true)
+  document.addEventListener('keydown', unlockAudio, true)
+
   function attachRemote(peer: Peer, track: MediaStreamTrack) {
     if (stopped) return
     // The element is made with the peer and outlives it, so a reconnecting pair
@@ -271,7 +285,7 @@ export function createVoice(
       if (state === 'connected' || pending) return
     }
     closePeer(id)
-    const pc = new RTCPeerConnection(await peerConfiguration())
+    const pc = new RTCPeerConnection(await peerConfiguration({ relay: false }))
     // The transceiver is created before the offer, so a mic that arrives later
     // is attached with `replaceTrack` and needs no second negotiation.
     const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv' })
@@ -289,7 +303,7 @@ export function createVoice(
   /** Answer an offer from any seat, and offer this tab's mic back. */
   async function acceptOffer(from: PeerId, sdp: string) {
     closePeer(from)
-    const pc = new RTCPeerConnection(await peerConfiguration())
+    const pc = new RTCPeerConnection(await peerConfiguration({ relay: false }))
     const peer: Peer = { id: from, pc, sender: null, audio: element(from), offeredAt: Date.now(), pending: [] }
     peers.set(from, peer)
     wireCandidates(peer, identity)
@@ -319,6 +333,9 @@ export function createVoice(
         // filed under the seat that sent them. With three people that is one
         // connection per pair (§14.1), host↔guest and guest↔guest alike.
         if (message.t === 'join') {
+          // §28.72: the camera's join is another connection's; only this tab's
+          // own tag and the movie's untagged join ask for voice.
+          if ('tag' in message && message.tag === 'cam') return
           if (message.id !== identity) await offerTo(message.id)
         } else if (message.t === 'answer' && tag === 'voice') {
           const peer = peers.get(message.from)
@@ -447,8 +464,11 @@ export function createVoice(
       let loudest = 0
       const report = await peer.pc.getStats().catch(() => null)
       report?.forEach((entry) => {
-        const stat = entry as { type?: string; kind?: string; audioLevel?: number }
-        if (stat.type === 'inbound-rtp' && stat.kind === 'audio' && typeof stat.audioLevel === 'number') {
+        const stat = entry as { type?: string; kind?: string; mediaType?: string; audioLevel?: number }
+        // §28.72: Safari names the kind `mediaType` and leaves `kind` out, so
+        // the ring for a talking guest never lit on a phone. Both are read.
+        const kind = stat.kind ?? stat.mediaType
+        if (stat.type === 'inbound-rtp' && kind === 'audio' && typeof stat.audioLevel === 'number') {
           loudest = Math.max(loudest, stat.audioLevel)
         }
       })
@@ -501,6 +521,8 @@ export function createVoice(
     },
     stop() {
       stopped = true
+      document.removeEventListener('pointerdown', unlockAudio, true)
+      document.removeEventListener('keydown', unlockAudio, true)
       window.clearInterval(levelTimer)
       window.clearInterval(askTimer)
       for (const id of [...peers.keys()]) closePeer(id)

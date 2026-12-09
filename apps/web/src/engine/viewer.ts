@@ -221,13 +221,40 @@ export function createViewer(
   let healthyRunMs = 0
   /** §28.46: every listener this viewer registers, removed together on stop(). */
   const listeners = new AbortController()
+  /**
+   * §28.72: the movie starts with its sound, not muted. A browser that refuses
+   * sound on its own still owes the guest a picture, so the first refusal starts
+   * it muted — and the next touch anywhere turns the sound back on, instead of
+   * leaving the room silent until somebody finds the volume control.
+   */
+  let soundBlocked = false
+  function playSound() {
+    const attempt = video.play()
+    if (!attempt) return
+    void attempt.catch(() => {
+      if (video.muted) return
+      soundBlocked = true
+      video.muted = true
+      void video.play().catch(() => undefined)
+    })
+  }
+  const unlockSound = () => {
+    if (!soundBlocked) return
+    soundBlocked = false
+    video.muted = false
+    void video.play().catch(() => undefined)
+  }
+  document.addEventListener('pointerdown', unlockSound, true)
   /** This tab's seat in the room; the host addresses its offer to exactly this. */
   const peerId = seatId()
   const signal = openSignal(
     (message) => {
       void (async () => {
-        // Voice has its own handshake on the same socket (§14.1).
-        if ('tag' in message && message.tag === 'voice') return
+        // §28.72: the movie's handshake carries no tag, so a tagged message —
+        // voice (§14.1) or camera (§14.3) — is another connection's. A camera
+        // offer addressed to this seat used to be answered here, on the movie's
+        // own connection, which broke the picture both ways.
+        if ('tag' in message && message.tag) return
         try {
           // Two viewers share one channel, so an offer for the other one is not
           // ours to answer. A second offer on a connection that already holds
@@ -489,7 +516,7 @@ export function createViewer(
     }
 
     if (!started) return
-    if (video.paused) void video.play().catch(() => undefined)
+    if (video.paused) playSound()
 
     // §28.54: a moving playhead is not yet something to correct towards. While
     // the element is seeking it already has a destination, and while it is short
@@ -563,7 +590,7 @@ export function createViewer(
     'pause',
     () => {
       if (hostPlaying === true && !video.ended && video.src) {
-        void video.play().catch(() => undefined)
+        playSound()
       }
     },
     { signal: listeners.signal },
@@ -597,7 +624,7 @@ export function createViewer(
       setRate(1)
       nudge = null
     }
-    void video.play().catch(() => undefined)
+    playSound()
     publish()
   }
 
@@ -951,7 +978,7 @@ export function createViewer(
         // will never send the `play` that used to clear it.
         status.lastError = null
         video.currentTime = Math.max(0, position)
-        if (hostPlaying !== false) void video.play().catch(() => undefined)
+        if (hostPlaying !== false) playSound()
       },
       { signal: listeners.signal },
     )
@@ -963,7 +990,6 @@ export function createViewer(
     video.addEventListener('pause', reportBuffer, { signal: listeners.signal })
     bufferTimer = window.setInterval(reportBuffer, BUFFER_REPORT_MS)
 
-    video.muted = true
     await openConnection()
   }
 
@@ -981,9 +1007,8 @@ export function createViewer(
       // Manual fallback if the browser refuses the host's play event. Marking the
       // viewer started lets the heartbeat pull it to the host's position. The
       // position is the host's to choose, so `_at` is ignored here.
-      video.muted = true
       if (!started) beginSession()
-      await video.play()
+      playSound()
       publish()
     },
     pausePlayback() {
@@ -1005,6 +1030,7 @@ export function createViewer(
       // and rejoining without a reload. One controller owns every listener
       // this viewer added, so they all go at once.
       listeners.abort()
+      document.removeEventListener('pointerdown', unlockSound, true)
       // §28.45/§28.46: the worker's streams for this element are closed too,
       // rather than left to time out, so a rejoin starts with no old range.
       for (const range of [...active.values()]) closeRange(range)

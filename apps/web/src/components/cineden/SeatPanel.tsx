@@ -11,6 +11,10 @@ export type SeatOther = {
   name: string
   stream: MediaStream | null
   talking: boolean
+  /** §28.72: that person's microphone is open, as the room was told. */
+  micOn: boolean
+  /** §28.72: that person's camera is sending, as the room was told. */
+  cameraOn: boolean
 }
 
 /** This tab's own seat: the one that carries the camera, mic and device controls. */
@@ -47,6 +51,11 @@ type Props = {
  * A tile collapses to one thin row, because two video previews in a 320 px
  * column is most of the column: the name stays, and so does the talking ring,
  * which is the one thing a collapsed tile still has to say.
+ *
+ * §28.72: a person whose camera is off gets a thin row, not an empty 16:9 box.
+ * Empty boxes are what made a full room look broken, and the row has the room
+ * for the marks that matter — the microphone and the camera of that person —
+ * which a picture-sized placeholder only covered.
  */
 export function SeatPanel({ self, others, devices, onDevices }: Props) {
   return (
@@ -56,8 +65,9 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
         stream={self.stream}
         mine
         talking={self.talking}
-        muted={!self.micOn}
         micOpen={self.micOn}
+        micOn={self.micOn}
+        cameraOn={self.cameraOn}
         controls={
           <>
             <Button
@@ -97,7 +107,14 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
         }
       />
       {others.map((one) => (
-        <SeatCard key={one.id} name={one.name} stream={one.stream} talking={one.talking} />
+        <SeatCard
+          key={one.id}
+          name={one.name}
+          stream={one.cameraOn ? one.stream : null}
+          talking={one.talking}
+          micOn={one.micOn}
+          cameraOn={one.cameraOn}
+        />
       ))}
     </div>
   )
@@ -109,47 +126,86 @@ type CardProps = {
   talking: boolean
   /** This tab's own picture, which is drawn mirrored like any selfie camera. */
   mine?: boolean
-  /** The microphone is closed, so the tile wears the badge the screenshot has. */
-  muted?: boolean
-  /**
-   * §28.70: this tab's microphone is open, so the tile says what an open
-   * microphone costs without headphones — the room hears the movie come back.
-   */
+  /** §28.70: this tab's microphone is open, so the tile names what that costs. */
   micOpen?: boolean
+  /** §28.72: the microphone of the person on this tile is open. */
+  micOn?: boolean
+  /** §28.72: the camera of the person on this tile is sending. */
+  cameraOn?: boolean
   /** Camera, microphone and settings, on this tab's own tile only. */
   controls?: ReactNode
 }
 
-function SeatCard({ name, stream, talking, mine = false, muted = false, micOpen = false, controls }: CardProps) {
+function SeatCard({ name, stream, talking, mine = false, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
   const [collapsed, setCollapsed] = useState(false)
-  const label = [talking ? `${name}, talking` : name, micOpen ? 'microphone on' : null].filter(Boolean).join(', ')
+  const label = [talking ? `${name}, talking` : name, micOn ? 'microphone on' : 'microphone off', cameraOn ? 'camera on' : null]
+    .filter(Boolean)
+    .join(', ')
 
-  if (collapsed) {
+  /**
+   * §28.72: the name, the talking ring, the headphones mark and the two marks
+   * that say whether this person is muted or sharing a picture. `extra` is the
+   * expand button a folded tile needs.
+   */
+  const line = (extra?: ReactNode) => (
+    <div className="flex items-center gap-2 px-2 py-1.5">
+      <span className="relative grid shrink-0 place-items-center">
+        <Seat name={name} size="sm" />
+        {talking && (
+          <span aria-hidden className="pointer-events-none absolute -inset-1 rounded-full border-2 border-primary animate-talk-ring" />
+        )}
+      </span>
+      <span className="min-w-0 truncate text-xs">{name}</span>
+      {talking && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary animate-talk-dot" />}
+      {micOpen && <HeadphonesWarning icon />}
+      <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
+        <TalkMark on={micOn} name={name} kind="microphone" />
+        <TalkMark on={cameraOn} name={name} kind="camera" />
+      </span>
+      {extra}
+    </div>
+  )
+
+  /**
+   * §28.72: a seat with no picture is a row, never an empty 16:9 box. The room
+   * used to show a video-sized placeholder for every person whose camera was
+   * off, which read as broken players and pushed the real ones off a phone's
+   * sheet. This tab's own row keeps the controls underneath.
+   */
+  if (!stream) {
     return (
       <div
         role="group"
         aria-label={label}
-        className="flex items-center gap-2 self-start rounded-md border bg-background px-2 py-1.5"
+        className={`self-start overflow-hidden rounded-md border bg-background ${controls ? '' : 'col-span-2 md:col-span-1'}`}
       >
-        <span className="relative grid shrink-0 place-items-center">
-          <Seat name={name} size="sm" />
-          {talking && (
-            <span aria-hidden className="pointer-events-none absolute -inset-1 rounded-full border-2 border-primary animate-talk-ring" />
-          )}
-        </span>
-        <span className="min-w-0 truncate text-xs">{name}</span>
-        {talking && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary animate-talk-dot" />}
-        {micOpen && <HeadphonesWarning icon />}
-        <Button
-          variant="quiet"
-          size="icon"
-          className="ml-auto size-6 shrink-0"
-          aria-label={`Expand ${name}`}
-          title="Expand"
-          onClick={() => setCollapsed(false)}
-        >
-          <ChevronUp className="size-3.5" />
-        </Button>
+        {line()}
+        {controls && <div className="grid grid-cols-3 divide-x border-t">{controls}</div>}
+        {micOpen && (
+          <div className="border-t">
+            <HeadphonesWarning />
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  /** §28.68: a folded tile is the same row, with the button that unfolds it. */
+  if (collapsed) {
+    return (
+      <div role="group" aria-label={label} className="self-start rounded-md border bg-background">
+        {line(
+          <Button
+            variant="quiet"
+            size="icon"
+            className="size-6 shrink-0"
+            aria-label={`Expand ${name}`}
+            title="Expand"
+            onClick={() => setCollapsed(false)}
+          >
+            <ChevronUp className="size-3.5" />
+          </Button>,
+        )}
       </div>
     )
   }
@@ -157,22 +213,8 @@ function SeatCard({ name, stream, talking, mine = false, muted = false, micOpen 
   return (
     <div role="group" aria-label={label} className="overflow-hidden rounded-md border bg-background">
       <div className="relative aspect-video w-full">
-        {stream ? (
-          <Preview stream={stream} mine={mine} />
-        ) : (
-          <span className="flex h-full flex-col items-center justify-center gap-2 px-3">
-            <span className="relative grid place-items-center">
-              <Seat name={name} />
-              {talking && (
-                <span aria-hidden className="pointer-events-none absolute -inset-1.5 rounded-full border-2 border-primary animate-talk-ring" />
-              )}
-            </span>
-            <span className="max-w-full truncate text-sm font-medium">{name}</span>
-          </span>
-        )}
-        {stream && (
-          <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px]">{name}</span>
-        )}
+        <Preview stream={stream} mine={mine} />
+        <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px]">{name}</span>
         <Button
           variant="quiet"
           size="icon"
@@ -183,14 +225,12 @@ function SeatCard({ name, stream, talking, mine = false, muted = false, micOpen 
         >
           <ChevronDown className="size-3.5" />
         </Button>
-        {muted && (
-          <span
-            title="Microphone off"
-            className="absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-background/80 text-muted-foreground"
-          >
-            <MicOff className="size-3.5" />
-          </span>
-        )}
+        {/* §28.72: the two marks sit with the picture, on the other side from the
+            collapse button, so a glance at the column answers "who is muted?". */}
+        <span className="absolute right-1 top-1 flex items-center gap-1 rounded-full bg-background/80 px-1 py-0.5 text-muted-foreground">
+          <TalkMark on={micOn} name={name} kind="microphone" />
+          <TalkMark on={cameraOn} name={name} kind="camera" />
+        </span>
       </div>
       {controls && <div className="grid grid-cols-3 divide-x border-t">{controls}</div>}
       {micOpen && (
@@ -199,6 +239,21 @@ function SeatCard({ name, stream, talking, mine = false, muted = false, micOpen 
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * §28.72: one mark for one person's microphone or camera. Open says so with the
+ * plain icon and the low-contrast colour; closed is the slashed icon, which is
+ * the reading the room has to be able to make at a glance.
+ */
+function TalkMark({ on, name, kind }: { on: boolean; name: string; kind: 'microphone' | 'camera' }) {
+  const icon = kind === 'microphone' ? on ? <Mic /> : <MicOff /> : on ? <Video /> : <VideoOff />
+  const words = `${name}'s ${kind} is ${on ? 'on' : 'off'}`
+  return (
+    <span title={words} aria-label={words} role="img" className={`grid size-4 place-items-center ${on ? 'text-foreground' : 'text-muted-foreground/70'}`}>
+      {icon}
+    </span>
   )
 }
 
