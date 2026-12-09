@@ -55,6 +55,8 @@ type Props = {
   startAt: number
   /** A viewer's playhead, kept so a reloaded host can rejoin the movie. */
   reportPosition: (at: number) => void
+  /** §28.72: this tab's microphone and camera, said to the room for its seats. */
+  reportMedia: (mic: boolean, cam: boolean) => void
   hostName: string
   members: Member[]
   /** Whether the room socket is answering; the movie does not depend on it. */
@@ -116,6 +118,7 @@ export function Watching({
   notify,
   startAt,
   reportPosition,
+  reportMedia,
   hostName,
   members,
   link,
@@ -137,7 +140,9 @@ export function Watching({
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [dur, setDur] = useState(0)
-  const [muted, setMuted] = useState(!isHost)
+  // §28.72: the movie starts with its sound. A guest who wants silence has
+  // the volume control; starting muted made a working movie look broken.
+  const [muted, setMuted] = useState(false)
   const [vol, setVol] = useState(80)
   const [chatOpen, setChatOpen] = useState(true)
   const [unread, setUnread] = useState(0)
@@ -411,7 +416,7 @@ export function Watching({
         if (!event.repeat) setMic(true)
       } else if (event.key === 'm' || event.key === 'M') setMuted((current) => !current)
       else if (event.key === 'c' || event.key === 'C') setChatOpen((current) => !current)
-      else if (event.key === 'f' || event.key === 'F') void document.documentElement.requestFullscreen?.().catch(() => {})
+      else if (event.key === 'f' || event.key === 'F') goFullscreen()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -491,10 +496,14 @@ export function Watching({
       window.clearTimeout(timer)
       timer = window.setTimeout(() => setIdle(true), 3000)
     }
+    // §28.72: a touch is a press, not a drag. On a phone the controls only came
+    // back once the finger moved, which is not how a tap is expected to work.
     window.addEventListener('pointermove', move)
+    window.addEventListener('pointerdown', move)
     return () => {
       window.clearTimeout(timer)
       window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerdown', move)
     }
   }, [playing])
 
@@ -539,6 +548,11 @@ export function Watching({
 
   const talking = voiceStatus?.state === 'talking'
   const cameraLive = cameraStatus?.state === 'live'
+  // §28.72: the room's seats show each person's microphone and camera, so this
+  // tab says what its own are doing — now, and with the heartbeat afterwards.
+  useEffect(() => {
+    reportMedia(micOpen, cameraLive)
+  }, [micOpen, cameraLive, reportMedia])
   // §14.3: 720p when the measured connection has room for it, 360p otherwise.
   const cameraQuality: CameraQuality = preflight && preflight.headroom >= 3 ? 'wide' : 'small'
   /**
@@ -577,6 +591,23 @@ export function Watching({
         })
         .catch(() => undefined)
     }
+  }
+  /**
+   * §28.72: a phone does not make an element fullscreen, only its own video
+   * player — so the document request is tried and the element's player is the
+   * fallback. Without it the button did nothing on an iPhone.
+   */
+  const goFullscreen = () => {
+    const element = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined)
+      return
+    }
+    if (!document.documentElement.requestFullscreen) {
+      element?.webkitEnterFullscreen?.()
+      return
+    }
+    void document.documentElement.requestFullscreen().catch(() => element?.webkitEnterFullscreen?.())
   }
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
@@ -643,6 +674,10 @@ export function Watching({
    * §28.68: the column's seats. Every other member gets one whether or not their
    * camera is on, because a name is what the talking mark needs — and a member's
    * signalling name is the host's fixed id or its own seat id.
+   *
+   * §28.72: the seat is drawn from what the room was told (mic and camera), not
+   * from whether a stream happens to sit in `cams`. A stream left behind by a
+   * phone that reloaded used to be a black tile nobody could get rid of.
    */
   const seats: SeatOther[] = members
     .filter((member) => member.id !== meId)
@@ -653,8 +688,12 @@ export function Watching({
         name: member.role === 'host' ? hostName || member.name || 'Host' : member.name || 'Guest',
         stream: cams.find((one) => one.id === id)?.stream ?? null,
         talking: (voiceStatus?.talking ?? []).includes(id),
+        micOn: member.mic === true,
+        cameraOn: member.cam === true,
       }
     })
+  /** Only a camera somebody says is on goes over the movie (§28.72). */
+  const liveCams = cams.filter((one) => seats.some((seat) => seat.id === one.id && seat.cameraOn))
   // §12.5: the host is the one who has to say who it is holding the movie for.
   // The pre-flight panels own the stage while they are up: a "waiting for" box
   // behind them would say the movie is about to start when it is not.
@@ -747,10 +786,13 @@ export function Watching({
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      {/* §28.72: a phone on its side has no height to give a sheet. The chat
+          becomes the right-hand column it is on a desktop, so the film keeps
+          the width it was rotated for instead of a 67 px strip. */}
+      <div className="flex min-h-0 flex-1 flex-col max-md:landscape:flex-row md:flex-row">
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div
-            className={`relative flex min-h-0 flex-1 items-center justify-center bg-background p-2 sm:p-6 ${isHost ? 'cursor-pointer' : ''}`}
+            className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-background ${isHost ? 'cursor-pointer' : ''}`}
             onClick={
               isHost
                 ? (event) => {
@@ -764,10 +806,14 @@ export function Watching({
                 : undefined
             }
           >
+            {/* §28.72: the picture fills the stage it is given, to the edges. A
+                phone in portrait has very little height for a 16:9 film once the
+                header, the chat and the controls have taken theirs; anything
+                short of the whole stage made the movie a stamp in the middle. */}
             <video
               ref={video}
               playsInline
-              className="h-full max-h-full w-full bg-background object-contain"
+              className="absolute inset-0 size-full bg-background object-contain"
               onPlay={() => {
                 setPlaying(true)
                 // A source that reads again is not the failure any more, so
@@ -822,7 +868,7 @@ export function Watching({
                 with the chat open the tiles live in that column and only fall
                 back to the stage when there is no column to sit in. */}
             {!chatOpen &&
-              cams.map((one, index) => (
+              liveCams.map((one, index) => (
                 <CameraTile key={one.id} stream={one.stream} index={index} name={camName(one.id)} />
               ))}
 
@@ -1042,41 +1088,42 @@ export function Watching({
                 </label>
               </PopoverContent>
             </Popover>
-            {/* §28.69: one microphone, one switch — held on `V`, clicked here. */}
-            <Button
-              variant={talking ? 'hero' : 'quiet'}
-              size="icon"
-              aria-label={talking ? 'Turn the microphone off' : 'Turn the microphone on'}
-              aria-pressed={talking}
-              title={
-                voiceStatus?.state === 'blocked'
-                  ? (voiceStatus.error ?? 'Microphone blocked')
-                  : talking
-                    ? 'Turn the microphone off'
-                    : 'Turn the microphone on'
-              }
-              onClick={() => setMic(!talking)}
-            >
-              {voiceStatus?.state === 'blocked' ? <MicOff /> : <Mic />}
-            </Button>
-            {/* §14.3: the camera is optional, and says why when it is not offered. */}
-            <Button
-              variant={cameraLive ? 'hero' : 'quiet'}
-              size="icon"
-              aria-label={cameraLive ? 'Turn the camera off' : 'Turn the camera on'}
-              aria-pressed={cameraLive}
-              title={cameraReason ?? (cameraStatus?.state === 'blocked' ? (cameraStatus.error ?? 'Camera blocked') : 'Camera')}
-              className={cameraReason && !cameraLive ? 'opacity-50' : undefined}
-              onClick={toggleCamera}
-            >
-              {cameraLive ? <Video /> : <VideoOff />}
-            </Button>
-            <Button
-              variant="quiet"
-              size="icon"
-              aria-label="Fullscreen"
-              onClick={() => void document.documentElement.requestFullscreen?.().catch(() => {})}
-            >
+            {/* §28.72: the microphone and camera belong to the seat tile while the
+                chat is open, and to this bar only once the chat is collapsed and
+                the tile is out of reach. The key `V` still holds the microphone
+                either way. */}
+            {!chatOpen && (
+              <>
+                <Button
+                  variant={talking ? 'hero' : 'quiet'}
+                  size="icon"
+                  aria-label={talking ? 'Turn the microphone off' : 'Turn the microphone on'}
+                  aria-pressed={talking}
+                  title={
+                    voiceStatus?.state === 'blocked'
+                      ? (voiceStatus.error ?? 'Microphone blocked')
+                      : talking
+                        ? 'Turn the microphone off'
+                        : 'Turn the microphone on'
+                  }
+                  onClick={() => setMic(!talking)}
+                >
+                  {voiceStatus?.state === 'blocked' ? <MicOff /> : <Mic />}
+                </Button>
+                <Button
+                  variant={cameraLive ? 'hero' : 'quiet'}
+                  size="icon"
+                  aria-label={cameraLive ? 'Turn the camera off' : 'Turn the camera on'}
+                  aria-pressed={cameraLive}
+                  title={cameraReason ?? (cameraStatus?.state === 'blocked' ? (cameraStatus.error ?? 'Camera blocked') : 'Camera')}
+                  className={cameraReason && !cameraLive ? 'opacity-50' : undefined}
+                  onClick={toggleCamera}
+                >
+                  {cameraLive ? <Video /> : <VideoOff />}
+                </Button>
+              </>
+            )}
+            <Button variant="quiet" size="icon" aria-label="Fullscreen" onClick={goFullscreen}>
               <Maximize />
             </Button>
           </div>
@@ -1084,7 +1131,7 @@ export function Watching({
 
         {chatOpen ? (
           <aside
-            className={`flex shrink-0 flex-col border-t bg-card md:h-auto md:w-80 md:border-l md:border-t-0 ${
+            className={`flex shrink-0 flex-col border-t bg-card max-md:landscape:h-auto max-md:landscape:w-72 max-md:landscape:border-l max-md:landscape:border-t-0 md:h-auto md:w-80 md:border-l md:border-t-0 ${
               // §28.56: a 34 vh sheet has no room for a camera strip as well as the
               // message field, so with a camera live it takes the height it needs.
               seats.length > 0 ? 'h-[46vh]' : 'h-[40vh]'

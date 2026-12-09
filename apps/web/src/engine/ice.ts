@@ -142,12 +142,23 @@ function transportPolicy(): RTCIceTransportPolicy {
   return (window as unknown as { __cinedenForceRelay?: unknown }).__cinedenForceRelay ? 'relay' : 'all'
 }
 
-/** Every `RTCPeerConnection` in the app is created with this (§10.1). */
-export async function peerConfiguration(): Promise<RTCConfiguration> {
-  return { iceServers: await iceServers(), iceTransportPolicy: transportPolicy() }
+/**
+ * Every `RTCPeerConnection` in the app is created with this (§10.1).
+ *
+ * §28.72: `relay: false` asks for a connection that may not use the paid
+ * relay. Voice and the camera pass it: they are optional extras, and every
+ * connection that carries the relay in its ICE list makes the browser gather a
+ * relay candidate — an allocation the provider meters — even when the two ends
+ * then find each other directly. Only the movie's connections ask for it, so
+ * the one path that must work is the only one that touches the allowance.
+ */
+export async function peerConfiguration({ relay = true }: { relay?: boolean } = {}): Promise<RTCConfiguration> {
+  return { iceServers: await iceServers(relay), iceTransportPolicy: transportPolicy() }
 }
 
-async function iceServers(): Promise<IceServers> {
+async function iceServers(withRelay = true): Promise<IceServers> {
+  // §28.72: no relay for this connection, and nothing to ask the room about.
+  if (!withRelay) return ICE_SERVERS
   // A window that ended while this page held the answer is not an answer. A
   // reused expiry would make the next connection stop the movie the moment it
   // started; asking again is what tells the page the room has spent its

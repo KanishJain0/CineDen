@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft } from 'lucide-react'
 
 type Props = {
   stream: MediaStream
@@ -23,12 +24,19 @@ type Props = {
  * §28.56: when the chat is open the camera lives in that column instead, so a
  * preview never sits on the film. There it is an ordinary block: no absolute
  * position, no dragging, and the stage's click-to-pause never sees it.
+ *
+ * §28.72: with the chat closed a camera sits on the film for as long as
+ * somebody else's camera is on, and a guest may want the film. Swiping the tile
+ * past the right edge puts it away — the edge keeps one thin tab per hidden
+ * tile, and the tab brings that picture back. The tab is the only thing on the
+ * stage that still says the camera exists, so a hidden tile is never lost.
  */
 export function CameraTile({ stream, name, index, inline = false }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const media = useRef<HTMLVideoElement>(null)
   const grab = useRef<{ dx: number; dy: number } | null>(null)
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const [hidden, setHidden] = useState(false)
 
   useEffect(() => {
     const element = media.current
@@ -52,15 +60,44 @@ export function CameraTile({ stream, name, index, inline = false }: Props) {
     if (!held || !element) return
     const bounds = (element.offsetParent as HTMLElement | null)?.getBoundingClientRect()
     if (!bounds) return
-    // Kept inside the stage: a tile dragged off the edge is a camera nobody can
-    // find again without a reload.
-    const x = Math.min(Math.max(0, event.clientX - bounds.left - held.dx), Math.max(0, bounds.width - element.offsetWidth))
+    // §28.72: the tile may be dragged out of the stage's right edge — that is
+    // how it is put away — but never past the other three, where a picture
+    // could not be found again.
+    const x = Math.min(Math.max(-element.offsetWidth + 24, event.clientX - bounds.left - held.dx), bounds.width - 24)
     const y = Math.min(Math.max(0, event.clientY - bounds.top - held.dy), Math.max(0, bounds.height - element.offsetHeight))
     setAt({ x, y })
   }
 
   const up = () => {
+    const element = box.current
+    const bounds = (element?.offsetParent as HTMLElement | null)?.getBoundingClientRect()
+    const rect = element?.getBoundingClientRect()
     grab.current = null
+    if (!element || !bounds || !rect) return
+    // Mostly past the edge: the guest let go of it there, which means "away".
+    if (rect.left > bounds.left + bounds.width * 0.6 || rect.right > bounds.right + 8) {
+      setHidden(true)
+      setAt(null)
+    }
+  }
+
+  if (hidden && !inline) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setHidden(false)
+          setAt(null)
+        }}
+        aria-label={`Show ${name}'s camera`}
+        title={`Show ${name}'s camera`}
+        style={{ top: `calc(50% + ${index * 3.25}rem)` }}
+        className="absolute right-0 z-20 flex -translate-y-1/2 items-center gap-1 rounded-l-md border border-r-0 border-line bg-secondary/85 py-3 pl-1.5 pr-1 text-secondary-foreground shadow-sm"
+      >
+        <ChevronLeft className="size-4" />
+        <span className="max-w-16 truncate text-[10px]">{name}</span>
+      </button>
+    )
   }
 
   return (

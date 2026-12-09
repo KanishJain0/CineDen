@@ -183,8 +183,12 @@ export function createHost(
 
   const signal = openSignal((message) => {
     void (async () => {
-      // Voice has its own handshake on the same socket (§14.1).
-      if ('tag' in message && message.tag === 'voice') return
+      // §28.72: the movie's handshake carries no tag, so any tagged message —
+      // voice (§14.1) or camera (§14.3) — belongs to another connection and
+      // must not be applied to this one. Sending a camera answer here used to
+      // put a video answer on the movie's connection, which is what stopped
+      // the cameras from showing each other.
+      if ('tag' in message && message.tag) return
       try {
         if (message.t === 'join') {
           // A viewer that reloads arrives with a new id; one already connected

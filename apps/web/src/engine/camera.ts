@@ -165,12 +165,15 @@ export function createCamera(
       signal.send({ t: 'ice', from: identity, candidate: event.candidate.toJSON(), tag: 'cam' })
     }
     peer.pc.ontrack = (event) => {
-      if (stopped) return
+      if (stopped || event.track.kind !== 'video') return
       // The stream carries the track; a reconstructed one is the fallback when a
       // browser hands the track over without its stream.
       const stream = event.streams[0] ?? new MediaStream([event.track])
       onRemote(peer.id, stream)
       trace('camera: remote track')
+      // §28.72: a person who turns the camera off must lose their tile, not
+      // keep a black one. The receiver's track ends when the sender stops it.
+      event.track.addEventListener('ended', () => onRemote(peer.id, null), { once: true })
     }
     peer.pc.onconnectionstatechange = () => {
       trace(`camera: ${peer.id.slice(0, 8)} ${peer.pc.connectionState}`)
@@ -193,7 +196,7 @@ export function createCamera(
       if (state === 'connected' || pending) return
     }
     closePeer(id)
-    const pc = new RTCPeerConnection(await peerConfiguration())
+    const pc = new RTCPeerConnection(await peerConfiguration({ relay: false }))
     const transceiver = pc.addTransceiver('video', { direction: 'sendrecv' })
     const peer: Peer = { id, pc, sender: transceiver.sender, offeredAt: Date.now(), pending: [] }
     peers.set(id, peer)
@@ -208,7 +211,7 @@ export function createCamera(
 
   async function acceptOffer(from: PeerId, sdp: string) {
     closePeer(from)
-    const pc = new RTCPeerConnection(await peerConfiguration())
+    const pc = new RTCPeerConnection(await peerConfiguration({ relay: false }))
     const peer: Peer = { id: from, pc, sender: null, offeredAt: Date.now(), pending: [] }
     peers.set(from, peer)
     wire(peer)
@@ -234,6 +237,8 @@ export function createCamera(
       const tag = 'tag' in message ? message.tag : undefined
       try {
         if (message.t === 'join') {
+          // §28.72: a voice join is not a seat announcing itself here.
+          if ('tag' in message && message.tag === 'voice') return
           if (message.id !== identity) await offerTo(message.id)
         } else if (message.t === 'answer' && tag === 'cam') {
           const peer = peers.get(message.from)
