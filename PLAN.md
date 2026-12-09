@@ -4117,3 +4117,29 @@ request `f2b8c4d6-3a19-4e72-9c05-6d8b2f4a7e13`, **succeeded**, `deployed_at`
 2026-12-09T14:44:12.328Z; `sites inspect` reads `published: true` with `unpublished_at` null.
 Production stays unpublished. The preview before this one had the id mismatch, so a camera could
 only ever appear when the host shared it; this republish is the one the three-device test needs.
+
+### 28.72.4 A second look at the same four areas (2026-12-09)
+
+Read again while the owner tests, with an eye for what is not needed. Four things came out, none
+of them behaviour the room promises:
+
+- **This tab's own tile no longer repeats the marks.** It showed a microphone and a camera mark
+  beside the buttons that say the same two things. The marks now belong to other people's tiles,
+  where nothing else says it; the own tile's `aria-label` still follows the microphone, because a
+  screen reader has no buttons to read.
+- **A `presence` line for this tab no longer re-renders the room.** `reportMedia` wrote the value
+  into the member list and flushed it, but `seats` drops this tab's own member, so nothing ever
+  read it. It now only posts, and the heartbeat still repeats it for a late joiner.
+- **The camera's `ended` listener is gone.** It was added when a tile was drawn from a stream; the
+  room's `cam` flag now decides a tile (§28.72), so a track ending decided nothing.
+- **A forced-relay run keeps the relay for voice and camera.** §28.72 took the relay out of those
+  two connections; §22.4's all-relay run needs it, or the run that exists to prove the relay has
+  no voice or camera in it at all.
+
+Nothing else in the four areas was duplicated: the id change stays one line in `useRoom`, and the
+seat tile's three branches (no picture, folded, picture) each own their layout.
+
+**Checked:** `npm run typecheck` (both workspaces) and `npm run build`
+(`index-BBghrJqt.js`), both exit 0. The seat panel was **not** looked at in a browser this time:
+this build is local only, and the phone test is running against `index-g_yGJ0gb.js` on the preview.
+Nothing was republished, so the three devices keep the build §28.72.3 shipped.

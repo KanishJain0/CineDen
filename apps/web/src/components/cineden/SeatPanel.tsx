@@ -66,8 +66,6 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
         mine
         talking={self.talking}
         micOpen={self.micOn}
-        micOn={self.micOn}
-        cameraOn={self.cameraOn}
         controls={
           <>
             <Button
@@ -138,7 +136,7 @@ type CardProps = {
 
 function SeatCard({ name, stream, talking, mine = false, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
   const [collapsed, setCollapsed] = useState(false)
-  const label = [talking ? `${name}, talking` : name, micOn ? 'microphone on' : 'microphone off', cameraOn ? 'camera on' : null]
+  const label = [talking ? `${name}, talking` : name, micOpen || micOn ? 'microphone on' : 'microphone off', cameraOn ? 'camera on' : null]
     .filter(Boolean)
     .join(', ')
 
@@ -158,10 +156,14 @@ function SeatCard({ name, stream, talking, mine = false, micOpen = false, micOn 
       <span className="min-w-0 truncate text-xs">{name}</span>
       {talking && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary animate-talk-dot" />}
       {micOpen && <HeadphonesWarning icon />}
-      <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
-        <TalkMark on={micOn} name={name} kind="microphone" />
-        <TalkMark on={cameraOn} name={name} kind="camera" />
-      </span>
+      {/* §28.72: only somebody else's tile needs the marks. This tab's own row has
+          the buttons for the same two things right under it. */}
+      {!controls && (
+        <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
+          <TalkMark on={micOn} name={name} kind="microphone" />
+          <TalkMark on={cameraOn} name={name} kind="camera" />
+        </span>
+      )}
       {extra}
     </div>
   )
@@ -227,10 +229,12 @@ function SeatCard({ name, stream, talking, mine = false, micOpen = false, micOn 
         </Button>
         {/* §28.72: the two marks sit with the picture, on the other side from the
             collapse button, so a glance at the column answers "who is muted?". */}
-        <span className="absolute right-1 top-1 flex items-center gap-1 rounded-full bg-background/80 px-1 py-0.5 text-muted-foreground">
-          <TalkMark on={micOn} name={name} kind="microphone" />
-          <TalkMark on={cameraOn} name={name} kind="camera" />
-        </span>
+        {!controls && (
+          <span className="absolute right-1 top-1 flex items-center gap-1 rounded-full bg-background/80 px-1 py-0.5 text-muted-foreground">
+            <TalkMark on={micOn} name={name} kind="microphone" />
+            <TalkMark on={cameraOn} name={name} kind="camera" />
+          </span>
+        )}
       </div>
       {controls && <div className="grid grid-cols-3 divide-x border-t">{controls}</div>}
       {micOpen && (

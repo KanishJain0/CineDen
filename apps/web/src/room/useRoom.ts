@@ -332,14 +332,8 @@ export function useRoom({ code, me, role, file }: Options) {
       if (media.current.mic === mic && media.current.cam === cam) return
       media.current = { mic, cam }
       bus.current?.post({ t: 'presence', id, mic, cam })
-      const self = known.current.get(id)
-      if (self) {
-        self.mic = mic
-        self.cam = cam
-        flush()
-      }
     },
-    [id, flush],
+    [id],
   )
 
   /** A system line in the chat: "Alex paused at 4:12." (§15.4). */

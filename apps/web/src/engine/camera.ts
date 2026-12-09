@@ -171,9 +171,6 @@ export function createCamera(
       const stream = event.streams[0] ?? new MediaStream([event.track])
       onRemote(peer.id, stream)
       trace('camera: remote track')
-      // §28.72: a person who turns the camera off must lose their tile, not
-      // keep a black one. The receiver's track ends when the sender stops it.
-      event.track.addEventListener('ended', () => onRemote(peer.id, null), { once: true })
     }
     peer.pc.onconnectionstatechange = () => {
       trace(`camera: ${peer.id.slice(0, 8)} ${peer.pc.connectionState}`)

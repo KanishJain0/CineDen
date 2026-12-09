@@ -158,7 +158,9 @@ export async function peerConfiguration({ relay = true }: { relay?: boolean } = 
 
 async function iceServers(withRelay = true): Promise<IceServers> {
   // §28.72: no relay for this connection, and nothing to ask the room about.
-  if (!withRelay) return ICE_SERVERS
+  // A run forced onto the relay (§22.4) keeps it, or voice and the camera would
+  // have no path at all in the one run that is all path.
+  if (!withRelay && transportPolicy() !== 'relay') return ICE_SERVERS
   // A window that ended while this page held the answer is not an answer. A
   // reused expiry would make the next connection stop the movie the moment it
   // started; asking again is what tells the page the room has spent its
