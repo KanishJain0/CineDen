@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { VIEWER_CAPACITY } from '@cineden/protocol'
 import { setRelayRoom } from '@/engine/ice'
+import { seatId } from '@/engine/signal'
 import { openRoom, type ChatMessage, type EndReason, type Member, type RoomFile, type Role, type RoomLink } from './bus'
 
 export type RoomPhase = 'waiting' | 'started' | 'ended' | 'full'
@@ -31,7 +32,15 @@ type Options = { code: string; me: string; role: Role; file: RoomFile | null }
  * pruned when their heartbeat stops, so a closed tab leaves the sofa (PLAN §8.4).
  */
 export function useRoom({ code, me, role, file }: Options) {
-  const [id] = useState(() => crypto.randomUUID())
+  /**
+   * §28.72: the seat this tab sits in is the *same* id the peer connections use.
+   * They were two different random UUIDs, so a voice or camera connection named
+   * the guest by one and the room's member list by the other: the host's picture
+   * matched (its signalling name is `host`) and nobody else's did. That is why a
+   * remote camera never appeared and the talking ring only lit on the tab whose
+   * microphone was open.
+   */
+  const [id] = useState(seatId)
   const [members, setMembers] = useState<Member[]>([])
   const [phase, setPhase] = useState<RoomPhase>('waiting')
   const [endReason, setEndReason] = useState<EndReason>('host-left')
