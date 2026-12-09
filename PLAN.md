@@ -3918,3 +3918,43 @@ not that a particular pair of real devices sounds or looks right.
 microphone were not observed; a real `setSinkId` move to a second physical speaker is unproven,
 as is a real camera swap. §22.2's two-machine legs are untouched, and the preview was not
 republished for this section.
+
+### 28.71.1 A second look at the same change (2026-12-09)
+
+Reading the committed diff again found two faults the first pass missed, both in the microphone
+alone — the speaker and camera parts held up as they were written.
+
+- **Two quick picks lost the second one.** `swapMic` decided whether to reopen from `mic !== null`,
+  but the first pick had already set `mic` to `null` while its `getUserMedia` was still pending. A
+  second pick therefore read "nothing is open" and only remembered its own id, and the open still
+  in flight then adopted the device that had just been replaced. The wish is now read from
+  `holding`, which does not depend on a track existing.
+- **A closed microphone that still held its track claimed to be waiting.** Closing the microphone
+  keeps its muted track for a fast reopen (§28.69), so `state` reads `ready`. A pick on it released
+  the track and left `ready` standing with nothing behind it. It now says `off`. No screen reads
+  `ready` (the tile and the header read `blocked` and `talking` and the `micOpen` latch), so this
+  was a lie in the engine's evidence, not on the page.
+- **One open path, one winner.** `ensureMic` was removed. `openMic` is the only way a microphone
+  opens, and it carries the same `generation` counter the camera got: a newer open, or a close,
+  makes the older answer stop its own track and return unadopted, so a slow prompt can neither win
+  nor leak a live microphone. `releaseMic` stops the held track and bumps that counter, and
+  `stop()` uses it, so a tab torn down mid-prompt leaves nothing recording.
+- **The picker computes its warning once.** `DevicePicker` now names the "the browser is not naming
+  its devices" condition `blind` and reads it for both `disabled` and the tooltip, instead of
+  evaluating the same two-part test twice. No behaviour changed.
+
+**Checked in a real browser** again, same local stack, host and guest in one room, the device
+sources stubbed as above (mic B is slow on purpose, mic C is fast):
+
+- with the microphone **closed**, choosing `mic-a` called no `getUserMedia` at all and `state` read
+  `off` with the select showing `mic-a`;
+- opening the microphone then asked for `mic-a` — the remembered choice — not the system default,
+  and `state` read `talking`;
+- choosing `mic-b` and `mic-c` in the same instant ended with `mic-c` **live**, `mic-b` **ended**
+  (it lost the race and was closed unadopted), and `state` still `talking` — the leak that would
+  have left a live microphone behind the chosen one did not happen.
+
+**Not checked:** the run stopped there, because the browser tools left the session before the
+close-then-pick leg could be replayed; that leg is covered by reading the code path only. Nobody
+spoke, so nothing was heard. The speaker and camera legs were not re-run — they were not touched
+by this pass. §22.2's two-machine legs are untouched, and the preview was not republished.
