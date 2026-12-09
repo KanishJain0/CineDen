@@ -116,6 +116,12 @@ export function createVoice(
    * permission prompt that lands after the close still ends muted.
    */
   let holding = false
+  /**
+   * §28.71: which open is the current one. Two quick picks each await a
+   * `getUserMedia`; the newer one wins and the older answer is closed unadopted,
+   * so a slow prompt cannot leave the tab on the device just replaced.
+   */
+  let generation = 0
   let stopped = false
   const me = seatId()
   /**
@@ -332,15 +338,34 @@ export function createVoice(
     })()
   }, room)
 
-  /** Opened on the first key press, never before: the prompt is the user's choice. */
-  async function ensureMic(): Promise<MediaStreamTrack> {
-    if (mic && mic.readyState === 'live') return mic
+  /** Drop the held track. An open still in flight is no longer wanted. */
+  function releaseMic() {
+    generation += 1
+    mic?.stop()
+    mic = null
+  }
+
+  /**
+   * Opened on the first key press, never before: the prompt is the user's
+   * choice. This is the only way a microphone opens (§28.71), so the latch, the
+   * device pick `V` and the tile's toggle cannot open two tracks at once.
+   *
+   * The track comes back muted; the caller enables it when the state that asked
+   * for it is still the one in force. `null` means a newer open or a close
+   * happened meanwhile, and that answer has already been stopped.
+   */
+  async function openMic(): Promise<MediaStreamTrack | null> {
+    const mine = ++generation
     trace('voice: asking for the microphone')
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { ...MIC_CONSTRAINTS, ...(input ? { deviceId: { exact: input } } : {}) },
     })
     const track = stream.getAudioTracks()[0]
     if (!track) throw new Error('the microphone gave no audio track')
+    if (stopped || mine !== generation) {
+      track.stop()
+      return null
+    }
     track.enabled = false
     mic = track
     trace('voice: microphone open')
@@ -359,7 +384,10 @@ export function createVoice(
       return
     }
     try {
-      const track = await ensureMic()
+      // A track opened earlier and muted by a close is reused as it stands.
+      const track = mic && mic.readyState === 'live' ? mic : await openMic()
+      // A newer open won; that one sets the state it is in.
+      if (!track) return
       // The key may have been released while the prompt was up.
       track.enabled = holding
       status.state = holding ? 'talking' : 'ready'
@@ -375,20 +403,28 @@ export function createVoice(
   }
 
   /**
-   * §28.71: the microphone was pointed at another device. A closed one only
-   * remembers the choice — the next open picks it up, so nothing changes
-   * mid-sentence — but an **open** one is reopened straight away: `setInput` used
-   * to stop the track and leave the sender holding a dead one, which is a tile
-   * saying "talking" over a microphone that had stopped. A reopen that fails says
-   * so through §28.69's blocked state, so the toggle goes back to off.
+   * §28.71: the microphone was pointed at another device. A microphone nobody
+   * wants open only remembers the choice — the next open picks it up, so a
+   * switch still cannot land mid-sentence — but one that is open, or opening,
+   * reopens straight away: `setInput` used to stop the track and leave the
+   * sender holding a dead one, which was a tile saying "talking" over a
+   * microphone that had stopped. A reopen that fails says so through §28.69's
+   * blocked state, so the toggle goes back to off.
    */
   async function swapMic() {
-    const wasOpen = holding && mic !== null
-    mic?.stop()
-    mic = null
-    if (!wasOpen) return
+    const wanted = holding
+    releaseMic()
+    if (!wanted) {
+      // No track is held any more, so `ready` would claim one is waiting.
+      status.state = 'off'
+      status.error = null
+      publish()
+      return
+    }
     try {
-      const track = await ensureMic()
+      const track = await openMic()
+      // A newer pick won, and it sets the state it is in.
+      if (!track) return
       // The switch may have been closed while the new device was opening.
       track.enabled = holding
       status.state = holding ? 'talking' : 'ready'
@@ -473,8 +509,7 @@ export function createVoice(
         audio.remove()
       }
       elements.clear()
-      mic?.stop()
-      mic = null
+      releaseMic()
       signal.close()
       status.state = 'off'
       status.connected = 0
