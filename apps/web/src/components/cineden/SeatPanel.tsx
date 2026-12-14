@@ -70,7 +70,6 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
       <SeatCard
         name={`${self.name} (you)`}
         stream={self.stream}
-        mine
         wide={pictures === 1}
         talking={self.talking}
         micOpen={self.micOn}
@@ -131,8 +130,7 @@ type CardProps = {
   name: string
   stream: MediaStream | null
   talking: boolean
-  /** This tab's own picture, which is drawn mirrored like any selfie camera. */
-  mine?: boolean
+
   /** §28.70: this tab's microphone is open, so the tile names what that costs. */
   micOpen?: boolean
   /** §28.72: the microphone of the person on this tile is open. */
@@ -145,7 +143,7 @@ type CardProps = {
   controls?: ReactNode
 }
 
-function SeatCard({ name, stream, talking, mine = false, wide = false, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
+function SeatCard({ name, stream, talking, wide = false, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
   const [collapsed, setCollapsed] = useState(false)
   const label = [talking ? `${name}, talking` : name, micOpen || micOn ? 'microphone on' : 'microphone off', cameraOn ? 'camera on' : null]
     .filter(Boolean)
@@ -170,7 +168,10 @@ function SeatCard({ name, stream, talking, mine = false, wide = false, micOpen =
       {/* §28.72: only somebody else's tile needs the marks. This tab's own row has
           the buttons for the same two things right under it. */}
       {!controls && (
-        <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
+        // §28.73: the two marks were drawn at their default 24 px inside a
+        // 16 px box, so they overlapped and spilled out of the row. Each one
+        // now has its own box and a gap, level with the name.
+        <span className="ml-auto flex shrink-0 items-center gap-2 pr-1 text-muted-foreground">
           <TalkMark on={micOn} name={name} kind="microphone" />
           <TalkMark on={cameraOn} name={name} kind="camera" />
         </span>
@@ -230,7 +231,7 @@ function SeatCard({ name, stream, talking, mine = false, wide = false, micOpen =
       className={`self-start overflow-hidden rounded-md border bg-background ${wide ? 'col-span-2 md:col-span-1' : ''}`}
     >
       <div className="relative aspect-video w-full">
-        <Preview stream={stream} mine={mine} />
+        <Preview stream={stream} />
         <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px]">{name}</span>
         <Button
           variant="quiet"
@@ -245,7 +246,7 @@ function SeatCard({ name, stream, talking, mine = false, wide = false, micOpen =
         {/* §28.72: the two marks sit with the picture, on the other side from the
             collapse button, so a glance at the column answers "who is muted?". */}
         {!controls && (
-          <span className="absolute right-1 top-1 flex items-center gap-1 rounded-full bg-background/80 px-1 py-0.5 text-muted-foreground">
+          <span className="absolute right-1 top-1 flex items-center gap-2 rounded-full bg-background/80 px-1.5 py-0.5 text-muted-foreground">
             <TalkMark on={micOn} name={name} kind="microphone" />
             <TalkMark on={cameraOn} name={name} kind="camera" />
           </span>
@@ -270,7 +271,12 @@ function TalkMark({ on, name, kind }: { on: boolean; name: string; kind: 'microp
   const icon = kind === 'microphone' ? on ? <Mic /> : <MicOff /> : on ? <Video /> : <VideoOff />
   const words = `${name}'s ${kind} is ${on ? 'on' : 'off'}`
   return (
-    <span title={words} aria-label={words} role="img" className={`grid size-4 place-items-center ${on ? 'text-foreground' : 'text-muted-foreground/70'}`}>
+    <span
+      title={words}
+      aria-label={words}
+      role="img"
+      className={`grid size-5 place-items-center [&_svg]:size-3.5 ${on ? 'text-foreground' : 'text-muted-foreground/70'}`}
+    >
       {icon}
     </span>
   )
@@ -301,15 +307,20 @@ function HeadphonesWarning({ icon = false }: { icon?: boolean }) {
 }
 
 /** The tile's picture: the same stream re-attached when it changes, never copied. */
-function Preview({ stream, mine }: { stream: MediaStream; mine: boolean }) {
+function Preview({ stream }: { stream: MediaStream }) {
   const media = useRef<HTMLVideoElement>(null)
   useEffect(() => {
     const element = media.current
     if (!element) return
     element.srcObject = stream
+    // §28.73: a phone that does not start the stream by itself shows a black
+    // tile behind a working camera, so the element is told to play as well.
+    void element.play().catch(() => undefined)
     return () => {
       element.srcObject = null
     }
   }, [stream])
-  return <video ref={media} autoPlay playsInline muted className={`h-full w-full object-cover ${mine ? '-scale-x-100' : ''}`} />
+  // §28.73: the owner read the mirrored picture as a fault, so the preview is
+  // the way the camera sees it, the same as the room sees it.
+  return <video ref={media} autoPlay playsInline muted className="h-full w-full object-cover" />
 }

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react'
+
+type Edge = 'left' | 'right' | 'top' | 'bottom'
 
 type Props = {
   stream: MediaStream
@@ -12,6 +14,64 @@ type Props = {
    * It has nowhere to be dragged to, so it does not listen for pointers.
    */
   inline?: boolean
+  /** §28.73: the seat this tile belongs to; its place is remembered under it. */
+  seat?: string
+}
+
+/**
+ * §28.73: where a tile is, held outside React. The seat row re-renders on every
+ * heartbeat and every playhead tick, and a remounted tile forgot that it had
+ * been put away — so a hidden picture came back out of the edge on its own.
+ * The place belongs to the seat, not to the component instance.
+ */
+type Layout = {
+  hidden: boolean
+  /** Which edge it was left through, so its tab appears there. */
+  edge: Edge
+  /** Top-left in the stage, in px; `null` until somebody moves it. */
+  x: number | null
+  y: number | null
+  /** Width in px, so a resize survives a re-render and a remount. */
+  width: number
+}
+
+const MIN_WIDTH = 96
+const MAX_WIDTH = 560
+/** Below this share of the tile on the stage, letting go means "put it away". */
+const MIN_VISIBLE = 0.5
+
+/** A phone gets a smaller tile than a desktop, before anybody resizes it. */
+function startWidth(): number {
+  if (typeof window === 'undefined') return 192
+  if (window.innerWidth < 640) return 112
+  if (window.innerWidth < 768) return 160
+  return 192
+}
+
+const places = new Map<string, Layout>()
+
+function recall(key: string): Layout {
+  const kept = places.get(key)
+  return kept ? { ...kept } : { hidden: false, edge: 'right', x: null, y: null, width: startWidth() }
+}
+
+const EDGE_TAB: Record<Edge, { className: string; icon: ReactNode }> = {
+  left: {
+    className: 'left-0 rounded-r-md border-l-0 py-3 pl-1 pr-1.5',
+    icon: <ChevronRight className="size-4" />,
+  },
+  right: {
+    className: 'right-0 rounded-l-md border-r-0 py-3 pl-1.5 pr-1',
+    icon: <ChevronLeft className="size-4" />,
+  },
+  top: {
+    className: 'top-0 rounded-b-md border-t-0 px-3 pb-1 pt-1.5',
+    icon: <ChevronDown className="size-4" />,
+  },
+  bottom: {
+    className: 'bottom-0 rounded-t-md border-b-0 px-3 pt-1 pb-1.5',
+    icon: <ChevronUp className="size-4" />,
+  },
 }
 
 /**
@@ -27,74 +87,198 @@ type Props = {
  *
  * §28.72: with the chat closed a camera sits on the film for as long as
  * somebody else's camera is on, and a guest may want the film. Swiping the tile
- * past the right edge puts it away — the edge keeps one thin tab per hidden
- * tile, and the tab brings that picture back. The tab is the only thing on the
- * stage that still says the camera exists, so a hidden tile is never lost.
+ * off an edge puts it away — the edge keeps one thin tab per hidden tile, and
+ * the tab brings that picture back.
+ *
+ * §28.73: the tile is only put away when most of it was left outside the stage,
+ * on any of the four edges, and not before. Pinching resizes it on a touch
+ * screen, and the corner grip does the same with a mouse.
  */
-export function CameraTile({ stream, name, index, inline = false }: Props) {
+export function CameraTile({ stream, name, index, inline = false, seat }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const media = useRef<HTMLVideoElement>(null)
-  const grab = useRef<{ dx: number; dy: number } | null>(null)
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
-  const [hidden, setHidden] = useState(false)
+  const key = seat ?? name
+  const [layout, setLayout] = useState<Layout>(() => recall(key))
+  /** Every finger on the tile, so a second one can pinch instead of drag. */
+  const points = useRef(new Map<number, { x: number; y: number }>())
+  const drag = useRef<{ dx: number; dy: number } | null>(null)
+  const pinch = useRef<{ distance: number; width: number } | null>(null)
+  const resize = useRef<{ startX: number; width: number } | null>(null)
+
+  useEffect(() => {
+    places.set(key, layout)
+  }, [key, layout])
 
   useEffect(() => {
     const element = media.current
     if (!element) return
     element.srcObject = stream
+    // §28.73: a phone that does not start the picture by itself leaves a black
+    // tile behind a live stream, so the element is told to play after the
+    // stream is attached as well as by its `autoPlay`.
+    void element.play().catch(() => undefined)
     return () => {
       element.srcObject = null
     }
   }, [stream])
 
+  // A tile placed on a wide stage must not be off a narrow one after a resize.
+  useEffect(() => {
+    if (inline || layout.x === null) return
+    const element = box.current
+    const stage = bounds()
+    if (!element || !stage) return
+    const rect = element.getBoundingClientRect()
+    const x = Math.min(Math.max(0, rect.left - stage.left), Math.max(0, stage.width - rect.width))
+    const y = Math.min(Math.max(0, rect.top - stage.top), Math.max(0, stage.height - rect.height))
+    // A tile resized on a wide stage must still fit a phone turned upright.
+    const width = Math.min(layout.width, Math.round(stage.width))
+    if (x !== layout.x || y !== layout.y || width !== layout.width) setLayout((current) => ({ ...current, x, y, width }))
+    // Mount only: after that the drag owns the place.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  /** The distance between the two fingers, in px, or null unless there are two. */
+  function twoFingers(): number | null {
+    const [a, b] = [...points.current.values()]
+    if (!a || !b) return null
+    return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+  }
+
+  /** The stage a tile is positioned in, which is what "off the screen" means. */
+  function bounds() {
+    return (box.current?.offsetParent as HTMLElement | null)?.getBoundingClientRect() ?? null
+  }
+
   const down = (event: React.PointerEvent<HTMLDivElement>) => {
-    const rect = box.current?.getBoundingClientRect()
-    if (!rect) return
-    grab.current = { dx: event.clientX - rect.left, dy: event.clientY - rect.top }
-    event.currentTarget.setPointerCapture(event.pointerId)
+    const element = box.current
+    const stage = bounds()
+    if (!element || !stage) return
+    const rect = element.getBoundingClientRect()
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // A pointer that is already gone cannot be captured; the drag still works.
+    }
+    points.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (points.current.size === 2) {
+      const span = twoFingers()
+      drag.current = null
+      pinch.current = span ? { distance: span, width: rect.width } : null
+      return
+    }
+    drag.current = { dx: event.clientX - rect.left, dy: event.clientY - rect.top }
   }
 
   const move = (event: React.PointerEvent<HTMLDivElement>) => {
-    const held = grab.current
-    const element = box.current
-    if (!held || !element) return
-    const bounds = (element.offsetParent as HTMLElement | null)?.getBoundingClientRect()
-    if (!bounds) return
-    // §28.72: the tile may be dragged out of the stage's right edge — that is
-    // how it is put away — but never past the other three, where a picture
-    // could not be found again.
-    const x = Math.min(Math.max(-element.offsetWidth + 24, event.clientX - bounds.left - held.dx), bounds.width - 24)
-    const y = Math.min(Math.max(0, event.clientY - bounds.top - held.dy), Math.max(0, bounds.height - element.offsetHeight))
-    setAt({ x, y })
-  }
-
-  const up = () => {
-    const element = box.current
-    const bounds = (element?.offsetParent as HTMLElement | null)?.getBoundingClientRect()
-    const rect = element?.getBoundingClientRect()
-    grab.current = null
-    if (!element || !bounds || !rect) return
-    // Mostly past the edge: the guest let go of it there, which means "away".
-    if (rect.left > bounds.left + bounds.width * 0.6 || rect.right > bounds.right + 8) {
-      setHidden(true)
-      setAt(null)
+    if (points.current.has(event.pointerId)) {
+      points.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     }
+    const stage = bounds()
+    if (!stage) return
+    const held = pinch.current
+    const span = twoFingers()
+    if (held && span && points.current.size >= 2) {
+      const width = Math.round(
+        Math.min(MAX_WIDTH, Math.min(stage.width, Math.max(MIN_WIDTH, held.width * (span / held.distance)))),
+      )
+      setLayout((current) => ({ ...current, width }))
+      return
+    }
+    const grab = drag.current
+    if (!grab) return
+    // §28.73: the tile follows the finger anywhere, edges included. It is put
+    // away on release only when most of it was left outside the stage.
+    setLayout((current) => ({
+      ...current,
+      x: event.clientX - stage.left - grab.dx,
+      y: event.clientY - stage.top - grab.dy,
+    }))
   }
 
-  if (hidden && !inline) {
+  /** Puts the tile away if it was left off the stage, and back inside if not. */
+  function settle() {
+    const element = box.current
+    const stage = bounds()
+    if (!element || !stage) return
+    const rect = element.getBoundingClientRect()
+    const across = Math.max(0, Math.min(rect.right, stage.right) - Math.max(rect.left, stage.left))
+    const height = Math.max(0, Math.min(rect.bottom, stage.bottom) - Math.max(rect.top, stage.top))
+    const area = rect.width * rect.height
+    const cx = rect.left + rect.width / 2
+    const cy = rect.top + rect.height / 2
+    const edge: Edge | null =
+      cx < stage.left ? 'left' : cx > stage.right ? 'right' : cy < stage.top ? 'top' : cy > stage.bottom ? 'bottom' : null
+    if (edge || (area > 0 && across * height < area * MIN_VISIBLE)) {
+      const out: Edge = edge ?? (cx < stage.left + stage.width / 2 ? 'left' : 'right')
+      setLayout((current) => ({ ...current, hidden: true, edge: out }))
+      return
+    }
+    const x = Math.min(Math.max(0, rect.left - stage.left), Math.max(0, stage.width - rect.width))
+    const y = Math.min(Math.max(0, rect.top - stage.top), Math.max(0, stage.height - rect.height))
+    setLayout((current) => ({ ...current, x, y }))
+  }
+
+  const up = (event: React.PointerEvent<HTMLDivElement>) => {
+    points.current.delete(event.pointerId)
+    if (pinch.current) {
+      if (points.current.size >= 2) return
+      pinch.current = null
+      drag.current = null
+      if (points.current.size > 0) return
+      settle()
+      return
+    }
+    // A second finger may still be down: the drag is over, not the gesture.
+    if (points.current.size > 0) return
+    drag.current = null
+    settle()
+  }
+
+  /** §28.73: the corner grip, for a mouse. It resizes without moving the tile. */
+  const gripDown = (event: React.PointerEvent<HTMLSpanElement>) => {
+    event.stopPropagation()
+    event.preventDefault()
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // See above: a grip drag does not need the capture to arrive.
+    }
+    resize.current = { startX: event.clientX, width: box.current?.getBoundingClientRect().width ?? layout.width }
+  }
+
+  const gripMove = (event: React.PointerEvent<HTMLSpanElement>) => {
+    const held = resize.current
+    const stage = bounds()
+    if (!held || !stage) return
+    event.stopPropagation()
+    const width = Math.round(
+      Math.min(MAX_WIDTH, Math.min(stage.width, Math.max(MIN_WIDTH, held.width + (event.clientX - held.startX)))),
+    )
+    setLayout((current) => ({ ...current, width }))
+  }
+
+  const gripUp = (event: React.PointerEvent<HTMLSpanElement>) => {
+    if (resize.current) event.stopPropagation()
+    resize.current = null
+  }
+
+  if (layout.hidden && !inline) {
+    const tab = EDGE_TAB[layout.edge]
     return (
       <button
         type="button"
-        onClick={() => {
-          setHidden(false)
-          setAt(null)
-        }}
+        onClick={() => setLayout((current) => ({ ...current, hidden: false, x: null, y: null }))}
         aria-label={`Show ${name}'s camera`}
         title={`Show ${name}'s camera`}
-        style={{ top: `calc(50% + ${index * 3.25}rem)` }}
-        className="absolute right-0 z-20 flex -translate-y-1/2 items-center gap-1 rounded-l-md border border-r-0 border-line bg-secondary/85 py-3 pl-1.5 pr-1 text-secondary-foreground shadow-sm"
+        style={
+          layout.edge === 'left' || layout.edge === 'right'
+            ? { top: `calc(50% + ${index * 3.25}rem)`, transform: 'translateY(-50%)' }
+            : { left: `calc(50% + ${index * 6.5}rem)`, transform: 'translateX(-50%)' }
+        }
+        className={`absolute z-20 flex items-center gap-1 border border-line bg-secondary/85 text-secondary-foreground shadow-sm ${tab.className}`}
       >
-        <ChevronLeft className="size-4" />
+        {tab.icon}
         <span className="max-w-16 truncate text-[10px]">{name}</span>
       </button>
     )
@@ -122,22 +306,37 @@ export function CameraTile({ stream, name, index, inline = false }: Props) {
       style={
         inline
           ? undefined
-          : at
-            ? { left: at.x, top: at.y, right: 'auto', bottom: 'auto' }
+          : layout.x !== null
+            ? { left: layout.x, top: layout.y ?? 0, right: 'auto', bottom: 'auto', width: layout.width }
             : // §28.72: clear of the round Open chat button that floats at this
               // corner while the chat is folded, so neither hides the other.
-              { right: 12 + index * 16, bottom: 84 + index * 16 }
+              { right: 12 + index * 16, bottom: 84 + index * 16, width: layout.width }
       }
       className={
         inline
           ? 'relative w-full overflow-hidden rounded-md border border-line bg-surface'
-          : 'absolute z-10 w-28 touch-none overflow-hidden rounded-md border border-line bg-surface shadow-sm sm:w-40 md:w-48'
+          : 'absolute z-10 touch-none overflow-hidden rounded-md border border-line bg-surface shadow-sm'
       }
     >
       <video ref={media} autoPlay playsInline muted className="aspect-video w-full object-cover" />
       <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px] text-foreground">
         {name}
       </span>
+      {!inline && (
+        <span
+          role="button"
+          tabIndex={-1}
+          aria-label={`Resize ${name}'s camera`}
+          title="Drag to resize"
+          onPointerDown={gripDown}
+          onPointerMove={gripMove}
+          onPointerUp={gripUp}
+          onPointerCancel={gripUp}
+          className="absolute bottom-5 right-0.5 z-10 grid size-4 cursor-nwse-resize touch-none place-items-center text-foreground/70"
+        >
+          <span aria-hidden className="size-2.5 border-b-2 border-r-2 border-current" />
+        </span>
+      )}
     </div>
   )
 }

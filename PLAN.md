@@ -4219,3 +4219,51 @@ exit 0. Not republished — the three devices keep the build §28.72.3 shipped.
 Also seen, and not a defect: the stub stream has no audio track, so the guest's microphone open
 ended in `The microphone is blocked. Allow it in the browser, then hold V again.` The stub answers
 the audio request with a video-only stream.
+
+### 28.73 The phone pass: fullscreen, the camera tile, and the file that cannot play (2026-12-14)
+
+Room `DB7X5U`, the host tab `test pc` and the guest `phone` with the canvas stub, in a 390 × 844
+window and in the desktop width. The movie was the owner's 3.11 GB `.mkv`.
+
+**Why the iPhone said "this browser can't play this file's format".** Every browser on an iPhone
+runs WebKit, and WebKit has no Matroska reader. The `.mkv` that demuxes in Chrome on Android is not a
+file an iPhone can open, whatever icon the user tapped; only repackaging it (to MP4) changes that.
+The error panel now says so in that one case — Apple engine and a `video/x-matroska` source — instead
+of the generic advice to try Chrome, which the iPhone already is.
+
+**Fullscreen is the stage, not the page.** The button used to put `document.documentElement`
+fullscreen, so the header, the chat column and the 80 px control bar came along and the film kept a
+strip of the screen. The stage column (film + control bar) is the fullscreen element now. While it is
+up the bar is `absolute` over the picture, the bar is transparent (`from-background/90` to nothing),
+and it fades with the same idle timer as before, so it takes no height from the film and does not
+resize it on a tap. The folded chat has its own button inside the stage while fullscreen is up,
+because the ordinary one sits outside the fullscreen element; opening the chat leaves fullscreen,
+since the chat cannot be drawn over the film.
+
+**The camera tile.** `CameraTile` now keeps its place outside React, per seat, so a re-render or a
+remount no longer brings a hidden picture back out of the edge:
+
+- The tile follows the finger anywhere. It is put away on release only when its centre is past an
+  edge, or when less than half of it is still on the stage. Releasing it inside the stage leaves it
+  exactly where it was dropped; the old 60% rule hid it from the right half of the screen.
+- All four edges take a hidden tile, and its tab comes back from the edge it left through.
+- Pinching resizes it, and a corner grip resizes it with a mouse. Both are clamped to 96–560 px and
+  to the stage's width, and the width is remembered with the place.
+- The stream is attached and then `play()` is called, because a phone can leave a black rectangle
+  behind a stream that is already live.
+
+**Measured:** drag from (350, 491) to (160, 281) stayed visible at the drop point; a release past the
+left edge gave a tab at (0, 330); a release past the bottom edge gave a tab at (200, 612); the tab was
+still there after 20 s and after the chat was opened and folded; the grip took the width from 112 to
+262 px; a two-finger pinch took it from 262 to 393 px, inside the stage.
+
+**Seat marks.** Each mic and camera mark was drawn at lucide's default 24 px inside a 16 px box, so
+the two overlapped and spilled out of the collapsed row. They are 14 px icons in 20 px boxes, 8 px
+apart, level with the name (measured at x = 296 and x = 324). The own preview is no longer mirrored.
+
+**Not proved here.** The test browser never entered native fullscreen (`requestFullscreen` did not
+settle and `fullscreenElement` stayed null), so the fullscreen layout was checked with the
+fullscreen element simulated: the film took the whole column (390 × 780) and the bar sat over it at
+(0, 764), 80 px tall, transparent, hidden while idle. A real phone has to confirm it. The black
+camera tile the owner saw on both phones did not reproduce: the guest's camera showed on the host as
+a tile with one live video track.
