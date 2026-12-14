@@ -58,12 +58,20 @@ type Props = {
  * which a picture-sized placeholder only covered.
  */
 export function SeatPanel({ self, others, devices, onDevices }: Props) {
+  /**
+   * §28.72.7: on a phone the tiles are a two-column grid, but a tile with no
+   * picture takes the whole row, and a single picture does too — one picture in
+   * one cell left an empty cell beside it that read as a tile that failed to
+   * load. Two pictures split the row.
+   */
+  const pictures = (self.stream ? 1 : 0) + others.filter((one) => one.cameraOn && one.stream).length
   return (
     <div className="grid grid-cols-2 gap-2 md:grid-cols-1">
       <SeatCard
         name={`${self.name} (you)`}
         stream={self.stream}
         mine
+        wide={pictures === 1}
         talking={self.talking}
         micOpen={self.micOn}
         controls={
@@ -109,6 +117,7 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
           key={one.id}
           name={one.name}
           stream={one.cameraOn ? one.stream : null}
+          wide={pictures === 1}
           talking={one.talking}
           micOn={one.micOn}
           cameraOn={one.cameraOn}
@@ -130,11 +139,13 @@ type CardProps = {
   micOn?: boolean
   /** §28.72: the camera of the person on this tile is sending. */
   cameraOn?: boolean
+  /** §28.72.7: the only picture in the column, so it takes the whole row. */
+  wide?: boolean
   /** Camera, microphone and settings, on this tab's own tile only. */
   controls?: ReactNode
 }
 
-function SeatCard({ name, stream, talking, mine = false, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
+function SeatCard({ name, stream, talking, mine = false, wide = false, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
   const [collapsed, setCollapsed] = useState(false)
   const label = [talking ? `${name}, talking` : name, micOpen || micOn ? 'microphone on' : 'microphone off', cameraOn ? 'camera on' : null]
     .filter(Boolean)
@@ -179,7 +190,7 @@ function SeatCard({ name, stream, talking, mine = false, micOpen = false, micOn 
       <div
         role="group"
         aria-label={label}
-        className={`self-start overflow-hidden rounded-md border bg-background ${controls ? '' : 'col-span-2 md:col-span-1'}`}
+        className="col-span-2 self-start overflow-hidden rounded-md border bg-background md:col-span-1"
       >
         {line()}
         {controls && <div className="grid grid-cols-3 divide-x border-t">{controls}</div>}
@@ -213,7 +224,11 @@ function SeatCard({ name, stream, talking, mine = false, micOpen = false, micOn 
   }
 
   return (
-    <div role="group" aria-label={label} className="overflow-hidden rounded-md border bg-background">
+    <div
+      role="group"
+      aria-label={label}
+      className={`self-start overflow-hidden rounded-md border bg-background ${wide ? 'col-span-2 md:col-span-1' : ''}`}
+    >
       <div className="relative aspect-video w-full">
         <Preview stream={stream} mine={mine} />
         <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px]">{name}</span>

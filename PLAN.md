@@ -4189,6 +4189,33 @@ were also hidden (`document.visibilityState` was `hidden` in both), so hiding is
 it. The state seen once — `connected: 1` with no track — did not come back in two tries and is not
 in the code now.
 
+### 28.72.7 The seat column at phone width (2026-12-09)
+
+Room `FV8UX7`, the host tab `PC` in a 390 × 844 window and the guest `Phone` with the canvas stub.
+I read every tile's `getBoundingClientRect` and took screenshots.
+
+**What was wrong.** With neither camera on, the own tile was **164 × 74 at x = 20** — one cell of
+the two-column grid — and the `Phone` row was **335 × 38** under it. Your own tile sat in half a row
+with an empty cell beside it, which reads as a tile that did not load, and a full-width row of the
+same rank sat under it. The row branch already spanned both columns for other people; the own tile
+was the one tile that did not.
+
+**Two fixes, both in `SeatPanel`:**
+
+- A tile with no picture takes the whole row on the narrow layout, the own tile included. Both rows
+  are now 335 wide and stacked, and the own tile's three buttons get 111 px each instead of 54.
+- When exactly one picture is in the column it takes the whole row too, because one picture in one
+  cell left the same empty cell beside it. Two pictures still split the row. Picture cards also carry
+  `self-start` now, so a shorter card no longer gets a strip of empty background under its picture
+  when it sits beside a taller one.
+
+**Measured after:** own row 335 × 74 and other row 335 × 38; one picture 335 × 226 with the other
+row full width under it; two pictures 164 × 130 (own, with its controls) and 164 × 93 side by side,
+top aligned, no gap inside either card.
+
+**Checked:** `npm run typecheck` (both workspaces) and `npm run build` (`index-D36frbVA.js`), both
+exit 0. Not republished — the three devices keep the build §28.72.3 shipped.
+
 Also seen, and not a defect: the stub stream has no audio track, so the guest's microphone open
 ended in `The microphone is blocked. Allow it in the browser, then hold V again.` The stub answers
 the audio request with a video-only stream.
