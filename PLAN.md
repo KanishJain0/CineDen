@@ -4166,7 +4166,28 @@ proof of a bad picture, and §28.72.2 already proved a remote picture arrives an
 while the guest's camera was on, `__cinedenCamera.connected` said `1` on both sides, and turning the
 guest's camera off and on did not fill the tile. Both tabs were hidden to the browser, which slows
 their timers and pauses their media, so this may be that and not the reload. A host reload is not in
-the three-device steps; it needs a visible-tab retest before anything changes.
+the three-device steps; it needs a visible-tab retest before anything changes. §28.72.6 answers it.
+
+### 28.72.6 Does a host reload lose the guest's camera tile? No (2026-12-09)
+
+Room `BXP8KQ`, host tab `PC` and guest tab `Phone`, the guest's camera a canvas stub that redraws
+its label ten times a second. The host showed the guest's picture before the reload. Then the host
+tab was reloaded twice, and after each reload the panel was read again:
+
+| After | Video element | Picture | Trace |
+| --- | --- | --- | --- |
+| first reload | present, `readyState` 4, 320×180 | pixel `89,133,159` (the stub's blue `#457b9c`) | `camera: offer to …`, `camera: remote track`, `camera: … connected` |
+| second reload | present, `readyState` 4, 320×180 | pixel `88,133,158` | the same three lines |
+
+The tile came back on its own within about eight seconds, both times, because the guest's `join`
+triggers the host's camera offer again and the host receives the track. **Nothing was changed:** the
+reload does not lose the tile, so there is no bug to fix.
+
+Why §28.72.5 looked like a loss: that check came eight seconds after a reload in a room that had
+already been up for minutes, in a browser that hides every tab this panel owns. The two runs here
+were also hidden (`document.visibilityState` was `hidden` in both), so hiding is not what decides
+it. The state seen once — `connected: 1` with no track — did not come back in two tries and is not
+in the code now.
 
 Also seen, and not a defect: the stub stream has no audio track, so the guest's microphone open
 ended in `The microphone is blocked. Allow it in the browser, then hold V again.` The stub answers
