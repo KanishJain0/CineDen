@@ -4143,3 +4143,31 @@ seat tile's three branches (no picture, folded, picture) each own their layout.
 (`index-BBghrJqt.js`), both exit 0. The seat panel was **not** looked at in a browser this time:
 this build is local only, and the phone test is running against `index-g_yGJ0gb.js` on the preview.
 Nothing was republished, so the three devices keep the build §28.72.3 shipped.
+
+### 28.72.5 The seat panel, looked at (2026-12-09)
+
+A local room (`K7J9TK`), host tab `PC` and guest tab `Phone`, with a canvas stub as the guest's
+camera (`captureStream(10)`, the §28.72.2 recipe). What the four states showed, read from the DOM
+and from two screenshots:
+
+| State | What it showed |
+| --- | --- |
+| own row, camera off | the name, then the three controls under it. No marks. |
+| own tile with a picture | the picture (mirrored), the collapse chevron, the name, the three controls. No marks. |
+| other person's row | the name, the microphone mark, the camera mark, nothing else. |
+| other person's picture, folded | the name, both marks, the expand chevron. The chevron brought the picture back. |
+| other person's picture, unfolded | the two marks in one pill at the top right, the collapse chevron at the top left, the name bar. |
+
+No layout defect. Nothing was changed after the look. The picture over the marks was a dark frame
+in the host's screenshot, because the browser hides both tabs and pauses their media: that is not
+proof of a bad picture, and §28.72.2 already proved a remote picture arrives and draws.
+
+**One open question, not fixed blind.** After I reloaded the host tab, the guest's tile stayed a row
+while the guest's camera was on, `__cinedenCamera.connected` said `1` on both sides, and turning the
+guest's camera off and on did not fill the tile. Both tabs were hidden to the browser, which slows
+their timers and pauses their media, so this may be that and not the reload. A host reload is not in
+the three-device steps; it needs a visible-tab retest before anything changes.
+
+Also seen, and not a defect: the stub stream has no audio track, so the guest's microphone open
+ended in `The microphone is blocked. Allow it in the browser, then hold V again.` The stub answers
+the audio request with a video-only stream.
