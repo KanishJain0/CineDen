@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Seat } from './Shell'
 import { DevicePicker, type Devices } from './DevicePicker'
+import { attachStream } from '@/lib/stream'
 
 /** A seat in the column that is not this tab's: a name, a picture, a voice. */
 export type SeatOther = {
@@ -309,18 +310,23 @@ function HeadphonesWarning({ icon = false }: { icon?: boolean }) {
 /** The tile's picture: the same stream re-attached when it changes, never copied. */
 function Preview({ stream }: { stream: MediaStream }) {
   const media = useRef<HTMLVideoElement>(null)
+  /** §28.74: a picture that has not been drawn is shown as connecting, not black. */
+  const [drawn, setDrawn] = useState(false)
   useEffect(() => {
     const element = media.current
     if (!element) return
-    element.srcObject = stream
-    // §28.73: a phone that does not start the stream by itself shows a black
-    // tile behind a working camera, so the element is told to play as well.
-    void element.play().catch(() => undefined)
-    return () => {
-      element.srcObject = null
-    }
+    return attachStream(element, stream, setDrawn)
   }, [stream])
   // §28.73: the owner read the mirrored picture as a fault, so the preview is
   // the way the camera sees it, the same as the room sees it.
-  return <video ref={media} autoPlay playsInline muted className="h-full w-full object-cover" />
+  return (
+    <>
+      <video ref={media} autoPlay playsInline muted className="h-full w-full object-cover" />
+      {!drawn && (
+        <span className="pointer-events-none absolute inset-0 grid place-items-center bg-surface text-[10px] text-muted-foreground">
+          Connecting…
+        </span>
+      )}
+    </>
+  )
 }
