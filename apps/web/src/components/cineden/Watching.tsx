@@ -102,8 +102,17 @@ type Float = { key: string; emoji: string; left: number; drift: number; scale: n
  * Chromium reports the same code for a container it cannot demux and a codec it
  * cannot decode, so the copy covers both and names the next step.
  */
-function mediaErrorText(error: MediaError | null) {
+function mediaErrorText(error: MediaError | null, mime = '') {
   if (error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+    // §28.73: every browser on an iPhone runs WebKit, and WebKit has no
+    // Matroska reader at all — an .mkv that plays in Chrome on Android cannot
+    // play there, whatever the icon says. Naming that case is the only honest
+    // answer; the file itself has to be repackaged.
+    const apple = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    if (apple && /matroska/i.test(mime)) {
+      return 'An iPhone cannot read an .mkv movie. Watch it on the PC, or save the file as an MP4.'
+    }
     return "This browser can't play this file's format. Try Chrome or Edge, or repackage it."
   }
   if (error?.code === MediaError.MEDIA_ERR_NETWORK) return 'The connection dropped while reading the movie. Leaving and rejoining picks it up again.'
@@ -133,6 +142,8 @@ export function Watching({
   onMovieEnded,
 }: Props) {
   const video = useRef<HTMLVideoElement>(null)
+  /** §28.73: the film and its control bar together; this is what goes fullscreen. */
+  const screen = useRef<HTMLDivElement>(null)
   const engine = useRef<Host | Viewer | null>(null)
   const voice = useRef<Voice | null>(null)
   const camera = useRef<Camera | null>(null)
@@ -145,6 +156,8 @@ export function Watching({
   const [muted, setMuted] = useState(false)
   const [vol, setVol] = useState(80)
   const [chatOpen, setChatOpen] = useState(true)
+  /** §28.73: the stage is the fullscreen element, so the film owns the screen. */
+  const [theater, setTheater] = useState(false)
   const [unread, setUnread] = useState(0)
   const [draft, setDraft] = useState('')
   /** §28.49: this tab's quick reactions, and whether they are being edited. */
@@ -603,12 +616,22 @@ export function Watching({
       void document.exitFullscreen?.().catch(() => undefined)
       return
     }
-    if (!document.documentElement.requestFullscreen) {
+    // §28.73: the page used to go fullscreen, and the header and the chat came
+    // with it, so the film stayed a strip. Only the stage column goes now.
+    const target = screen.current
+    if (!target?.requestFullscreen) {
       element?.webkitEnterFullscreen?.()
       return
     }
-    void document.documentElement.requestFullscreen().catch(() => element?.webkitEnterFullscreen?.())
+    void target.requestFullscreen({ navigationUI: 'hide' }).catch(() => element?.webkitEnterFullscreen?.())
   }
+  // The browser owns the exit (Esc, a swipe, the system button), so the layout
+  // follows it instead of keeping a second idea of "fullscreen".
+  useEffect(() => {
+    const sync = () => setTheater(document.fullscreenElement === screen.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
   const relayStopped = relay?.spent ? (relay.why === 'time' ? RELAY_TIME : RELAY_CAP) : null
@@ -790,9 +813,11 @@ export function Watching({
           becomes the right-hand column it is on a desktop, so the film keeps
           the width it was rotated for instead of a 67 px strip. */}
       <div className="flex min-h-0 flex-1 flex-col max-md:landscape:flex-row md:flex-row">
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        <div ref={screen} className="relative flex min-w-0 flex-1 flex-col bg-background">
           <div
-            className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-background ${isHost ? 'cursor-pointer' : ''}`}
+            className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden ${
+              theater ? 'bg-black' : 'bg-background'
+            } ${isHost && !theater ? 'cursor-pointer' : ''}`}
             onClick={
               isHost
                 ? (event) => {
@@ -801,6 +826,10 @@ export function Watching({
                     // the host's decision, not a toggle: it started the movie
                     // and this handler paused it in the same click (§28.28).
                     if ((event.target as HTMLElement).closest('button, a, input, textarea')) return
+                    // §28.73: in fullscreen a tap is for the controls, which
+                    // come back through the same pointer event; the film keeps
+                    // playing and the bar's own button is the second tap.
+                    if (theater) return
                     toggle()
                   }
                 : undefined
@@ -840,7 +869,7 @@ export function Watching({
               }}
               onError={(event) => {
                 trace(`media error ${event.currentTarget.error?.code} ${event.currentTarget.error?.message ?? ''}`)
-                setError(mediaErrorText(event.currentTarget.error))
+                setError(mediaErrorText(event.currentTarget.error, viewerStatus?.mime ?? ''))
               }}
             />
 
@@ -869,8 +898,34 @@ export function Watching({
                 back to the stage when there is no column to sit in. */}
             {!chatOpen &&
               liveCams.map((one, index) => (
-                <CameraTile key={one.id} stream={one.stream} index={index} name={camName(one.id)} />
+                <CameraTile key={one.id} seat={one.id} stream={one.stream} index={index} name={camName(one.id)} />
               ))}
+
+            {/* §28.73: the folded chat is outside the fullscreen element, so
+                fullscreen gets its own button. Opening the chat leaves
+                fullscreen, because the chat cannot be shown over the film. */}
+            {theater && !chatOpen && (
+              <Button
+                variant="quiet"
+                size="icon"
+                className={`absolute right-3 top-3 z-30 size-10 rounded-full border bg-card transition-opacity ${
+                  idle ? 'pointer-events-none opacity-0' : 'opacity-100'
+                }`}
+                aria-label="Open chat"
+                onClick={() => {
+                  void document.exitFullscreen?.().catch(() => undefined)
+                  setChatOpen(true)
+                  setUnread(0)
+                }}
+              >
+                <MessageSquare className="size-4" />
+                {unread > 0 && (
+                  <span className="absolute right-0 top-0 grid size-5 place-items-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
+                    {unread}
+                  </span>
+                )}
+              </Button>
+            )}
 
             {link === 'unreachable' && (
               <div
@@ -996,9 +1051,11 @@ export function Watching({
           </div>
 
           <div
-            className={`flex h-20 shrink-0 items-center gap-3 border-t bg-background px-4 transition-opacity duration-200 sm:px-6 ${
-              idle ? 'opacity-0' : 'opacity-100'
-            }`}
+            className={`flex items-center gap-3 px-4 transition-opacity duration-200 sm:px-6 ${
+              theater
+                ? 'absolute inset-x-0 bottom-0 z-30 h-20 bg-gradient-to-t from-background/90 via-background/60 to-transparent pt-4'
+                : 'h-20 shrink-0 border-t bg-background'
+            } ${idle ? 'opacity-0' : 'opacity-100'} ${theater && idle ? 'pointer-events-none' : ''}`}
           >
             {isHost ? (
               <div className="flex items-center gap-1">
