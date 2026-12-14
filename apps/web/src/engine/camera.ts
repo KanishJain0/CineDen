@@ -46,6 +46,29 @@ export type Camera = {
 /** A remote camera to draw, and the seat it belongs to. */
 export type RemoteCamera = { id: PeerId; stream: MediaStream }
 
+/**
+ * §28.74: what one camera connection is doing. A black tile is one of three
+ * faults — no track handed over, a track with no bytes behind it, or bytes that
+ * never became a picture — and the phone it happens on is the one place the
+ * answer is. These facts go on `window.__cinedenCamPeers`, exactly as the status
+ * goes on `__cinedenCamera` (§22.4), so the cause can be read off the device
+ * instead of guessed at on a desktop.
+ */
+export type PeerFacts = {
+  /** The seat this connection carries, as the room names it. */
+  seat: string
+  state: RTCPeerConnectionState
+  ice: RTCIceConnectionState
+  /** The nominated pair: `none` until one is picked. */
+  path: 'none' | 'direct' | 'relay'
+  /** A remote video track was handed to this tab by `ontrack`. */
+  track: boolean
+  /** Bytes and decoded frames received, which is what a picture is made of. */
+  bytes: number
+  frames: number
+  size: string
+}
+
 /** §14.3: 1.5–2 Mbps. A 720p15 talking head is comfortable at 1.8. */
 const MAX_BITRATE = 1_800_000
 /** How often a viewer asks to be offered a camera, until it has one. */
@@ -56,6 +79,10 @@ const OFFER_RETRY_MS = 8000
 const ASKS = 20
 /** §28.66: how often the camera's own relayed bytes are measured for the cap. */
 const RELAY_POLL_MS = 1000
+/** §28.74: how often one connection's received bytes and frames are read. */
+const FACTS_POLL_MS = 2000
+/** §28.74: bytes that arrived without a single frame are a stalled picture. */
+const STALL_BYTES = 100_000
 
 const CAMERA_BLOCKED = 'The camera is blocked. Allow it in the browser, then turn it on again.'
 
@@ -83,6 +110,12 @@ export function createCamera(
 ): Camera {
   const status: CameraStatus = { state: 'off', connected: 0, error: null }
   const peers = new Map<PeerId, Peer>()
+  /** Seats whose video track this tab was handed by `ontrack` (§28.74). */
+  const handed = new Set<PeerId>()
+  /** Seats a picture has been decoded from, so the trace says it once. */
+  const pictured = new Set<PeerId>()
+  /** Seats that sent bytes and no picture, so the trace says that once. */
+  const stalled = new Set<PeerId>()
   /** The one video track this tab holds, shared by every peer's sender. */
   let track: MediaStreamTrack | null = null
   /** §28.68: the camera this tab was told to use; null is whatever the system picks. */
@@ -118,6 +151,8 @@ export function createCamera(
     if (!peer) return
     peers.delete(id)
     relayedSeen.delete(id)
+    handed.delete(id)
+    stalled.delete(id)
     peer.pc.onicecandidate = null
     peer.pc.ontrack = null
     peer.pc.onconnectionstatechange = null
@@ -169,8 +204,12 @@ export function createCamera(
       // The stream carries the track; a reconstructed one is the fallback when a
       // browser hands the track over without its stream.
       const stream = event.streams[0] ?? new MediaStream([event.track])
+      handed.add(peer.id)
       onRemote(peer.id, stream)
       trace('camera: remote track')
+      // §28.74: a phone gives up its remote track when the page is put away and
+      // hands it over again with the same id when it comes back.
+      event.track.addEventListener('unmute', () => trace(`camera: track from ${peer.id.slice(0, 8)} unmuted`))
     }
     peer.pc.onconnectionstatechange = () => {
       trace(`camera: ${peer.id.slice(0, 8)} ${peer.pc.connectionState}`)
@@ -225,7 +264,10 @@ export function createCamera(
     }
     const answer = await pc.createAnswer()
     await pc.setLocalDescription(answer)
-    signal.send({ t: 'answer', from: me, sdp: answer.sdp ?? '', tag: 'cam' })
+    // §28.74: the answer names the seat the offer was addressed to, not this
+    // tab's own id. A host answering as a random seat id is an answer nobody is
+    // waiting for, and the offer it answers stays at `have-local-offer`.
+    signal.send({ t: 'answer', from: identity, sdp: answer.sdp ?? '', tag: 'cam' })
     trace(`camera: answered ${from.slice(0, 8)}`)
   }
 
@@ -286,6 +328,68 @@ export function createCamera(
     }
   }
   const relayTimer = window.setInterval(() => void sampleRelay(), RELAY_POLL_MS)
+
+  /** One connection's live facts, read from its own report (§28.74). */
+  async function peerFacts(peer: Peer): Promise<PeerFacts> {
+    const facts: PeerFacts = {
+      seat: peer.id,
+      state: peer.pc.connectionState,
+      ice: peer.pc.iceConnectionState,
+      path: 'none',
+      track: handed.has(peer.id),
+      bytes: 0,
+      frames: 0,
+      size: '',
+    }
+    const pair = await sampleRelayed(peer.pc)
+    if (pair) facts.path = pair.relayed ? 'relay' : 'direct'
+    const report = await peer.pc.getStats()
+    report.forEach((entry) => {
+      const stat = entry as unknown as {
+        type: string
+        kind?: string
+        bytesReceived?: number
+        framesDecoded?: number
+        frameWidth?: number
+        frameHeight?: number
+      }
+      if (stat.type !== 'inbound-rtp' || stat.kind !== 'video') return
+      facts.bytes = stat.bytesReceived ?? 0
+      facts.frames = stat.framesDecoded ?? 0
+      facts.size = stat.frameWidth && stat.frameHeight ? `${stat.frameWidth}x${stat.frameHeight}` : ''
+    })
+    return facts
+  }
+
+  /**
+   * §28.74: bytes that arrived and never became a picture are the fault the
+   * owner's phones showed. It is written down once per seat, with the path and
+   * the size, so a phone can be asked what it saw rather than what it showed.
+   */
+  async function sampleFacts() {
+    if (stopped) return
+    const list: PeerFacts[] = []
+    for (const peer of peers.values()) {
+      const facts = await peerFacts(peer).catch(() => null)
+      if (!facts) continue
+      list.push(facts)
+      if (facts.frames > 0) {
+        if (!pictured.has(peer.id)) {
+          pictured.add(peer.id)
+          trace(`camera: picture from ${peer.id.slice(0, 8)} ${facts.size} over ${facts.path}`)
+        }
+        continue
+      }
+      if (facts.bytes > STALL_BYTES && !stalled.has(peer.id)) {
+        stalled.add(peer.id)
+        trace(
+          `camera: ${Math.round(facts.bytes / 1024)} KB from ${peer.id.slice(0, 8)} and no picture, ${facts.state} ${facts.path} ${facts.size}`,
+        )
+      }
+    }
+    ;(window as unknown as { __cinedenCamPeers?: PeerFacts[] }).__cinedenCamPeers = list
+  }
+  const factsTimer = window.setInterval(() => void sampleFacts(), FACTS_POLL_MS)
 
   /**
    * §28.71: `swap` is a camera changed while it is already open. The screen stays
@@ -391,7 +495,10 @@ export function createCamera(
       stopped = true
       window.clearInterval(askTimer)
       window.clearInterval(relayTimer)
+      window.clearInterval(factsTimer)
       relayedSeen.clear()
+      handed.clear()
+      stalled.clear()
       for (const id of [...peers.keys()]) closePeer(id)
       stopTracks()
       signal.close()

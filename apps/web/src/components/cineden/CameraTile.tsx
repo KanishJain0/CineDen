@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react'
+import { attachStream } from '@/lib/stream'
 
 type Edge = 'left' | 'right' | 'top' | 'bottom'
 
@@ -104,6 +105,8 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
   const drag = useRef<{ dx: number; dy: number } | null>(null)
   const pinch = useRef<{ distance: number; width: number } | null>(null)
   const resize = useRef<{ startX: number; width: number } | null>(null)
+  /** §28.74: whether a frame has been drawn, which a black box cannot say. */
+  const [drawn, setDrawn] = useState(false)
 
   useEffect(() => {
     places.set(key, layout)
@@ -112,14 +115,10 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
   useEffect(() => {
     const element = media.current
     if (!element) return
-    element.srcObject = stream
-    // §28.73: a phone that does not start the picture by itself leaves a black
-    // tile behind a live stream, so the element is told to play after the
-    // stream is attached as well as by its `autoPlay`.
-    void element.play().catch(() => undefined)
-    return () => {
-      element.srcObject = null
-    }
+    // §28.74: attaching, resuming after the page comes back, and reporting the
+    // first drawn frame all live in one place, because two copies of it had
+    // already drifted (this tile and the seat column's preview).
+    return attachStream(element, stream, setDrawn)
   }, [stream])
 
   // A tile placed on a wide stage must not be off a narrow one after a resize.
@@ -319,6 +318,13 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
       }
     >
       <video ref={media} autoPlay playsInline muted className="aspect-video w-full object-cover" />
+      {/* §28.74: a stream that has not drawn a frame yet is not a working
+          camera, and it must not look like one. */}
+      {!drawn && (
+        <span className="pointer-events-none absolute inset-0 grid place-items-center bg-surface text-[10px] text-muted-foreground">
+          Connecting…
+        </span>
+      )}
       <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px] text-foreground">
         {name}
       </span>

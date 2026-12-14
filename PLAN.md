@@ -4267,3 +4267,56 @@ fullscreen element simulated: the film took the whole column (390 × 780) and th
 (0, 764), 80 px tall, transparent, hidden while idle. A real phone has to confirm it. The black
 camera tile the owner saw on both phones did not reproduce: the guest's camera showed on the host as
 a tile with one live video track.
+
+### 28.74 The black camera tile: what a loopback test cannot see (2026-12-14)
+
+The owner saw a black camera tile on both phones. §28.73 added `play()` to the tile
+and to the own preview, which was a guess: the stream was live in the host tab, so the
+test on this machine could not reproduce what the phones do. This pass looks for the
+fault in the code instead, and makes a phone able to say what it saw.
+
+**Four things were wrong or unproved, and only one of them was `play()`.**
+
+- *The answer named the wrong seat.* `acceptOffer` sent the answer with
+  `from: me`, which is this tab's own random seat id. A guest offers to the host
+  under the host's fixed name (`HOST_ID`), so a host answering as a random id is an
+  answer nobody filed, and that connection stayed at `have-local-offer` forever. The
+  answer now names the seat the offer was addressed to (`identity`), in the camera
+  and in the voice engine, which had the same line.
+- *A phone pauses a remote picture and never starts it again.* Switching apps to look
+  at the other phone is enough: the page is put away, the element is paused, and the
+  stream is still live, so the tile comes back black. `play()` on attach cannot cover
+  that. The attach logic now lives in one place, `lib/stream.ts`, and it resumes on
+  `visibilitychange` and `pageshow`, sets `muted` as a property (a phone reads the
+  property, not only the attribute), and retries twice more while a camera is still
+  opening.
+- *A stream has a size before it has a picture.* `videoWidth > 0` proves nothing, so
+  the tile called itself working from metadata alone. `requestVideoFrameCallback`
+  fires only when a frame is presented, and it is now what turns the tile from
+  "Connecting…" to a picture. A tile with no frame says `Connecting…` instead of
+  showing the black box the owner read as a broken camera.
+- *The device is the only place with the answer.* `window.__cinedenCamPeers` now
+  carries, per camera connection, the connection and ICE state, the nominated path
+  (`none`/`direct`/`relay`), whether a remote track was handed over, and the inbound
+  bytes, decoded frames and frame size, read every 2 s (§22.4's evidence habit). The
+  trace writes one line when a picture first decodes (`camera: picture from … 640x360
+  over direct`) and one when 100 KB arrived with no frame (`camera: 480 KB from … and
+  no picture, connected direct`). Those two lines separate "no connection" from
+  "a connection with nothing in it", which a screenshot cannot.
+
+The duplicate `srcObject`/`play()` code in `CameraTile` and `SeatPanel` is now one
+helper, so the two cannot drift again.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0 and
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace
+apps/web` exit 0 (`index-CzVSmAQ-.js`).
+
+**Republished:** the preview carries §28.73 and §28.74 together, so the phone pass
+sees the fullscreen, the tile that stays put, and the camera that admits when it has
+no picture.
+
+**Not proved here:** no phone and no camera hardware in this workspace, so the black
+tile itself is still unexplained — the fixes remove three ways to get one, and the
+next phone pass has to say which way it is. If the tile stays black behind
+`Connecting…`, `window.__cinedenCamPeers` and `window.__cinedenTrace` from that phone
+are the next step.

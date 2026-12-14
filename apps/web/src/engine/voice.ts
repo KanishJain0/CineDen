@@ -320,7 +320,7 @@ export function createVoice(
     }
     const answer = await pc.createAnswer()
     await pc.setLocalDescription(answer)
-    signal.send({ t: 'answer', from: me, sdp: answer.sdp ?? '', tag: 'voice' })
+    signal.send({ t: 'answer', from: identity, sdp: answer.sdp ?? '', tag: 'voice' })
     trace(`voice: answered ${from.slice(0, 8)}`)
   }
 
