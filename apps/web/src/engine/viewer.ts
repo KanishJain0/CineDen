@@ -42,6 +42,9 @@ export type ViewerStatus = {
   relay: RelayState
   /** §28.75: a range failed, so a media error is about the connection, not the format. */
   rangeFault: boolean
+  /** §28.77: how many ranges the worker asked for, and the last few failures. */
+  rangesRequested: number
+  rangeErrors: string[]
 }
 
 type ActiveRange = {
@@ -182,10 +185,38 @@ export function createViewer(
     lastError: null,
     relay: EMPTY_RELAY,
     rangeFault: false,
+    rangesRequested: 0,
+    rangeErrors: [],
+  }
+  /** §28.77: the same movie state the details panel shows, also readable from the phone's console. */
+  function exposeMovie() {
+    const element = video as HTMLVideoElement & { webkitDecodedFrameCount?: number; webkitDroppedFrameCount?: number }
+    ;(window as unknown as { __cinedenMovie?: unknown }).__cinedenMovie = {
+      readyState: element.readyState,
+      networkState: element.networkState,
+      paused: element.paused,
+      currentTime: Number(element.currentTime.toFixed(2)),
+      videoWidth: element.videoWidth,
+      videoHeight: element.videoHeight,
+      decodedFrames: element.webkitDecodedFrameCount ?? null,
+      droppedFrames: element.webkitDroppedFrameCount ?? null,
+      error: element.error ? { code: element.error.code, message: element.error.message } : null,
+      mime: status.mime,
+      size: status.size,
+      rangesRequested: status.rangesRequested,
+      rangesDone: status.ranges,
+      rangeFault: status.rangeFault,
+      rangeErrors: [...status.rangeErrors],
+      lastError: status.lastError,
+    }
   }
   const publish = () => {
     status.heapNow = heapBytes()
+    exposeMovie()
     onStatus({ ...status })
+  }
+  const noteRangeError = (text: string) => {
+    status.rangeErrors = [...status.rangeErrors.slice(-4), text]
   }
 
   let pc: RTCPeerConnection | null = null
@@ -323,10 +354,14 @@ export function createViewer(
       return
     }
     if (active.size >= MAX_CONCURRENT_RANGES) {
+      noteRangeError('too many concurrent ranges')
+      status.lastError = 'too many concurrent ranges'
       port.postMessage({ t: 'start-error', message: 'too many concurrent ranges' })
+      publish()
       return
     }
     const id = nextRangeId++
+    status.rangesRequested += 1
     const range = { id, port, next: 0, end: 0, retries: 0 }
     active.set(id, range)
 
@@ -349,6 +384,7 @@ export function createViewer(
       sendCtrl({ t: 'rangeReq', id, start, end })
     } catch (error) {
       trace(`viewer: range open failed ${describe(error)}`)
+      noteRangeError(`open: ${describe(error)}`)
       status.lastError = describe(error)
       port.postMessage({ t: 'start-error', message: describe(error) })
       active.delete(id)
@@ -730,6 +766,7 @@ export function createViewer(
    * a stopped element that never says it is dry again would keep everyone paused.
    */
   function reportBuffer() {
+    exposeMovie()
     if (!ctrl || ctrl.readyState !== 'open') return
     const ahead = bufferedAhead()
     status.ahead = ahead
@@ -852,6 +889,7 @@ export function createViewer(
           const range = active.get(message.id)
           status.rangeFault = true
           status.lastError = message.reason
+          noteRangeError(`#${message.id}: ${message.reason}`)
           if (range && range.retries < RANGE_RETRIES) {
             range.retries += 1
             trace(`viewer: range ${message.id} retry ${range.retries} from ${range.next}`)

@@ -4422,3 +4422,44 @@ picture and the restored sound after closing the microphone. While the
 microphone is deliberately left **on**, iOS still puts the output in call mode
 (and iOS 27.0–27.1 can crackle with echo cancellation on; WebKit reports it
 fixed in 27.2), so closing the microphone is the way back to full movie audio.
+
+### 28.77 Preview retest and a phone-readable video diagnostic (2026-12-15)
+
+**PC preview pass.** The deployed preview was tested again on this PC with
+`avengers-1080p-h264-8min.mp4` (Direct, one viewer). The host pre-flight read
+`6.31 Mbps` for a `2.22 Mbps` movie (`smooth`); the viewer's video element was
+`position: static` inside the `absolute inset-0` wrapper, `readyState 4`,
+1920×1040, not paused, and playing at 10.9 s while the host was at 11.6 s.
+The wrapper change and the probe simplification hold on the deployed preview.
+
+**iPhone pass not possible from this workspace.** No physical iPhone is
+connected here, and no phone joined the preview room during the test. The
+picture and the microphone-release behaviour on iOS are therefore still
+unverified by observation.
+
+**The phone-readable diagnostic (§28.77).** The player now has a **Video
+details** button (an `i` icon beside Fullscreen). It opens a compact panel over
+the stage that refreshes twice a second and shows the values the phone can
+read on screen:
+
+- video size, element box and CSS `position`;
+- `playing`/`paused`, `readyState`, `networkState`, current time;
+- decoded frame count (`webkitDecodedFrameCount` where WebKit provides it) and
+  the media error code/message;
+- viewer ranges requested, completed, whether a range fault was recorded, the
+  last range error, and the last two range failures.
+
+The same state is kept in `window.__cinedenMovie` for a console or a trace
+capture. `ViewerStatus` now carries `rangesRequested` and `rangeErrors` (the
+last five range failures, including "too many concurrent ranges" and range
+open failures) so a failed phone range is visible rather than only a generic
+media error.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web`
+exit 0 (`index-CH_NxDvp.js`, `viewer-Bl-cQtiX.js`). Preview republished with
+the diagnostic.
+
+**Not proved:** the panel has not been opened on an iPhone, and the iPhone
+picture/microphone fixes still need the owner's phone result. If the picture is
+still missing, open **Video details** on the phone and read the lines shown.
