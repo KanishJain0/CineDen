@@ -4320,3 +4320,53 @@ tile itself is still unexplained — the fixes remove three ways to get one, and
 next phone pass has to say which way it is. If the tile stays black behind
 `Connecting…`, `window.__cinedenCamPeers` and `window.__cinedenTrace` from that phone
 are the next step.
+
+### 28.75 The phone viewer never got its bytes: the probe queue and the 20 s range limit (2026-12-15)
+
+The owner played an `.mp4` (H.264 / AAC, which both phones decode). The PC played it;
+the iPhone waited, showed "This browser can't play this file's format", and the host
+then sat at "Waiting for iPhone". After the iPhone left, the Android did the same
+thing after a long wait. The message was wrong: no codec was at fault.
+
+**What happened, and how it was caught.** The host's §13 pre-flight sends three
+seconds of probe data down each viewer's `bulk` data channel. Data channels share one
+SCTP association with `ctrl`, so when the probe left up to 1 MiB queued, the host's
+`stat { go: true }` message and the viewer's first movie request queued behind it. In
+a local production build, `host: release to 1 peer(s)` at `…1562656` reached the
+viewer at `…1565061`: 2.4 s late on loopback. On a phone uplink the same queue takes
+much longer, and the first movie range then hit the host's 20 s bulk drain limit
+(`BULK_DRAIN_MS`), failed with `rangeErr`, closed the Service Worker stream, and made
+the media element report `MEDIA_ERR_SRC_NOT_SUPPORTED`. The error panel turned that
+into "can't play this file's format". While the viewer retried its two recoveries the
+host was paused for it; after the last failure the dead `<video src>` kept
+`readyState < 3`, so `reportBuffer` kept saying "buffering" and the host waited for
+that viewer for ever.
+
+**The fixes.**
+
+- The probe now fills `bulk` only to `PROBE_HIGH_WATER` (256 KiB), drains to 64 KiB
+  with `bufferedamountlow`, and restores the movie's low-water threshold afterwards.
+  `preflight()` waits for the last probe bytes to leave (`belowWater` with a 20 s
+  deadline) before `releaseBytes()` sends `stat { go: true }`. Measured in the local
+  production build: probe 3 118 056 bytes in 3 978 ms, 27 672 still queued, drained
+  in 0 ms, release at `…2024634`, viewer `stat go=true` at `…2024635` (1 ms), source
+  attached the same millisecond, playback at 7.9 s while the host was at 7.2 s.
+  Pre-flight verdict stayed `smooth 6.27 Mbps` for a 2.22 Mbps movie.
+- A viewer that runs out of recoveries now removes its dead source, stops reporting
+  buffering (`gaveUp`), and tells the host it is no longer dry, so the host resumes
+  instead of waiting for a viewer that has given up.
+- `ViewerStatus.rangeFault` records that a range failed. When the element then
+  reports `MEDIA_ERR_SRC_NOT_SUPPORTED`, the panel says "The connection stopped while
+  reading the movie. Leaving and rejoining picks it up again." instead of blaming the
+  file format. A real codec/container refusal with no range fault keeps the old copy
+  and the iPhone `.mkv` sentence.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace
+apps/web` exit 0 (`index-KDG3sDNI.js`, `viewer-Cqd01-sL.js`). In the local production
+build, host and viewer completed a session on `avengers-1080p-h264-8min.mp4` with
+the viewer attached in the same millisecond as release and playing in sync.
+
+**Not proved here:** no phone pass. The probe queue was measured on loopback and in a
+local production build, where it delayed the release by 2.4 s before the fix. The
+phones still have to confirm that the long wait and the false format error are gone.
