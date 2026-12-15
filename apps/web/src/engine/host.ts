@@ -244,6 +244,26 @@ export function createHost(
     })
   }
 
+  /** Resolves once every open bulk channel is at or below `limit`, or a channel closes. */
+  function belowWater(targets: Peer[], limit: number, timeoutMs?: number): Promise<void> {
+    const wait = (peer: Peer) =>
+      new Promise<void>((resolve) => {
+        const channel = peer.bulk
+        if (channel.readyState !== 'open' || channel.bufferedAmount <= limit) return resolve()
+        let timer = 0
+        const done = () => {
+          if (timer !== 0) window.clearTimeout(timer)
+          channel.removeEventListener('bufferedamountlow', done)
+          channel.removeEventListener('close', done)
+          resolve()
+        }
+        channel.addEventListener('bufferedamountlow', done)
+        channel.addEventListener('close', done)
+        if (timeoutMs !== undefined) timer = window.setTimeout(done, timeoutMs)
+      })
+    return Promise.all(targets.map(wait)).then(() => undefined)
+  }
+
   /**
    * §13.1: push data through the `bulk` channels and measure goodput. Every
    * viewer is measured at once because that is how the movie is sent: the
@@ -258,47 +278,6 @@ export function createHost(
    * noticing the subtraction already cancels. Random payload, as §13.1 says, so
    * no compression along the way can flatter the figure.
    */
-  /** Resolves once every open bulk channel is at or below `limit`, or a channel closes. */
-  function belowWater(targets: Peer[], limit: number, timeoutMs?: number): Promise<void> {
-    const waiting = targets.filter(
-      (peer) => peer.bulk.readyState === 'open' && peer.bulk.bufferedAmount > limit,
-    )
-    if (waiting.length === 0) return Promise.resolve()
-    return new Promise((resolve) => {
-      let left = waiting.length
-      let timer = 0
-      const off: (() => void)[] = []
-      const done = () => {
-        if (timer !== 0) window.clearTimeout(timer)
-        for (const stop of off) stop()
-        resolve()
-      }
-      const one = () => {
-        left -= 1
-        if (left <= 0) done()
-      }
-      if (timeoutMs !== undefined) timer = window.setTimeout(done, timeoutMs)
-      for (const peer of waiting) {
-        const channel = peer.bulk
-        let settled = false
-        const check = () => {
-          if (settled) return
-          if (channel.readyState !== 'open' || channel.bufferedAmount <= limit) {
-            settled = true
-            one()
-          }
-        }
-        channel.addEventListener('bufferedamountlow', check)
-        channel.addEventListener('close', check)
-        off.push(() => {
-          channel.removeEventListener('bufferedamountlow', check)
-          channel.removeEventListener('close', check)
-        })
-        check()
-      }
-    })
-  }
-
   async function measure(): Promise<{ mbps: number; channels: number }> {
     const targets = [...peers.values()].filter((peer) => peer.bulk.readyState === 'open')
     if (targets.length === 0) return { mbps: 0, channels: 0 }
@@ -370,7 +349,6 @@ export function createHost(
   function releaseBytes() {
     if (bytesReleased || !stat) return
     bytesReleased = true
-    trace(`host: release to ${peers.size} peer(s) at ${Date.now()}`)
     for (const peer of peers.values()) {
       sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime, go: true })
     }
@@ -721,9 +699,7 @@ export function createHost(
       // left in the shared SCTP association. Let that tail leave before the
       // control message and the movie go out, so the viewer does not spend the
       // range's drain limit on probe bytes.
-      const drainStarted = performance.now()
       await belowWater([...peers.values()], BULK_LOW_WATER, PROBE_DRAIN_MS)
-      trace(`host: probe queue drained in ${Math.round(performance.now() - drainStarted)} ms`)
       // The nominated pair decides §13.6, and it may be nominated a moment after
       // the channels open. A few hundred milliseconds is enough to know which
       // question is being asked; unknown is treated as direct, and the cap still
