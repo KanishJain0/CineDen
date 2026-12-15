@@ -102,8 +102,14 @@ type Float = { key: string; emoji: string; left: number; drift: number; scale: n
  * Chromium reports the same code for a container it cannot demux and a codec it
  * cannot decode, so the copy covers both and names the next step.
  */
-function mediaErrorText(error: MediaError | null, mime = '') {
+function mediaErrorText(error: MediaError | null, mime = '', rangeFault = false) {
   if (error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+    // §28.75: a range that timed out or failed makes the media element report
+    // the same code as an unsupported format. Saying "format" here sent the
+    // owner looking at codecs when the connection had failed to deliver bytes.
+    if (rangeFault) {
+      return 'The connection stopped while reading the movie. Leaving and rejoining picks it up again.'
+    }
     // §28.73: every browser on an iPhone runs WebKit, and WebKit has no
     // Matroska reader at all — an .mkv that plays in Chrome on Android cannot
     // play there, whatever the icon says. Naming that case is the only honest
@@ -869,7 +875,7 @@ export function Watching({
               }}
               onError={(event) => {
                 trace(`media error ${event.currentTarget.error?.code} ${event.currentTarget.error?.message ?? ''}`)
-                setError(mediaErrorText(event.currentTarget.error, viewerStatus?.mime ?? ''))
+                setError(mediaErrorText(event.currentTarget.error, viewerStatus?.mime ?? '', viewerStatus?.rangeFault === true))
               }}
             />
 

@@ -89,6 +89,19 @@ const BULK_DRAIN_MS = 20_000
  */
 const PROBE_MS = 3000
 /**
+ * §28.75: the probe used to fill the bulk channel to BULK_HIGH_WATER (1 MiB).
+ * Data channels share one SCTP association, so that queue also delayed the
+ * `ctrl` messages behind it: on a phone the host's "bytes are ready" arrived
+ * seconds late, and the first movie range then waited behind the leftover
+ * probe data until the 20 s drain limit failed it. A shallow probe queue still
+ * keeps the path saturated and measures the same rate, with a tail a phone can
+ * drain before the movie starts.
+ */
+const PROBE_HIGH_WATER = 256 * 1024
+const PROBE_LOW_WATER = 64 * 1024
+/** How long the host lets the probe's last bytes leave before releasing the file. */
+const PROBE_DRAIN_MS = 20_000
+/**
  * The probe's frame id. A viewer numbers its ranges from 1, so 0 is never one:
  * the far side drops bytes for an id it did not ask for, which is what makes the
  * probe free of side effects.
@@ -231,24 +244,6 @@ export function createHost(
     })
   }
 
-  /** Holds until a channel has drained below its low-water mark, or 100 ms. */
-  function drain(targets: Peer[]): Promise<void> {
-    return new Promise((resolve) => {
-      const off: (() => void)[] = []
-      const done = () => {
-        window.clearTimeout(timer)
-        for (const stop of off) stop()
-        resolve()
-      }
-      const timer = window.setTimeout(done, 100)
-      for (const peer of targets) {
-        const onLow = () => done()
-        peer.bulk.addEventListener('bufferedamountlow', onLow)
-        off.push(() => peer.bulk.removeEventListener('bufferedamountlow', onLow))
-      }
-    })
-  }
-
   /**
    * §13.1: push data through the `bulk` channels and measure goodput. Every
    * viewer is measured at once because that is how the movie is sent: the
@@ -263,11 +258,55 @@ export function createHost(
    * noticing the subtraction already cancels. Random payload, as §13.1 says, so
    * no compression along the way can flatter the figure.
    */
+  /** Resolves once every open bulk channel is at or below `limit`, or a channel closes. */
+  function belowWater(targets: Peer[], limit: number, timeoutMs?: number): Promise<void> {
+    const waiting = targets.filter(
+      (peer) => peer.bulk.readyState === 'open' && peer.bulk.bufferedAmount > limit,
+    )
+    if (waiting.length === 0) return Promise.resolve()
+    return new Promise((resolve) => {
+      let left = waiting.length
+      let timer = 0
+      const off: (() => void)[] = []
+      const done = () => {
+        if (timer !== 0) window.clearTimeout(timer)
+        for (const stop of off) stop()
+        resolve()
+      }
+      const one = () => {
+        left -= 1
+        if (left <= 0) done()
+      }
+      if (timeoutMs !== undefined) timer = window.setTimeout(done, timeoutMs)
+      for (const peer of waiting) {
+        const channel = peer.bulk
+        let settled = false
+        const check = () => {
+          if (settled) return
+          if (channel.readyState !== 'open' || channel.bufferedAmount <= limit) {
+            settled = true
+            one()
+          }
+        }
+        channel.addEventListener('bufferedamountlow', check)
+        channel.addEventListener('close', check)
+        off.push(() => {
+          channel.removeEventListener('bufferedamountlow', check)
+          channel.removeEventListener('close', check)
+        })
+        check()
+      }
+    })
+  }
+
   async function measure(): Promise<{ mbps: number; channels: number }> {
     const targets = [...peers.values()].filter((peer) => peer.bulk.readyState === 'open')
     if (targets.length === 0) return { mbps: 0, channels: 0 }
     const chunk = new Uint8Array(CHUNK_SIZE)
     crypto.getRandomValues(chunk)
+    // The probe uses its own low-water event, so the movie's threshold is put
+    // back before a single byte of the file is released.
+    for (const peer of targets) peer.bulk.bufferedAmountLowThreshold = PROBE_LOW_WATER
     const started = performance.now()
     let bytes = 0
     for (;;) {
@@ -275,18 +314,18 @@ export function createHost(
       if (elapsed >= PROBE_MS) break
       let queued = 0
       for (const peer of targets) {
-        while (peer.bulk.readyState === 'open' && peer.bulk.bufferedAmount <= BULK_HIGH_WATER) {
+        while (peer.bulk.readyState === 'open' && peer.bulk.bufferedAmount <= PROBE_HIGH_WATER) {
           peer.bulk.send(packFrame(PROBE_ID, chunk))
           bytes += chunk.byteLength
           queued += 1
           if (performance.now() - started >= PROBE_MS) break
         }
       }
-      // Nothing could be queued: the path is the limit. Waiting for the queue
-      // to drop is what turns a full buffer into a measured rate.
-      if (queued === 0) await drain(targets)
-      else await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+      // Nothing could be queued: the path is the limit. Waiting for the shallow
+      // probe queue to drain is what turns it into a measured rate.
+      if (queued === 0) await belowWater(targets, PROBE_LOW_WATER)
     }
+    for (const peer of targets) peer.bulk.bufferedAmountLowThreshold = BULK_LOW_WATER
     const seconds = (performance.now() - started) / 1000
     // Bytes still sitting in a channel's queue have not crossed the connection:
     // counting them would credit the probe with whatever the buffer happens to
@@ -331,6 +370,7 @@ export function createHost(
   function releaseBytes() {
     if (bytesReleased || !stat) return
     bytesReleased = true
+    trace(`host: release to ${peers.size} peer(s) at ${Date.now()}`)
     for (const peer of peers.values()) {
       sendCtrl(peer, { t: 'stat', size: stat.size, mime: stat.mime, go: true })
     }
@@ -677,6 +717,13 @@ export function createHost(
       await readMetadata()
       await waitForChannels()
       const { mbps, channels } = await measure()
+      // §28.75: the movie's first range is queued behind whatever the probe
+      // left in the shared SCTP association. Let that tail leave before the
+      // control message and the movie go out, so the viewer does not spend the
+      // range's drain limit on probe bytes.
+      const drainStarted = performance.now()
+      await belowWater([...peers.values()], BULK_LOW_WATER, PROBE_DRAIN_MS)
+      trace(`host: probe queue drained in ${Math.round(performance.now() - drainStarted)} ms`)
       // The nominated pair decides §13.6, and it may be nominated a moment after
       // the channels open. A few hundred milliseconds is enough to know which
       // question is being asked; unknown is treated as direct, and the cap still
