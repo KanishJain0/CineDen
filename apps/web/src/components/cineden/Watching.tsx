@@ -576,7 +576,7 @@ export function Watching({
     const thirdParty = /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent)
     if (!ios || !thirdParty) return
     toldIosAudio.current = true
-    toast('Chrome on iPhone keeps movie sound in call quality after the mic closes. Use Safari for clean sound.')
+    toast('Chrome on iPhone keeps movie sound in call quality after the mic closes. Reopen Chrome to reset the sound.')
   }, [voiceStatus?.state])
 
   useEffect(() => {
@@ -983,6 +983,9 @@ export function Watching({
                 {!isHost && viewerStatus?.lastError && <p className="break-all">Last: {viewerStatus.lastError}</p>}
                 {!isHost && viewerStatus && viewerStatus.rangeErrors.length > 0 && (
                   <p className="break-all">Range errors: {viewerStatus.rangeErrors.slice(-2).join(' | ')}</p>
+                )}
+                {!isHost && viewerStatus && viewerStatus.rangesSeen.length > 0 && (
+                  <p className="break-all">Range lines: {viewerStatus.rangesSeen.slice(-2).join(' | ')}</p>
                 )}
               </div>
             )}
