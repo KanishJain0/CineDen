@@ -278,7 +278,13 @@ export function createCamera(
         if (message.t === 'join') {
           // §28.72: a voice join is not a seat announcing itself here.
           if ('tag' in message && message.tag === 'voice') return
-          if (message.id !== identity) await offerTo(message.id)
+          if (message.id === identity) return
+          // §28.80: two guests both offering to each other glare: each answer
+          // closes the connection the other offer was waiting on, and neither
+          // picture arrives. Only the lower seat id offers between guests; the
+          // host still offers to every guest.
+          if (role === 'viewer' && message.id !== HOST_ID && identity > message.id) return
+          await offerTo(message.id)
         } else if (message.t === 'answer' && tag === 'cam') {
           const peer = peers.get(message.from)
           if (peer && peer.pc.signalingState === 'have-local-offer') {
