@@ -214,6 +214,9 @@ export function Watching({
   const checked = useRef(false)
   /** §28.77: a phone can read the video element and range state on screen. */
   const [showVideoInfo, setShowVideoInfo] = useState(false)
+  const autoInfo = useRef(false)
+  const usedMic = useRef(false)
+  const toldIosAudio = useRef(false)
   const [videoInfo, setVideoInfo] = useState<{
     width: number
     height: number
@@ -339,7 +342,9 @@ export function Watching({
   }, [isHost, code, me])
 
   useEffect(() => {
-    if (!showVideoInfo) return
+    // §28.78: keep reading while a guest plays so a silent movie failure opens
+    // the details panel by itself; the button is still there to open it by hand.
+    if (!showVideoInfo && !playing) return
     const read = () => {
       const element = video.current as (HTMLVideoElement & { webkitDecodedFrameCount?: number }) | null
       if (!element) {
@@ -347,23 +352,32 @@ export function Watching({
         return
       }
       const rect = element.getBoundingClientRect()
-      setVideoInfo({
+      const frames = element.webkitDecodedFrameCount ?? null
+      const info = {
         width: element.videoWidth,
         height: element.videoHeight,
         readyState: element.readyState,
         networkState: element.networkState,
         paused: element.paused,
         currentTime: Number(element.currentTime.toFixed(1)),
-        frames: element.webkitDecodedFrameCount ?? null,
+        frames,
         error: element.error ? `${element.error.code}: ${element.error.message}` : null,
         size: `${Math.round(rect.width)}×${Math.round(rect.height)}`,
         position: getComputedStyle(element).position,
-      })
+      }
+      setVideoInfo(info)
+      if (isHost || autoInfo.current) return
+      const noPicture =
+        !element.paused && element.currentTime > 4 && (info.width === 0 || frames === 0)
+      if (info.error || noPicture) {
+        autoInfo.current = true
+        setShowVideoInfo(true)
+      }
     }
     read()
     const timer = window.setInterval(read, 500)
     return () => window.clearInterval(timer)
-  }, [showVideoInfo])
+  }, [showVideoInfo, playing, isHost])
 
   useEffect(() => {
     const element = video.current
@@ -547,6 +561,22 @@ export function Watching({
   // claims to be on while the browser is blocking it.
   useEffect(() => {
     if (voiceStatus?.state === 'blocked') setMicOpen(false)
+  }, [voiceStatus?.state])
+
+  // §28.78: Chrome and other non-Safari browsers on iPhone do not expose the
+  // audio-session control, so WebKit keeps call quality after the mic closes.
+  // Say that plainly instead of claiming the movie sound was restored.
+  useEffect(() => {
+    if (voiceStatus?.state === 'talking') {
+      usedMic.current = true
+      return
+    }
+    if (voiceStatus?.state !== 'off' || !usedMic.current || toldIosAudio.current) return
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    const thirdParty = /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent)
+    if (!ios || !thirdParty) return
+    toldIosAudio.current = true
+    toast('Chrome on iPhone keeps movie sound in call quality after the mic closes. Use Safari for clean sound.')
   }, [voiceStatus?.state])
 
   useEffect(() => {
@@ -1135,7 +1165,7 @@ export function Watching({
           </div>
 
           <div
-            className={`flex items-center gap-3 px-4 transition-opacity duration-200 sm:px-6 ${
+            className={`flex items-center gap-1.5 px-3 transition-opacity duration-200 sm:gap-3 sm:px-6 ${
               theater
                 ? 'absolute inset-x-0 bottom-0 z-30 h-20 bg-gradient-to-t from-background/90 via-background/60 to-transparent pt-4'
                 : 'h-20 shrink-0 border-t bg-background'
@@ -1146,7 +1176,7 @@ export function Watching({
                 <Button
                   variant="quiet"
                   size="icon"
-                  className="relative"
+                  className="relative size-8 sm:size-9"
                   title="Back 5 seconds"
                   aria-label="Back 5 seconds"
                   onClick={() => seek((video.current?.currentTime ?? 0) - 5, 'back')}
@@ -1157,7 +1187,7 @@ export function Watching({
                 <Button
                   variant="hero"
                   size="icon"
-                  className="rounded-full"
+                  className="size-8 rounded-full sm:size-9"
                   onClick={toggle}
                   title="Play / pause"
                   aria-label={playing ? 'Pause' : 'Play'}
@@ -1167,7 +1197,7 @@ export function Watching({
                 <Button
                   variant="quiet"
                   size="icon"
-                  className="relative"
+                  className="relative size-8 sm:size-9"
                   title="Forward 5 seconds"
                   aria-label="Forward 5 seconds"
                   onClick={() => seek((video.current?.currentTime ?? 0) + 5, 'forward')}
@@ -1177,16 +1207,21 @@ export function Watching({
                 </Button>
               </div>
             ) : (
-              <span className="flex items-center gap-2 text-xs text-muted-foreground" title="Guests follow the host">
-                <RefreshCw className="size-4" /> Following {hostName || 'the host'}
+              <span
+                className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+                title={`Guests follow ${hostName || 'the host'}`}
+                aria-label={`Following ${hostName || 'the host'}`}
+              >
+                <RefreshCw className="size-4 shrink-0" />
+                <span className="hidden sm:inline">Following {hostName || 'the host'}</span>
               </span>
             )}
-            <span className="hidden font-mono text-xs text-muted-foreground sm:inline">
+            <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">
               {formatTime(time)} / {formatTime(dur)}
             </span>
-            <span className="font-mono text-xs text-muted-foreground sm:hidden">{formatTime(time)}</span>
+            <span className="shrink-0 font-mono text-xs text-muted-foreground sm:hidden">{formatTime(time)}</span>
             <div
-              className={`group relative h-6 flex-1 ${isHost ? 'cursor-pointer' : ''}`}
+              className={`group relative h-6 min-w-0 flex-1 ${isHost ? 'cursor-pointer' : ''}`}
               onClick={(event) => {
                 if (!isHost) return
                 const rect = event.currentTarget.getBoundingClientRect()
@@ -1208,7 +1243,7 @@ export function Watching({
             </div>
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="quiet" size="icon" aria-label="Volume">
+                <Button variant="quiet" size="icon" className="size-8 shrink-0 sm:size-9" aria-label="Volume">
                   <Volume2 />
                 </Button>
               </PopoverTrigger>
@@ -1238,6 +1273,7 @@ export function Watching({
                 <Button
                   variant={talking ? 'hero' : 'quiet'}
                   size="icon"
+                  className="size-8 shrink-0 sm:size-9"
                   aria-label={talking ? 'Turn the microphone off' : 'Turn the microphone on'}
                   aria-pressed={talking}
                   title={
@@ -1257,7 +1293,7 @@ export function Watching({
                   aria-label={cameraLive ? 'Turn the camera off' : 'Turn the camera on'}
                   aria-pressed={cameraLive}
                   title={cameraReason ?? (cameraStatus?.state === 'blocked' ? (cameraStatus.error ?? 'Camera blocked') : 'Camera')}
-                  className={cameraReason && !cameraLive ? 'opacity-50' : undefined}
+                  className={`size-8 shrink-0 sm:size-9 ${cameraReason && !cameraLive ? 'opacity-50' : ''}`}
                   onClick={toggleCamera}
                 >
                   {cameraLive ? <Video /> : <VideoOff />}
@@ -1267,6 +1303,7 @@ export function Watching({
             <Button
               variant="quiet"
               size="icon"
+              className="size-8 shrink-0 sm:size-9"
               aria-label={showVideoInfo ? 'Hide video details' : 'Show video details'}
               aria-pressed={showVideoInfo}
               title="Video details"
@@ -1274,7 +1311,7 @@ export function Watching({
             >
               <Info />
             </Button>
-            <Button variant="quiet" size="icon" aria-label="Fullscreen" onClick={goFullscreen}>
+            <Button variant="quiet" size="icon" className="size-8 shrink-0 sm:size-9" aria-label="Fullscreen" onClick={goFullscreen}>
               <Maximize />
             </Button>
           </div>

@@ -4466,3 +4466,40 @@ the diagnostic.
 **Not proved:** the panel has not been opened on an iPhone, and the iPhone
 picture/microphone fixes still need the owner's phone result. If the picture is
 still missing, open **Video details** on the phone and read the lines shown.
+
+### 28.78 Chrome on iPhone, the hidden phone button, and a phone-fit control bar (2026-12-15)
+
+**The phone is Chrome on iPhone.** The owner's iPhone uses Chrome (CriOS).
+No iPhone picture was seen, and the movie sound was chopped as soon as the
+microphone permission was granted; it stayed chopped after the microphone was
+turned off. Chrome on iPhone does not expose `navigator.audioSession`; WebKit
+on iOS does not reset the call-mode audio session without that control. The
+§28.76 reset therefore cannot run in Chrome, and a web page cannot restore the
+movie's clean audio there. The code now detects the non-Safari iOS browser when
+the microphone closes and says so once in a toast; Safari is the browser with
+the audio-session reset.
+
+**Why the Video details button was not visible.** On a 390-px phone the control
+bar held a "Following PC" label, the time, a progress bar, Volume, microphone,
+camera, Info and Fullscreen at desktop gaps and 36 px buttons. The row needed
+more than 390 px; in the closed-chat layout the Info and Fullscreen buttons were
+pushed off the right edge. The bar now uses a 1.5 gap and 32 px buttons below
+`sm`, hides the Following text (the icon keeps its label), and keeps the time
+from shrinking. Measured on the preview at 390×844 with the chat closed: all
+buttons fit, Fullscreen ends at x=378, and **Show video details** is visible at
+x=308–340. The host's bar also fits at 390 px.
+
+**Video details opens itself when the picture fails.** While a guest plays, the
+player now reads the video element twice a second. It opens the details panel
+on its own when the media element reports an error, or when the movie has
+played past 4 s with no video width or zero decoded frames. This is a §28.77
+diagnostic change only; the blank screen's cause is not yet known.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web`
+exit 0 (`index-CIuFLJcP.js`, `viewer-Bl-cQtiX.js`); preview republished; local
+390×844 preview room (`7X9K43`) played with `readyState 4`, 1920×1040, both
+control bars inside the viewport.
+
+**Not proved:** the phone picture, whether the details panel shows there, and
+Safari's audio after the microphone closes have not been observed.
