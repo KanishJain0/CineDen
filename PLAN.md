@@ -4543,3 +4543,30 @@ room `Y748X6` opened with the 720p file and the auto-start click armed.
 
 **Not proved:** no iPhone screenshot has been taken with the `Range lines:`
 build, and no file other than the 1920×1040 MP4 has been tried on the iPhone.
+
+### 28.80 The Android screenshot: movie playing, iPhone camera tile stuck (2026-12-15)
+
+The owner sent a screenshot from the **Android** phone in room `C86QH3`. The
+movie is visible there at 3:11 with the controls below it. The only
+`Connecting…` on the screen is the **iPhone's camera tile** in Couch chat, not
+the movie. That tile renders only when the room says the iPhone's camera is on
+and Android holds a stream for it, so the camera track reached Android but no
+frame ever drew.
+
+**A guest-to-guest camera glare.** Every camera tab offers to every seat that
+announces itself with `join` tagged `cam`. When both guests have cameras on,
+each guest both offers to and answers the other; `acceptOffer` closes the
+connection its own offer was using, so the answer being sent can never match
+the connection that is waiting for it. The host is not in this glare because
+hosts never send `join`, so the iPhone camera can show on the PC while the
+Android tile stays at `Connecting…`. Guests now offer only to a seat whose id
+sorts above their own (the lower id offers, the higher id answers). The host
+still offers to every guest. The movie path is untouched.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web`
+exit 0 (`index-DOufcp9y.js`); preview republished.
+
+**Not proved:** the glare fix has not been run on two phones. The iPhone movie
+blank picture is still unexplained; the next iPhone screenshot must show the
+`Range lines:` from the §28.79 build.
