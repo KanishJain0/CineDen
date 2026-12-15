@@ -45,6 +45,8 @@ export type ViewerStatus = {
   /** §28.77: how many ranges the worker asked for, and the last few failures. */
   rangesRequested: number
   rangeErrors: string[]
+  /** §28.79: the last few raw range headers and the byte span sent for each. */
+  rangesSeen: string[]
 }
 
 type ActiveRange = {
@@ -187,6 +189,7 @@ export function createViewer(
     rangeFault: false,
     rangesRequested: 0,
     rangeErrors: [],
+    rangesSeen: [],
   }
   /** §28.77: the same movie state the details panel shows, also readable from the phone's console. */
   function exposeMovie() {
@@ -207,6 +210,7 @@ export function createViewer(
       rangesDone: status.ranges,
       rangeFault: status.rangeFault,
       rangeErrors: [...status.rangeErrors],
+      rangesSeen: [...status.rangesSeen],
       lastError: status.lastError,
     }
   }
@@ -378,6 +382,10 @@ export function createViewer(
       // normal window from the host's playhead.
       const window = recoverTo !== null ? RECOVERY_HEAD_WINDOW : MEDIA_WINDOW
       const { start, end } = parseRangeHeader(header, status.size, window)
+      status.rangesSeen = [
+        ...status.rangesSeen.slice(-4),
+        `${header ?? '(none)'} → ${start}-${end}`,
+      ]
       range.next = start
       range.end = end
       port.postMessage({ t: 'start', start, end, size: status.size, mime: status.mime })

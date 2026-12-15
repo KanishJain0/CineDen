@@ -4476,8 +4476,9 @@ turned off. Chrome on iPhone does not expose `navigator.audioSession`; WebKit
 on iOS does not reset the call-mode audio session without that control. The
 §28.76 reset therefore cannot run in Chrome, and a web page cannot restore the
 movie's clean audio there. The code now detects the non-Safari iOS browser when
-the microphone closes and says so once in a toast; Safari is the browser with
-the audio-session reset.
+the microphone closes and says so once in a toast. That toast first said to use
+Safari, which was wrong because §20.4 blocks Safari; §28.79 replaces it with
+"Reopen Chrome to reset the sound."
 
 **Why the Video details button was not visible.** On a 390-px phone the control
 bar held a "Following PC" label, the time, a progress bar, Volume, microphone,
@@ -4503,3 +4504,42 @@ control bars inside the viewport.
 
 **Not proved:** the phone picture, whether the details panel shows there, and
 Safari's audio after the microphone closes have not been observed.
+
+### 28.79 The iPhone screenshots: audio plays, picture is 0×0 (2026-12-15)
+
+**Evidence from five iPhone Chrome screenshots (room `C86QH3`).** The phone
+showed the bottom `untested` notice. The diagnostic panel read `Video 0×0 · box
+440×194 · static`, `playing · ready 4 · net 2 · t 349.5s` (then 353.7, 357.2,
+362.3, 365.2), `Frames: n/a · error: none`, and `Ranges: 10 asked / 5 done`
+(then 11/6). No range error was shown. Before the microphone was opened, the
+movie audio was perfect. The iOS permission dialog appeared after tapping the
+phone's microphone; after Allow the audio became chopped and stayed chopped
+after the microphone was turned off. The phone is Chrome (CriOS), which lacks
+`navigator.audioSession`; the page cannot reset WebKit's `play-and-record`
+audio session there. The earlier toast told the owner to use Safari, but §20.4
+blocks Safari. The toast now says "Reopen Chrome to reset the sound."
+
+**The picture fault is in the media load, not the layout.** The video element
+reports playing at `ready 4` with no error, yet `videoWidth`/`videoHeight` are
+0×0, so the box stays empty. The file plays directly in Playwright WebKit at
+1920×1040 (`ready 4`), and ffprobe shows H.264 High@4.0 1920×1040 yuv420p with
+AAC-LC stereo and a valid faststart layout. Safari is blocked on iOS, and the
+Playwright WebKit build on Windows has no `RTCPeerConnection`, so the full app
+could not be run there.
+
+**Diagnostic added.** `ViewerStatus.rangesSeen` keeps the last five raw `Range`
+header values from the service worker and the byte span sent for each (for
+example `bytes=0- → 0-8388607`). The panel shows the last two as `Range lines:`.
+The range behaviour itself is unchanged. A second room (`Y748X6`) was opened
+with the standard 1280×720 H.264 High@3.1 file
+`Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4` (1.1 GB, 1.0 Mbps) so the owner
+can test whether a lower-level, smaller-resolution file shows a picture on
+iPhone Chrome.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web`
+exit 0 (`index-CI7ApzNe.js`, `viewer-MZ5GdEtW.js`); preview republished; host
+room `Y748X6` opened with the 720p file and the auto-start click armed.
+
+**Not proved:** no iPhone screenshot has been taken with the `Range lines:`
+build, and no file other than the 1920×1040 MP4 has been tried on the iPhone.
