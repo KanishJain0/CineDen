@@ -210,8 +210,6 @@ export function createViewer(
   const active = new Map<number, ActiveRange>()
   /** §28.45: the element stopped reading and is between a failure and a source. */
   let recovering = false
-  /** §28.75: recovery was exhausted, so the element no longer reports dry or retries. */
-  let gaveUp = false
   let recoveries = 0
   let recoveryTimer: number | null = null
   /**
@@ -302,7 +300,6 @@ export function createViewer(
       status.state = 'the service worker is not controlling this page yet'
       return
     }
-    trace(`viewer: source attached at ${Date.now()}`)
     video.src = mediaUrl(`spike-${Date.now()}`)
     status.state = 'reading the movie'
     const pending = held
@@ -398,11 +395,8 @@ export function createViewer(
     healthySince = 0
     healthyRunMs = 0
     if (!navigator.serviceWorker.controller || recoveries >= MAX_RECOVERIES) {
-      // §28.75: a media element with a dead source keeps reporting readyState 0,
-      // so `reportBuffer` used to tell the host this viewer was still dry for
-      // ever. The host then said "waiting for <name>" after the guest had given
-      // up. Drop the dead source and stop claiming to wait for it.
-      gaveUp = true
+      // §28.75: drop the dead source; `reportBuffer` then sees no source and
+      // tells the host this viewer is no longer waiting for bytes.
       video.pause()
       video.removeAttribute('src')
       video.load()
@@ -739,7 +733,7 @@ export function createViewer(
     if (!ctrl || ctrl.readyState !== 'open') return
     const ahead = bufferedAhead()
     status.ahead = ahead
-    const dry = !gaveUp && !video.ended && Boolean(video.src) && video.readyState < 3
+    const dry = !video.ended && Boolean(video.src) && video.readyState < 3
     sendCtrl({ t: 'buffer', buffering: dry, ahead: Number(ahead.toFixed(2)) })
   }
 
@@ -799,7 +793,6 @@ export function createViewer(
           return
         }
         if (message.t === 'stat') {
-          trace(`viewer: stat go=${message.go === true} at ${Date.now()}`)
           status.size = message.size
           status.mime = message.mime
           status.fileReady = message.go === true

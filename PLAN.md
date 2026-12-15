@@ -4370,3 +4370,55 @@ the viewer attached in the same millisecond as release and playing in sync.
 **Not proved here:** no phone pass. The probe queue was measured on loopback and in a
 local production build, where it delayed the release by 2.4 s before the fix. The
 phones still have to confirm that the long wait and the false format error are gone.
+
+### 28.76 The iPhone's black movie and the microphone that kept iOS in call mode (2026-12-15)
+
+After §28.75 the iPhone could play the movie's **audio** but showed **no picture**,
+and after the microphone permission prompt the movie audio became chopped. The
+probe queue fix itself was sound; a fresh pass simplified it before the new
+phone fixes went in.
+
+**Review of §28.75.** `belowWater` was four nested callbacks for what is now one
+promise per over-full channel; the measuring loop's comment had drifted onto the
+helper; and `gaveUp` was redundant because giving up already removes the
+element's `src`, which is what stops `reportBuffer` reporting the viewer dry.
+The probe/release timestamp traces and `viewer: source attached` were diagnostic
+only and are removed. The behaviour is unchanged: the probe still drains to
+`BULK_LOW_WATER` before `stat { go: true }` is sent.
+
+**Why the iPhone picture was missing.** The movie `<video>` itself was
+`position: absolute; inset: 0` inside the stage. iOS WebKit has a longstanding
+media-layer fault where an absolutely positioned inline `<video>` paints black
+while its audio track keeps playing; the documented workaround is to position a
+wrapper and let the `<video>` itself stay in normal flow. The stage's
+`absolute inset-0` wrapper now takes the positioning and the video is
+`block size-full bg-background object-contain`. This also matches §28.72's
+"playsinline" requirement; the codec was never the fault (`avengers-1080p-h264-8min.mp4`
+is H.264 High@4.0, 4 reference frames, yuv420p, faststart, AAC-LC — all valid
+for an iPhone).
+
+**Why the microphone chopped the movie.** The voice engine closed the
+microphone by setting `track.enabled = false` and keeping the track live. On
+iOS that leaves the page's audio session in `play-and-record` call mode, so all
+output stays call-quality (lower sample rate, mono) for the rest of the session;
+on iOS 26.2–27.1 with `echoCancellation: true` (WebKit bugs 326286 and 311451)
+it also crackles while the track is live. Closing now **stops the track**, and
+the Audio Session API is handled explicitly: `play-and-record` before and just
+after `getUserMedia`, and `playback` then `auto` after release (WebKit bug
+282939's reset), including for a discarded in-flight open and a refusal.
+`hold(false)` now leaves the microphone `off`, not holding a muted track. The
+now-unreachable `ready` voice state is removed with it.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web`
+exit 0 (`index-u1oTc6cZ.js`, `viewer-Beh25Q0Y.js`). A local production two-tab
+room played `avengers-1080p-h264-8min.mp4`: the viewer's video element was
+`position: static` inside the absolutely positioned wrapper, `readyState 4`,
+1920×1040, playing at 11.2 s while the host was at 12.2 s, pre-flight `smooth`.
+
+**Not proved here:** no real iPhone in this workspace. The wrapper change and
+the audio-session/release change still need the owner's phone to confirm the
+picture and the restored sound after closing the microphone. While the
+microphone is deliberately left **on**, iOS still puts the output in call mode
+(and iOS 27.0–27.1 can crackle with echo cancellation on; WebKit reports it
+fixed in 27.2), so closing the microphone is the way back to full movie audio.

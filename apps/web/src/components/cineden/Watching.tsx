@@ -845,39 +845,43 @@ export function Watching({
                 phone in portrait has very little height for a 16:9 film once the
                 header, the chat and the controls have taken theirs; anything
                 short of the whole stage made the movie a stamp in the middle. */}
-            <video
-              ref={video}
-              playsInline
-              className="absolute inset-0 size-full bg-background object-contain"
-              onPlay={() => {
-                setPlaying(true)
-                // A source that reads again is not the failure any more, so
-                // the panel leaves when the element recovers (§28.45).
-                setError(null)
-              }}
-              onPause={() => setPlaying(false)}
-              onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-              onLoadedMetadata={(event) => {
-                // §28.53: a recovered source has its metadata back, so the media
-                // error under it is over even when the host is paused and no
-                // `play` event ever arrives to clear it. The host has no
-                // recovery, so its panel keeps saying what went wrong.
-                if (!isHost) setError(null)
-                setDur(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)
-              }}
-              onWaiting={() => setBuffering(true)}
-              onPlaying={() => setBuffering(false)}
-              onCanPlay={() => setBuffering(false)}
-              onEnded={() => {
-                if (!isHost) return
-                setPlaying(false)
-                onMovieEnded()
-              }}
-              onError={(event) => {
-                trace(`media error ${event.currentTarget.error?.code} ${event.currentTarget.error?.message ?? ''}`)
-                setError(mediaErrorText(event.currentTarget.error, viewerStatus?.mime ?? '', viewerStatus?.rangeFault === true))
-              }}
-            />
+            {/* §28.76: iOS renders an absolutely positioned <video> as a black
+                frame while its audio plays. The wrapper is positioned instead. */}
+            <div className="absolute inset-0">
+              <video
+                ref={video}
+                playsInline
+                className="block size-full bg-background object-contain"
+                onPlay={() => {
+                  setPlaying(true)
+                  // A source that reads again is not the failure any more, so
+                  // the panel leaves when the element recovers (§28.45).
+                  setError(null)
+                }}
+                onPause={() => setPlaying(false)}
+                onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+                onLoadedMetadata={(event) => {
+                  // §28.53: a recovered source has its metadata back, so the media
+                  // error under it is over even when the host is paused and no
+                  // `play` event ever arrives to clear it. The host has no
+                  // recovery, so its panel keeps saying what went wrong.
+                  if (!isHost) setError(null)
+                  setDur(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)
+                }}
+                onWaiting={() => setBuffering(true)}
+                onPlaying={() => setBuffering(false)}
+                onCanPlay={() => setBuffering(false)}
+                onEnded={() => {
+                  if (!isHost) return
+                  setPlaying(false)
+                  onMovieEnded()
+                }}
+                onError={(event) => {
+                  trace(`media error ${event.currentTarget.error?.code} ${event.currentTarget.error?.message ?? ''}`)
+                  setError(mediaErrorText(event.currentTarget.error, viewerStatus?.mime ?? '', viewerStatus?.rangeFault === true))
+                }}
+              />
+            </div>
 
             {/* §28.49: reactions climb over the movie for everyone in the room. */}
             <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">

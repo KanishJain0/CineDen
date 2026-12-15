@@ -14,10 +14,10 @@ import { peerConfiguration } from './ice'
 import { HOST_ID, openSignal, seatId, type PeerId } from './signal'
 import { trace } from '@/lib/trace'
 
-export type VoiceState = 'off' | 'ready' | 'talking' | 'blocked'
+export type VoiceState = 'off' | 'talking' | 'blocked'
 
 export type VoiceStatus = {
-  /** `off` until a mic is open, `ready` when one is waiting, `talking` while held. */
+  /** `off` while no track is held, `talking` while it is open, `blocked` when refused. */
   state: VoiceState
   /** Remote tabs whose voice connection is up. */
   connected: number
@@ -55,6 +55,31 @@ const MIC_CONSTRAINTS: MediaTrackConstraints = {
   noiseSuppression: true,
   autoGainControl: true,
   channelCount: 1,
+}
+
+/**
+ * §28.76: on iOS the microphone moves the page's audio session into call mode.
+ * While any capture track is live, movie audio drops to call quality, and on
+ * iOS 26.2–27.1 it crackles with echo cancellation on; WebKit keeps that session
+ * after the track is stopped unless it is reset. A closed mic must therefore be
+ * released, and the session reset through `playback` then `auto`.
+ */
+type AudioSessionLike = { type?: string }
+function audioSession(): AudioSessionLike | null {
+  return (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession ?? null
+}
+function setAudioSession(type: string) {
+  const session = audioSession()
+  if (!session) return
+  try {
+    session.type = type
+  } catch {
+    // WebKit versions without this type keep their own default.
+  }
+}
+function resetAudioSession() {
+  setAudioSession('playback')
+  setAudioSession('auto')
 }
 
 /** §14.1: 24–32 kbps mono. Opus at 32 kbps is transparent for speech. */
@@ -355,11 +380,13 @@ export function createVoice(
     })()
   }, room)
 
-  /** Drop the held track. An open still in flight is no longer wanted. */
+  /** Drop the held track and return iOS to playback audio. An in-flight open is no longer wanted. */
   function releaseMic() {
     generation += 1
-    mic?.stop()
+    if (!mic) return
+    mic.stop()
     mic = null
+    resetAudioSession()
   }
 
   /**
@@ -374,15 +401,30 @@ export function createVoice(
   async function openMic(): Promise<MediaStreamTrack | null> {
     const mine = ++generation
     trace('voice: asking for the microphone')
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { ...MIC_CONSTRAINTS, ...(input ? { deviceId: { exact: input } } : {}) },
-    })
+    // Ask iOS for the shared playback-and-record session before capture, so
+    // the movie keeps its level while the mic opens.
+    setAudioSession('play-and-record')
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { ...MIC_CONSTRAINTS, ...(input ? { deviceId: { exact: input } } : {}) },
+      })
+    } catch (error) {
+      resetAudioSession()
+      throw error
+    }
     const track = stream.getAudioTracks()[0]
-    if (!track) throw new Error('the microphone gave no audio track')
+    if (!track) {
+      resetAudioSession()
+      throw new Error('the microphone gave no audio track')
+    }
     if (stopped || mine !== generation) {
       track.stop()
+      resetAudioSession()
       return null
     }
+    // Setting it after capture too settles the route (WebKit bug 282939).
+    setAudioSession('play-and-record')
     track.enabled = false
     mic = track
     trace('voice: microphone open')
@@ -394,27 +436,33 @@ export function createVoice(
     if (stopped) return
     holding = on
     if (!on) {
-      if (mic) mic.enabled = false
-      status.state = mic ? 'ready' : 'off'
+      // §28.76: stop the track, not just mute it; a muted live mic still holds
+      // iOS in call mode and degrades the movie's sound.
+      releaseMic()
+      status.state = 'off'
       status.error = null
       publish()
       return
     }
     try {
-      // A track opened earlier and muted by a close is reused as it stands.
-      const track = mic && mic.readyState === 'live' ? mic : await openMic()
-      // A newer open won; that one sets the state it is in.
+      const track = await openMic()
+      // A newer open or a close won; that one sets the state it is in.
       if (!track) return
-      // The key may have been released while the prompt was up.
-      track.enabled = holding
-      status.state = holding ? 'talking' : 'ready'
+      if (!holding) {
+        releaseMic()
+        status.state = 'off'
+        publish()
+        return
+      }
+      track.enabled = true
+      status.state = 'talking'
       status.error = null
     } catch (error) {
       trace(`voice: microphone refused: ${describe(error)}`)
       status.state = 'blocked'
       status.error = MIC_BLOCKED
       holding = false
-      if (mic) mic.enabled = false
+      releaseMic()
     }
     publish()
   }
@@ -432,7 +480,6 @@ export function createVoice(
     const wanted = holding
     releaseMic()
     if (!wanted) {
-      // No track is held any more, so `ready` would claim one is waiting.
       status.state = 'off'
       status.error = null
       publish()
@@ -440,11 +487,17 @@ export function createVoice(
     }
     try {
       const track = await openMic()
-      // A newer pick won, and it sets the state it is in.
+      // A newer pick or a close won, and it sets the state it is in.
       if (!track) return
       // The switch may have been closed while the new device was opening.
-      track.enabled = holding
-      status.state = holding ? 'talking' : 'ready'
+      if (!holding) {
+        releaseMic()
+        status.state = 'off'
+        publish()
+        return
+      }
+      track.enabled = true
+      status.state = 'talking'
       status.error = null
       trace('voice: microphone switched')
     } catch (error) {
@@ -452,6 +505,7 @@ export function createVoice(
       status.state = 'blocked'
       status.error = MIC_BLOCKED
       holding = false
+      releaseMic()
     }
     publish()
   }
