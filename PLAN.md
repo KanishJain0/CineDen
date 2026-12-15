@@ -4432,10 +4432,13 @@ fixed in 27.2), so closing the microphone is the way back to full movie audio.
 1920×1040, not paused, and playing at 10.9 s while the host was at 11.6 s.
 The wrapper change and the probe simplification hold on the deployed preview.
 
-**iPhone pass not possible from this workspace.** No physical iPhone is
-connected here, and no phone joined the preview room during the test. The
-picture and the microphone-release behaviour on iOS are therefore still
-unverified by observation.
+**iPhone observation during the test.** An external seat named `Iphone`
+joined the preview room while the PC test ran. Its movie connection stayed
+active: the host reported `Playing avengers-1080p-h264-8min.mp4 in sync with
+Iphone`, and the phone's seat showed its microphone off. This workspace cannot
+see the phone's screen or hear its speaker, so the picture and the
+microphone-release audio on iOS are still unverified by observation. No iPhone
+result is claimed from that host-side view alone.
 
 **The phone-readable diagnostic (§28.77).** The player now has a **Video
 details** button (an `i` icon beside Fullscreen). It opens a compact panel over
