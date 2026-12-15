@@ -19,6 +19,7 @@ import {
   SmilePlus,
   Pencil,
   X,
+  Info,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -211,6 +212,20 @@ export function Watching({
   const [check, setCheck] = useState<'idle' | 'running' | 'slow' | 'refused' | 'done'>('idle')
   const [preflight, setPreflight] = useState<Preflight | null>(null)
   const checked = useRef(false)
+  /** §28.77: a phone can read the video element and range state on screen. */
+  const [showVideoInfo, setShowVideoInfo] = useState(false)
+  const [videoInfo, setVideoInfo] = useState<{
+    width: number
+    height: number
+    readyState: number
+    networkState: number
+    paused: boolean
+    currentTime: number
+    frames: number | null
+    error: string | null
+    size: string
+    position: string
+  } | null>(null)
 
   /**
    * §28.49: a reaction is drawn once, when it arrives, and climbs for three
@@ -322,6 +337,33 @@ export function Watching({
       engine.current = null
     }
   }, [isHost, code, me])
+
+  useEffect(() => {
+    if (!showVideoInfo) return
+    const read = () => {
+      const element = video.current as (HTMLVideoElement & { webkitDecodedFrameCount?: number }) | null
+      if (!element) {
+        setVideoInfo(null)
+        return
+      }
+      const rect = element.getBoundingClientRect()
+      setVideoInfo({
+        width: element.videoWidth,
+        height: element.videoHeight,
+        readyState: element.readyState,
+        networkState: element.networkState,
+        paused: element.paused,
+        currentTime: Number(element.currentTime.toFixed(1)),
+        frames: element.webkitDecodedFrameCount ?? null,
+        error: element.error ? `${element.error.code}: ${element.error.message}` : null,
+        size: `${Math.round(rect.width)}×${Math.round(rect.height)}`,
+        position: getComputedStyle(element).position,
+      })
+    }
+    read()
+    const timer = window.setInterval(read, 500)
+    return () => window.clearInterval(timer)
+  }, [showVideoInfo])
 
   useEffect(() => {
     const element = video.current
@@ -883,6 +925,38 @@ export function Watching({
               />
             </div>
 
+            {showVideoInfo && (
+              <div
+                role="status"
+                className="absolute left-2 top-2 z-20 max-w-[calc(100%-1rem)] rounded-md border bg-card/95 p-2 font-mono text-[10px] leading-snug text-foreground shadow-sm"
+              >
+                {videoInfo ? (
+                  <>
+                    <p>
+                      Video {videoInfo.width}×{videoInfo.height} · box {videoInfo.size} · {videoInfo.position}
+                    </p>
+                    <p>
+                      {videoInfo.paused ? 'paused' : 'playing'} · ready {videoInfo.readyState} · net {videoInfo.networkState} · t{' '}
+                      {videoInfo.currentTime}s
+                    </p>
+                    <p>Frames: {videoInfo.frames ?? 'n/a'} · error: {videoInfo.error ?? 'none'}</p>
+                  </>
+                ) : (
+                  <p>No video element.</p>
+                )}
+                {!isHost && viewerStatus && (
+                  <p className="break-all">
+                    Ranges: {viewerStatus.rangesRequested} asked / {viewerStatus.ranges} done
+                    {viewerStatus.rangeFault ? ' · FAULT' : ''}
+                  </p>
+                )}
+                {!isHost && viewerStatus?.lastError && <p className="break-all">Last: {viewerStatus.lastError}</p>}
+                {!isHost && viewerStatus && viewerStatus.rangeErrors.length > 0 && (
+                  <p className="break-all">Range errors: {viewerStatus.rangeErrors.slice(-2).join(' | ')}</p>
+                )}
+              </div>
+            )}
+
             {/* §28.49: reactions climb over the movie for everyone in the room. */}
             <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
               {floats.map((float) => (
@@ -1190,6 +1264,16 @@ export function Watching({
                 </Button>
               </>
             )}
+            <Button
+              variant="quiet"
+              size="icon"
+              aria-label={showVideoInfo ? 'Hide video details' : 'Show video details'}
+              aria-pressed={showVideoInfo}
+              title="Video details"
+              onClick={() => setShowVideoInfo((open) => !open)}
+            >
+              <Info />
+            </Button>
             <Button variant="quiet" size="icon" aria-label="Fullscreen" onClick={goFullscreen}>
               <Maximize />
             </Button>
