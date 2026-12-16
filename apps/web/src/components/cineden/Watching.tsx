@@ -232,9 +232,16 @@ export function Watching({
     position: string
   } | null>(null)
 
-  // §28.81: the host's timeline sprite sheet, sampled from the same loopback
-  // file the movie is played from. It builds in the background after metadata.
-  const sprite = useSpriteSheet(isHost && hostStatus?.ready ? (video.current?.src ?? null) : null, dur, isHost)
+  // §28.81/§28.82: the host's timeline sprite sheet, sampled from the same
+  // loopback file the movie is played from. Nothing is read from the file for
+  // it until the host first hovers or drags the timeline, so a session that
+  // never touches the bar spends nothing on previews.
+  const [spriteOn, setSpriteOn] = useState(false)
+  const sprite = useSpriteSheet(
+    isHost && spriteOn && hostStatus?.ready ? (video.current?.src ?? null) : null,
+    dur,
+    isHost && spriteOn,
+  )
 
   /**
    * §28.49: a reaction is drawn once, when it arrives, and climbs for three
@@ -1249,6 +1256,7 @@ export function Watching({
               onSeek={(target) => seek(target)}
               sheet={isHost ? sprite.sheet : null}
               version={sprite.version}
+              onInteract={() => setSpriteOn(true)}
             />
             <Popover>
               <PopoverTrigger asChild>

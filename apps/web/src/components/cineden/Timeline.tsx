@@ -21,6 +21,8 @@ type Props = {
   /** The host's sprite sheet, and a counter that rises as its tiles arrive. */
   sheet: SpriteSheet | null
   version: number
+  /** §28.82: the first hover or drag, which is what starts building the sheet. */
+  onInteract?: () => void
 }
 
 /**
@@ -32,9 +34,15 @@ type Props = {
  * and, once the sprite sheet has that frame, the picture at that spot. The
  * sheet is built on the host only (see `lib/sprite.ts`).
  */
-export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sheet, version }: Props) {
+export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sheet, version, onInteract }: Props) {
   const bar = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
+  const asked = useRef(false)
+  const interact = () => {
+    if (asked.current) return
+    asked.current = true
+    onInteract?.()
+  }
   /** Fraction under the pointer: hover for a mouse, or the drag position. */
   const [at, setAt] = useState<number | null>(null)
   const [bubbleLeft, setBubbleLeft] = useState(0)
@@ -63,6 +71,7 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
   const down = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!usable) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    interact()
     event.preventDefault()
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -75,7 +84,10 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
   const move = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!usable) return
     // A touch has no hover: only a held finger shows the preview.
-    if (dragging.current || event.pointerType !== 'touch') track(event.clientX)
+    if (dragging.current || event.pointerType !== 'touch') {
+      interact()
+      track(event.clientX)
+    }
   }
   const up = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging.current || !usable) return

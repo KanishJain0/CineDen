@@ -4666,3 +4666,51 @@ preview republished (operation `58c34e0d-5867-48cf-be70-db1b73e35c41`,
 opens; the two-phone camera test; the desync and the fullscreen fix on real
 phones; and the sprite preview on a long movie (the 8-minute file was the one
 measured).
+
+### 28.82 Lazy sprite start, and the PC retest of the deployed preview (2026-12-16)
+
+**The sprite sheet now waits for the host.** §28.81 built the sheet in the
+background as soon as the movie was ready, even if nobody touched the bar. Now
+`Watching.tsx` holds `spriteOn`, false until the host's first usable
+`pointerdown` or hover `pointermove` on the timeline calls `onInteract`
+(`Timeline.tsx`, once per mount); `useSpriteSheet` gets no source and stays off
+until then. So a session that never touches the bar opens no second video and
+reads no extra bytes for previews. On the deployed preview, a host that only
+played had video count 1 and no sheet canvas; after the first hover the count
+was 2 and the preview showed a real frame in 3.4 s.
+
+**Deployed-preview retest (PC, Chrome 159, two real windows, room `2PN6QE`).**
+The viewer's `performance.now()` was shifted by +4000 ms. Passes: host and
+viewer connected and playing; initial sync 0.04 s apart; lazy sprite before
+hover; hover preview with frame and time; drag to 70% put the host at 336.0 s
+(expected 336.0 s) with the chat line and the viewer following; viewer reload
+returned to `/room/2PN6QE` and playing, worst gap 0.01 s over samples; real
+fullscreen opened from the Fullscreen button by a real user gesture, on a DIV
+1536×864 that contains the slider. In fullscreen the bar hides after about 3 s
+of stillness (`opacity-0`, `pointer-events-none`, movie still playing), and
+comes back with the mouse moved, a key press, a real click in the movie area
+(without pausing), or a touch tap; leaving fullscreen restores the page bar.
+
+**Why the earlier run looked like a fullscreen failure.** The first deployed
+test reported the bar still visible after idle in fullscreen. It was the test
+harness, not the page: the host window was not focused, so the fullscreen
+request was refused while the script checked the bar; the plain `.click()` run
+failed the same way. With `Page.bringToFront` before the gesture, fullscreen
+opened and idle hid the bar. Two test-only facts were also needed: Chrome 159
+shows a Local Network Access prompt for a public preview page that fetches the
+loopback companion and leaves the fetch pending until answered, so the test
+Chrome ran with `--disable-features=LocalNetworkAccessChecks`; and a fullscreen
+request needs an active document. No page code changed for either.
+
+**Checked:** previous lazy-sprite edit typecheck and build passed
+(`index-DwbueL0x.js`, `viewer-Bh5A148V.js`, `index-Bk1Abu5m.css`); preview
+published as operation `85335f6b-1181-453f-af3c-c69b0fd0c971` (2026-12-16,
+10:06:56 UTC). Above retest is against that preview.
+
+**Not proved:** no phone was operated in this pass, so the phone reload,
+phone timeline drag and hover, phone fullscreen, iPhone native fullscreen and
+the "controls disappear and cannot return" report on a real phone are untested
+here. On PC the controls hide only on the 3 s idle and every tested input
+brought them back; the reported permanent loss was not reproduced. The iPhone
+blank picture and the call-quality sound after the microphone remain open
+(§28.79–§28.81).
