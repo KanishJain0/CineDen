@@ -4714,3 +4714,48 @@ here. On PC the controls hide only on the 3 s idle and every tested input
 brought them back; the reported permanent loss was not reproduced. The iPhone
 blank picture and the call-quality sound after the microphone remain open
 (§28.79–§28.81).
+
+### 28.83 The iPhone test: the small clip plays, the 720p file fails (2026-12-16)
+
+The host was the PC preview page with the companion serving one file at a
+time; the owner joined from the iPhone as "Iphone" and reported the screen.
+
+**WhatsApp clip (room `BYVEW5`): a picture.** File: 852,809 bytes, 4.16 s,
+480×848 H.264 High@3.0 (~1.51 Mb/s) + AAC-LC 44.1 kHz mono, `moov` before
+`mdat`. The lobby showed "Iphone settled in", the host started the movie, the
+4-second clip played through, and the owner saw the video playing. iPhone
+diagnostic from the screenshot: `Video 480×848 · box 440×194 · static`,
+`paused · ready 4 · net 2 · t 1.6s`, `Frames: n/a · error: none`,
+`Ranges: 47 asked / 46 done`, `Range lines: bytes=442880-852808 →
+442880-852808`. So iPhone streaming and playback work for this file; a blank
+picture is not general iPhone failure.
+
+**720p file (room `DTKXZD`): "File format not supported".** File:
+`Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4`, 1,108,432,876 bytes, 2:24:46,
+1280×720 H.264 High@3.1 24 fps (~0.89 Mb/s), SAR 27:20, AAC-LC 44.1 kHz mono.
+Its top-level boxes are `ftyp`, `free`, `mdat` at 40 (1,101,340,525 bytes),
+then `moov` at 1,101,340,565 (7,092,311 bytes) at the **end** of the file, so
+it is not faststart. The PC host opened and played it (the video element
+reported 1728×720, the SAR-adjusted width, and 2:24:46) and said "in sync with
+Iphone". On the iPhone the owner first saw it waiting for the network, then
+the page error "This browser can't play this file's format. Try Chrome or
+Edge, or repackage it." The iPhone diagnostic: `Video 0×0 · box 440×194 ·
+static`, `playing · ready 0 · net 0 · t 0s`, `Frames: n/a · error: none`,
+`Ranges: 29 asked / 17 done`, `Last: [object MediaError]`, `Range lines:
+bytes=1108410368-1108432875 → 1108410368-1108432875 | bytes=0-1445 →
+0-1445`. The host chat logged "Iphone left. Iphone joined. Buffy paused at
+0:22".
+
+**What this separates.** This is a second, different iPhone failure: the
+Avengers 8-minute 1080p file loaded metadata and played audio with a 0×0 video
+(ready 4, §28.79); this 720p file never reached ready 4 and ended in a
+MediaError. Both failing files are large and long compared with the clip, but
+the 720p file also has its `moov` atom at the end of the file, while both the
+playing clip and the Avengers file have `moov` before `mdat` (faststart). So
+the 720p error may be about loading a non-faststart file over Range requests,
+not about the video codec: all three files are H.264 High, yuv420p with
+AAC-LC audio. Not yet tested: a faststart remux of the 720p file (or a short
+clip cut from it), which would show whether `moov` placement causes the
+MediaError; and a short faststart 1080p clip, which would show whether the
+Avengers blank picture follows resolution or duration/size. The owner's
+iPhone is the only phone tested; no page or player code changed here.
