@@ -30,8 +30,10 @@ import { Seat, Wordmark } from './Shell'
 import { LeaveButton } from './LeaveButton'
 import { CameraTile } from './CameraTile'
 import { SeatPanel, type SeatOther } from './SeatPanel'
+import { Timeline } from './Timeline'
 import { NO_DEVICES, type Devices } from './DevicePicker'
 import { formatSize, formatTime } from '@/lib/format'
+import { useSpriteSheet } from '@/lib/sprite'
 import { pairing } from '@/lib/pairing'
 import { createHost, type Host, type HostStatus } from '@/engine/host'
 import { createViewer, type Viewer, type ViewerStatus } from '@/engine/viewer'
@@ -229,6 +231,10 @@ export function Watching({
     size: string
     position: string
   } | null>(null)
+
+  // §28.81: the host's timeline sprite sheet, sampled from the same loopback
+  // file the movie is played from. It builds in the background after metadata.
+  const sprite = useSpriteSheet(isHost && hostStatus?.ready ? (video.current?.src ?? null) : null, dur, isHost)
 
   /**
    * §28.49: a reaction is drawn once, when it arrives, and climbs for three
@@ -563,9 +569,10 @@ export function Watching({
     if (voiceStatus?.state === 'blocked') setMicOpen(false)
   }, [voiceStatus?.state])
 
-  // §28.78: Chrome and other non-Safari browsers on iPhone do not expose the
-  // audio-session control, so WebKit keeps call quality after the mic closes.
-  // Say that plainly instead of claiming the movie sound was restored.
+  // §28.78: non-Safari browsers on iPhone run WebKit without the audio-session
+  // control, so the page cannot leave call quality after the microphone closes.
+  // §28.81: state only that. The old toast told people to reopen Chrome to
+  // reset the sound, which was never tested.
   useEffect(() => {
     if (voiceStatus?.state === 'talking') {
       usedMic.current = true
@@ -576,25 +583,32 @@ export function Watching({
     const thirdParty = /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent)
     if (!ios || !thirdParty) return
     toldIosAudio.current = true
-    toast('Chrome on iPhone keeps movie sound in call quality after the mic closes. Reopen Chrome to reset the sound.')
+    toast('On iPhone, the browser keeps movie sound in call quality after the microphone is used. This page cannot reset it.')
   }, [voiceStatus?.state])
 
   useEffect(() => {
-    if (!playing) return setIdle(false)
+    if (!playing) {
+      setIdle(false)
+      return
+    }
     let timer = window.setTimeout(() => setIdle(true), 3000)
-    const move = () => {
+    const wake = () => {
       setIdle(false)
       window.clearTimeout(timer)
       timer = window.setTimeout(() => setIdle(true), 3000)
     }
-    // §28.72: a touch is a press, not a drag. On a phone the controls only came
-    // back once the finger moved, which is not how a tap is expected to work.
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerdown', move)
+    // §28.72/§28.81: a touch, a key press and a fullscreen change are movement
+    // too, and the listeners sit on the document in the capture phase so an
+    // event that a fullscreen element or a child swallows still brings the
+    // controls back. Previously only moving the mouse or pressing a pointer on
+    // `window` did, so fullscreen controls could stay hidden.
+    const events = ['pointermove', 'pointerdown', 'touchstart', 'mousemove', 'keydown'] as const
+    for (const name of events) document.addEventListener(name, wake, { capture: true, passive: true })
+    document.addEventListener('fullscreenchange', wake)
     return () => {
       window.clearTimeout(timer)
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerdown', move)
+      for (const name of events) document.removeEventListener(name, wake, { capture: true })
+      document.removeEventListener('fullscreenchange', wake)
     }
   }, [playing])
 
@@ -696,8 +710,12 @@ export function Watching({
     }
     // §28.73: the page used to go fullscreen, and the header and the chat came
     // with it, so the film stayed a strip. Only the stage column goes now.
+    // §28.81: an iPhone opens the element's own player straight from the tap.
+    // Waiting for a `requestFullscreen` promise to reject can lose the gesture,
+    // and WebKit may then refuse to open the player at all.
     const target = screen.current
-    if (!target?.requestFullscreen) {
+    const applePhone = /iPhone|iPod/.test(navigator.userAgent)
+    if (!target?.requestFullscreen || document.fullscreenEnabled === false || (applePhone && element?.webkitEnterFullscreen)) {
       element?.webkitEnterFullscreen?.()
       return
     }
@@ -762,7 +780,6 @@ export function Watching({
     </form>
   )
 
-  const pct = dur ? (time / dur) * 100 : 0
   const hostPct =
     !isHost && dur && viewerStatus && viewerStatus.hostPosition > 0
       ? Math.min(100, (viewerStatus.hostPosition / dur) * 100)
@@ -1223,27 +1240,16 @@ export function Watching({
               {formatTime(time)} / {formatTime(dur)}
             </span>
             <span className="shrink-0 font-mono text-xs text-muted-foreground sm:hidden">{formatTime(time)}</span>
-            <div
-              className={`group relative h-6 min-w-0 flex-1 ${isHost ? 'cursor-pointer' : ''}`}
-              onClick={(event) => {
-                if (!isHost) return
-                const rect = event.currentTarget.getBoundingClientRect()
-                seek(((event.clientX - rect.left) / rect.width) * dur)
-              }}
-            >
-              <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-border" />
-              <div className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-butter" style={{ width: `${pct}%` }} />
-              <div
-                className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary opacity-0 transition-opacity group-hover:opacity-100"
-                style={{ left: `${pct}%` }}
-              />
-              {hostPct !== null && (
-                <div className="absolute -top-2 flex -translate-x-1/2 flex-col items-center" style={{ left: `${hostPct}%` }}>
-                  <span className="font-mono text-[9px] text-muted-foreground">{(hostName || 'H').slice(0, 1)}</span>
-                  <span className="h-3 w-0.5 bg-ok" />
-                </div>
-              )}
-            </div>
+            <Timeline
+              duration={dur}
+              time={time}
+              isHost={isHost}
+              hostPct={hostPct}
+              hostName={hostName || ''}
+              onSeek={(target) => seek(target)}
+              sheet={isHost ? sprite.sheet : null}
+              version={sprite.version}
+            />
             <Popover>
               <PopoverTrigger asChild>
                 <Button variant="quiet" size="icon" className="size-8 shrink-0 sm:size-9" aria-label="Volume">

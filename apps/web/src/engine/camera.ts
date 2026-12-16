@@ -283,7 +283,14 @@ export function createCamera(
           // closes the connection the other offer was waiting on, and neither
           // picture arrives. Only the lower seat id offers between guests; the
           // host still offers to every guest.
-          if (role === 'viewer' && message.id !== HOST_ID && identity > message.id) return
+          // §28.81: the higher seat asks the lower seat to offer when it has no
+          // connection with it. A viewer's ask loop stops after a minute, so a
+          // guest who joins later would otherwise wait for an offer that the
+          // lower seat never sends.
+          if (role === 'viewer' && message.id !== HOST_ID && identity > message.id) {
+            if (!peers.has(message.id)) signal.send({ t: 'join', id: me, tag: 'cam' })
+            return
+          }
           await offerTo(message.id)
         } else if (message.t === 'answer' && tag === 'cam') {
           const peer = peers.get(message.from)

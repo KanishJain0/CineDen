@@ -523,6 +523,23 @@ export function createViewer(
   }
 
   /**
+   * Where the host's playhead is now for a position stamped in the host's clock.
+   *
+   * §28.81: a new connection sends `play` before the first clock round trip has
+   * finished, so `offsetMs()` is still 0 then. Subtracting the host's `sentAt`
+   * from an unsynced clock moved a reloaded guest by the difference between the
+   * two devices' clocks — seconds, on a phone — and once such a guest was ahead
+   * of the host its forward-only buffer could never reach the host's playhead
+   * again. Without a synced clock the position is taken as sent; the offset
+   * lands a round trip later and the §12.4 bands close the small remainder.
+   */
+  function hostExpected(position: number, sentAt: number, playing: boolean, rate = 1): number {
+    if (!playing || !clock.synced()) return Math.max(0, position)
+    const elapsed = Math.max(0, (localNow() + clock.offsetMs() - sentAt) / 1000)
+    return Math.max(0, position + elapsed * rate)
+  }
+
+  /**
    * §12.3: measure against the host's clock, then correct inside the §12.4 band.
    *
    * `sentAt` is in the host's clock, so the elapsed time needs the §12.2 offset.
@@ -532,8 +549,7 @@ export function createViewer(
   function applySync(message: Extract<CtrlMessage, { t: 'sync' }>) {
     hostPlaying = message.playing
     const offsetMs = clock.offsetMs()
-    const elapsed = message.playing ? Math.max(0, (localNow() + offsetMs - message.sentAt) / 1000) : 0
-    const expected = message.position + elapsed * message.rate
+    const expected = hostExpected(message.position, message.sentAt, message.playing, message.rate)
 
     status.clockOffsetMs = offsetMs
     status.clockRttMs = clock.rttMs()
@@ -658,7 +674,7 @@ export function createViewer(
   /** PLAN §12.6: a host play starts and positions the viewer. */
   function applyPlay(position: number, sentAt: number) {
     hostPlaying = true
-    const expected = position + (localNow() + clock.offsetMs() - sentAt) / 1000
+    const expected = hostExpected(position, sentAt, true)
     const resuming = video.paused || !started
     if (!started) {
       beginSession()
@@ -699,7 +715,7 @@ export function createViewer(
    */
   function applySeek(position: number, sentAt: number) {
     const playing = hostPlaying === true
-    const expected = playing ? position + (localNow() + clock.offsetMs() - sentAt) / 1000 : position
+    const expected = hostExpected(position, sentAt, playing)
     if (!started) {
       status.position = position
       publish()
@@ -738,6 +754,16 @@ export function createViewer(
     const gap = target - video.currentTime
     if (Math.abs(gap) > CATCHUP_DRIFT) {
       trace(`viewer: catch-up seek to ${target.toFixed(1)} (${Math.abs(gap).toFixed(1)}s behind)`)
+      return true
+    }
+    // §28.81: a guest ahead of the host has nothing to wait for. A media element
+    // buffers forward from its own playhead, so the host's position behind it
+    // never enters its buffered run and `hasDataAt` would refuse the seek for
+    // ever — the guest stays out of sync by the whole gap. Past the hard band
+    // the caller has checked that the element is neither seeking nor starving,
+    // so seeking back to the host is safe.
+    if (gap < -DRIFT_HARD) {
+      trace(`viewer: sync seek back to ${target.toFixed(1)} (${Math.abs(gap).toFixed(1)}s ahead)`)
       return true
     }
     return hasDataAt(target)
