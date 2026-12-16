@@ -4570,3 +4570,99 @@ exit 0 (`index-DOufcp9y.js`); preview republished.
 **Not proved:** the glare fix has not been run on two phones. The iPhone movie
 blank picture is still unexplained; the next iPhone screenshot must show the
 `Range lines:` from the §28.79 build.
+
+### 28.81 The iPhone range lines, the reload de-sync, the slider timeline and its sprite sheet (2026-12-16)
+
+**The new iPhone screenshot (room `76HNA8`, `avengers-1080p-h264-8min.mp4`).**
+The details panel read `Video 0×0 · box 440×194 · static`, `playing · ready 4 ·
+net 2 · t 20.3s`, `Frames: n/a · error: none`, `Ranges: 12 asked / 7 done`, and
+`Range lines: bytes=26034176-133051276 → 26034176-34422783 | bytes=33751040-
+133051276 → 33751040-42139647`. The phone had the `untested` notice. The
+picture is still blank and the sound is good until the mic is used.
+
+**What the range lines show.** The iOS media loader asks from its read position
+to the end of the file (`bytes=26034176-133051276`, then
+`bytes=33751040-133051276`) and receives legal 8 MiB `206` windows; the second
+window starts 7,716,864 bytes after the first, a 671,744-byte overlap, so the
+loader is reading through the bytes as it buffers ahead. The header parsed
+(`ready 4`), the audio decodes, no range error was recorded, and the clamp in
+`parseRangeHeader` is working as designed. The range path and the Service
+Worker are therefore not refusing this file. The blank picture is inside iOS
+WebKit's decoding or presentation of this streamed MP4 — the same family of
+unreliability that keeps Safari blocked (§20.4, §25). No range or player change
+is claimed to fix it. The next test is one room with the 833 KB WhatsApp clip
+(one window, H.264 High@3.0 480×848) and one with the 720p file: a picture from
+the small clip would point at this 1080p file; a blank one would point at the
+iOS streaming path itself.
+
+**Review of §28.80's camera glare fix.** Only the lower seat id offers between
+two guests, so each pair has one offerer; the host still offers to every guest.
+One hole was found: a viewer's `join` ask loop stops after a minute (`ASKS`),
+so a guest who joins later, with a higher seat id, never hears an offer — its
+own asks are ignored by the higher-id rule. A higher seat that receives a lower
+seat's `join` with no connection to it now sends its own `join` back, which asks
+the lower seat to offer. Both ends carry the same rule. Still not run on two
+phones.
+
+**Review of §28.79's range diagnostic.** It did its job on the screenshot above:
+the raw header and the answered span sit side by side, so the open-ended
+request and the 8 MiB clamp are visible without a console. Nothing in the range
+behaviour was changed this pass.
+
+**The Chrome sound toast.** The old text told people to reopen Chrome to reset
+the sound, which was never tested. The toast now says only what was observed:
+"On iPhone, the browser keeps movie sound in call quality after the microphone
+is used. This page cannot reset it."
+
+**The reload de-sync (PC, Android and iPhone share this code).** A viewer that
+joined or reloaded applied the host's `play` position before the first clock
+round trip had finished. `clock.offsetMs()` is 0 until then, so `position +
+(localNow() + 0 - sentAt) / 1000` moved the reloaded guest by the difference
+between the two devices' clocks — seconds, on a phone. If that put the guest
+ahead of the host, its forward-only buffer never contained the host's playhead,
+so `maySeekTo` refused the corrective seek every heartbeat and the gap stayed
+for the whole session. `hostExpected()` now adds elapsed time only when the
+clock is synced, and a target behind the playhead by more than the hard band is
+allowed as a sync seek back (logged `viewer: sync seek back to …`). Measured in
+a local two-window room (`2KP4ES`) with the viewer's `performance.now()` shifted
+by +4000 ms to model a different device clock: host 5.85 s, viewer 5.86 s, worst
+gap 0.04 s over six samples, no error. Not run on the owner's three real
+devices.
+
+**The timeline is now a slider with a sprite-sheet preview.** `Timeline.tsx`
+replaces the click-only progress bar for the host. Pointer capture makes press,
+drag and release one seek (a click is the same gesture with no movement), with
+the thumb and fill following the pointer while dragging; touch uses
+`touch-action: none`. On hover or drag, a box above the bar shows the target
+time and the frame for it, taken from a sprite sheet built in the host's page
+(`lib/sprite.ts`, RULES D5): a detached muted `<video>` reads the same loopback
+file the host plays and draws 100 tiles of 160×90 onto one 1600×900 canvas
+(about 5.8 MB, fixed whatever the movie's length; RULES D6). The sheet is never
+read back (`toDataURL`/`getImageData` are not used), so it adds no
+fingerprinting surface (RULES C6); it runs on the host only (RULES A3, A7), and
+no dependency was added (RULES D12). The first tiles build in the background;
+a hover before its tile exists says "Preview loading…". Measured on the local
+room: the 50% preview showed a real frame from the movie within 1.1 s; dragging
+from 20% to 65% moved the host to 312.1 s (65% of 480.06 s = 312.0 s), the
+chat said `Alex jumped to …`, and the viewer followed to within 0.09 s.
+
+**Fullscreen controls.** The idle listeners moved from `window` in the bubble
+phase to the document in the capture phase and now include `touchstart`,
+`mousemove`, `keydown` and `fullscreenchange`, so a tap, key press or entering
+fullscreen wakes the bar even when the event lands on the fullscreen element.
+On iPhone/iPod the Fullscreen button now calls `webkitEnterFullscreen()`
+synchronously from the tap instead of waiting for a `requestFullscreen`
+rejection that can lose the gesture. The local Chrome never entered native
+fullscreen (§28.73), so the reported disappearance was not reproduced and this
+fix is reasoned, not seen.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace
+apps/web` exit 0 (`index-D0S3FlN4.js`, `viewer-Bh5A148V.js`, `index-Bk1Abu5m.css`);
+preview republished (operation `58c34e0d-5867-48cf-be70-db1b73e35c41`,
+2026-12-16T10:03:43.808Z).
+
+**Not proved:** the iPhone picture and the chopped sound after the microphone
+opens; the two-phone camera test; the desync and the fullscreen fix on real
+phones; and the sprite preview on a long movie (the 8-minute file was the one
+measured).
