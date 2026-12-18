@@ -117,8 +117,7 @@ function mediaErrorText(error: MediaError | null, mime = '', rangeFault = false)
     // Matroska reader at all — an .mkv that plays in Chrome on Android cannot
     // play there, whatever the icon says. Naming that case is the only honest
     // answer; the file itself has to be repackaged.
-    const apple = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    const apple = isAppleTouch()
     if (apple && /matroska/i.test(mime)) {
       return 'An iPhone cannot read an .mkv movie. Watch it on the PC, or save the file as an MP4.'
     }
@@ -127,6 +126,14 @@ function mediaErrorText(error: MediaError | null, mime = '', rangeFault = false)
   if (error?.code === MediaError.MEDIA_ERR_NETWORK) return 'The connection dropped while reading the movie. Leaving and rejoining picks it up again.'
   return 'The movie could not be read. If the file moved, the host needs to choose it again.'
 }
+
+/** §28.86: an iPhone or iPad runs WebKit, whatever the browser's name. */
+function isAppleTouch() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+}
+
+/** §28.86: the test switch's per-tab key, so a reload keeps the choice. */
+const VOICE_OFF_KEY = 'cineden-test-voice-off'
 
 export function Watching({
   code,
@@ -217,6 +224,36 @@ export function Watching({
   /** §28.77: a phone can read the video element and range state on screen. */
   const [showVideoInfo, setShowVideoInfo] = useState(false)
   const autoInfo = useRef(false)
+  /** §28.86: the audio session and remote voice audio, read on the phone. */
+  const [phoneInfo, setPhoneInfo] = useState<{
+    audioSession: string
+    remoteElements: number
+    remotePlaying: number
+  } | null>(null)
+  const [appleTouch] = useState(isAppleTouch)
+  /**
+   * §28.86: test-only switch, shown on an iPhone or iPad guest. When it is on,
+   * this tab joins no voice at all, so the host never offers voice to it.
+   * Kept in this tab's sessionStorage so a reload stays in the same state.
+   */
+  const [voiceOff, setVoiceOff] = useState(() => {
+    if (!isAppleTouch()) return false
+    try {
+      return window.sessionStorage.getItem(VOICE_OFF_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleVoiceOff = () => {
+    const next = !voiceOff
+    try {
+      if (next) window.sessionStorage.setItem(VOICE_OFF_KEY, '1')
+      else window.sessionStorage.removeItem(VOICE_OFF_KEY)
+    } catch {
+      // A browser that refuses storage keeps the switch for this page only.
+    }
+    setVoiceOff(next)
+  }
   const usedMic = useRef(false)
   const toldIosAudio = useRef(false)
   const [videoInfo, setVideoInfo] = useState<{
@@ -284,13 +321,19 @@ export function Watching({
   // file transport — a host whose companion has gone can still talk. It mounts
   // first, so the host is listening for the viewer's join before it arrives.
   useEffect(() => {
+    // §28.86: the test switch keeps an iPhone guest out of voice, so no peer
+    // connection carries voice audio to or from it.
+    if (appleTouch && !isHost && voiceOff) {
+      setVoiceStatus(null)
+      return
+    }
     const channel = createVoice({ room: code, role: isHost ? 'host' : 'viewer' }, setVoiceStatus)
     voice.current = channel
     return () => {
       channel.stop()
       voice.current = null
     }
-  }, [code, isHost])
+  }, [code, isHost, appleTouch, voiceOff])
 
   // §14.3: the camera is its own connection as well, so turning it on or off
   // never renegotiates the movie's channel or the voice one.
@@ -359,6 +402,20 @@ export function Watching({
     // the details panel by itself; the button is still there to open it by hand.
     if (!showVideoInfo && !playing) return
     const read = () => {
+      // §28.86: the phone's audio session and any remote voice audio it plays.
+      let sessionType = 'no API'
+      try {
+        const session = (navigator as Navigator & { audioSession?: { type?: string } }).audioSession
+        if (session) sessionType = session.type ?? 'no type'
+      } catch {
+        sessionType = 'unreadable'
+      }
+      const remotes = [...document.querySelectorAll<HTMLAudioElement>('audio[data-cineden-voice="true"]')]
+      setPhoneInfo({
+        audioSession: sessionType,
+        remoteElements: remotes.length,
+        remotePlaying: remotes.filter((audio) => audio.srcObject !== null && !audio.paused).length,
+      })
       const element = video.current as (HTMLVideoElement & { webkitDecodedFrameCount?: number }) | null
       if (!element) {
         setVideoInfo(null)
@@ -997,6 +1054,31 @@ export function Watching({
                   </>
                 ) : (
                   <p>No video element.</p>
+                )}
+                {phoneInfo && (
+                  <>
+                    <p>Audio session: {phoneInfo.audioSession}</p>
+                    <p>
+                      Voice: {voiceStatus?.state ?? 'off'} · {voiceStatus?.connected ?? 0} connected · remote audio{' '}
+                      {phoneInfo.remotePlaying} playing / {phoneInfo.remoteElements} element
+                      {phoneInfo.remoteElements === 1 ? '' : 's'}
+                    </p>
+                  </>
+                )}
+                {appleTouch && !isHost && (
+                  <div className="mt-1 border-t pt-1">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={voiceOff}
+                      onClick={toggleVoiceOff}
+                      className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                        voiceOff ? 'bg-butter text-background' : 'bg-card text-foreground'
+                      }`}
+                    >
+                      Voice off (test): {voiceOff ? 'ON' : 'off'}
+                    </button>
+                  </div>
                 )}
                 {!isHost && viewerStatus && (
                   <p className="break-all">

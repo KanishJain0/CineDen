@@ -4841,3 +4841,18 @@ faststart 1080p clip for the Avengers 0×0 issue (§28.79).
 **Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-Beop2jP0.js`, `viewer-Bh5A148V.js`, `index-D-uHb0vO.css`); preview republished as operation `763af39e-cecd-441f-9327-b323fa243e4b` (2026-12-18T11:16:02Z; published true, deployed_at 11:16:05.948Z) and the live page HTML names `index-Beop2jP0.js`. The temp cut, host scripts and profile were deleted; no companion or test Chrome process was left.
 
 **Not proved:** the hover ghost was not viewed in a browser (no screenshot or two-window check), and it was not tried on a touch screen or in fullscreen. The host microphone stutter on the iPhone was not reproduced or traced here.
+
+### 28.86 iPhone voice diagnostics and a voice-off test switch (2026-12-18)
+
+**Owner report:** turning the host's microphone off again did not fix the stutter, without a reload. So the bad state stays once the host's voice has played, which matches a reload not helping (§28.85). The cause is still not proven.
+
+**Two more lines in the details panel (`Watching.tsx`).** The panel that shows `Video …`, `Ranges …` now reads, every 500 ms:
+
+- `Audio session: <type>` from `navigator.audioSession.type`, or `no API` when the browser has none.
+- `Voice: <state> · <N> connected · remote audio <P> playing / <E> elements`, where the elements are the hidden voice `<audio data-cineden-voice="true">` nodes and playing means it has a `srcObject` and is not paused.
+
+**The iPhone-only voice-off test switch (viewers only).** In the same panel, on an iPhone or iPad guest (same user-agent/iPad test as §28.73), a role=switch button reads `Voice off (test): ON/off`. While it is ON the page does not create the voice engine at all: it sends no voice `join`, answers no offer, plays no remote voice audio and opens no microphone. Turning it ON stops a live voice channel (peers closed, audio elements removed); turning it back OFF starts a new one. The choice is kept in this tab's `sessionStorage` under `cineden-test-voice-off`, so a reload stays in the same state. The host page and non-Apple devices do not show the switch. Test-only; no voice behaviour changed when the switch is off.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-DNcTRCIZ.js`, `viewer-Bh5A148V.js`, `index-CZe7WSX1.css`); preview deployed as operation `61a17312-31b0-4974-b0c6-37f708106bf8` (2026-12-18T11:27:34Z; the first try failed with `sites_usage_unavailable`, the same requestId succeeded on retry); the live page HTML names `index-DNcTRCIZ.js`.
+
+**Not proved:** the new lines and the switch were not looked at in a browser or on an iPhone. Whether `navigator.audioSession` exists on the owner's iPhone and what value it shows before and after the host unmutes is not known yet. Turning voice back on after leaving voice may wait up to 8 s for the host to offer again (`OFFER_RETRY_MS` in `voice.ts`).
