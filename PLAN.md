@@ -4759,3 +4759,67 @@ clip cut from it), which would show whether `moov` placement causes the
 MediaError; and a short faststart 1080p clip, which would show whether the
 Avengers blank picture follows resolution or duration/size. The owner's
 iPhone is the only phone tested; no page or player code changed here.
+
+### 28.84 Faststart remux of the 720p file: the format error is gone, the picture shows, and the picture stutters (2026-12-16)
+
+A remux of the same 720p file was made with ffmpeg stream copy so the codecs
+and bitstreams did not change and only box order changed:
+
+    ffmpeg -y -i "Test Files/Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4" \
+      -map 0 -c copy -movflags +faststart "%TEMP%/cd-remux/Ramaiya_720p_faststart.mp4"
+
+Exit 0. The remux is 1,108,432,960 bytes (+84 over the original), duration
+8686.458333 s, bit_rate 1,020,837. Box scan: `ftyp@0+32`, `moov@32+7,092,395`
+(moved to the start). The original had `ftyp@0+32, free@32+8,
+mdat@40+1,101,340,525, moov@1,101,340,565+7,092,311`. The PC companion
+served this remux only, and the host was the PC preview page in test
+Chrome; the owner joined from the iPhone as "Iphone" in room `RN25BP`
+(pair port 59630). The host page showed ready 4, 1728×720, 2:24:46, then
+playing (not paused), t 13.87 s, buffered 0–89.37 s, no error, "in sync with
+Iphone".
+
+**What the iPhone showed (owner report and 3 screenshots).** The previous
+"File format not supported" error did **not** appear; the iPhone reached
+`playing · ready 4 · net 2`, `Video 1728×720`, `error: none`, so the `moov`
+at the end of the file caused the MediaError. The picture was visible with
+subtitles and the timeline moved (t 64.8 s, 88.5 s, 91.8 s) but playback
+stuttered badly: a few frames played, the picture stuck, then it skipped
+ahead to catch up, again and again. After one reload the picture was black
+while audio played smoothly; after another reload the picture returned and
+the stutter returned. (So the black picture with smooth audio in §28.79
+repeats on a reload here too; cause not tested.)
+
+**Range figures from the iPhone screenshots.**
+
+- Black picture, t 64.8 s: `Range lines: bytes=37617664-1108432959 →
+  37617664-46006271 | bytes=45318144-1108432959 → 45318144-53706751`,
+  `Ranges: 20 asked / 11 done`.
+- Picture, t 88.5 s: `bytes=53542912-1108432959 → 53542912-61931519 |
+  bytes=18530304-18546687 → 18530304-18546687`, `Ranges: 182 asked /
+  166 done`.
+- Picture, t 91.8 s: `bytes=54132736-1108432959 → 54132736-62521343 |
+  bytes=54198272-1108432959 → 54198272-62586879`, `Ranges: 186 asked /
+  166 done`.
+
+Each answered line is the viewer's 8 MiB window cap on an open-ended
+`bytes=X-1108432959` request (end − start + 1 = 8,388,608 bytes). The
+player asked for the rest of the file from near the playhead many times
+(182–186 asks in ~90 s) and 166 requests were completed. 166 × 8 MiB is
+about 1.39 GB transferred in ~90 s, while playback at 1.02 Mb/s needs about
+11 MB for the first 90 s. The done count stayed at 166 between t 88.5 s and
+t 91.8 s while asked rose from 182 to 186, so 4 asks were still pending. The
+PC host, on loopback, played the same stream cleanly, so this is specific
+to the phone path.
+
+**Checked:** companion and host room ran from temp scripts, the host page
+played the remux, and the owner's screenshots showed the stated values.
+The temp remux and scripts were deleted after the test.
+
+**Not proved:** the cause of the stutter and the black-picture-with-smooth-
+audio reload are not settled. Candidates not tested: the phone re-asking
+from the playhead faster than the 8 MiB windows are served, cancelled
+in-flight requests, the viewer's window cap, or the sync logic asking for
+new ranges. No page or player code changed here. Next useful tests: a short
+faststart cut of the same file (for example the first 60 s, `-c copy`) to
+separate file size/network from player range behaviour, and a short
+faststart 1080p clip for the Avengers 0×0 issue (§28.79).
