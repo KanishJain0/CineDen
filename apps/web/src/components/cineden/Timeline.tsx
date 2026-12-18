@@ -33,6 +33,10 @@ type Props = {
  * While the pointer is over the bar or dragging it, a preview shows the time
  * and, once the sprite sheet has that frame, the picture at that spot. The
  * sheet is built on the host only (see `lib/sprite.ts`).
+ *
+ * §28.85: a hover does not move the red fill or thumb — they stay on the
+ * playing position. Hovering shows a translucent ghost at the pointer instead;
+ * the red slider follows the pointer only from press to release.
  */
 export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sheet, version, onInteract }: Props) {
   const bar = useRef<HTMLDivElement>(null)
@@ -44,7 +48,9 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
     onInteract?.()
   }
   /** Fraction under the pointer: hover for a mouse, or the drag position. */
-  const [at, setAt] = useState<number | null>(null)
+  const [hoverAt, setHoverAt] = useState<number | null>(null)
+  /** Fraction while the pointer is held down; null when not dragging. */
+  const [dragAt, setDragAt] = useState<number | null>(null)
   const [bubbleLeft, setBubbleLeft] = useState(0)
   const preview = useRef<HTMLCanvasElement>(null)
 
@@ -61,7 +67,7 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
   const track = (clientX: number) => {
     const rect = bar.current?.getBoundingClientRect()
     const fraction = fractionAt(clientX)
-    setAt(fraction)
+    setHoverAt(fraction)
     if (rect) {
       const half = SPRITE_TILE_W / 2
       setBubbleLeft(Math.min(Math.max(rect.width - half, half), Math.max(half, fraction * rect.width)))
@@ -79,6 +85,7 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
       // A pointer already gone cannot be captured; the drag still works.
     }
     dragging.current = true
+    setDragAt(fractionAt(event.clientX))
     track(event.clientX)
   }
   const move = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -86,6 +93,7 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
     // A touch has no hover: only a held finger shows the preview.
     if (dragging.current || event.pointerType !== 'touch') {
       interact()
+      if (dragging.current) setDragAt(fractionAt(event.clientX))
       track(event.clientX)
     }
   }
@@ -93,16 +101,23 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
     if (!dragging.current || !usable) return
     dragging.current = false
     const fraction = fractionAt(event.clientX)
-    setAt(null)
+    setHoverAt(null)
+    setDragAt(null)
     onSeek(targetAt(fraction))
   }
   const cancel = () => {
     dragging.current = false
-    setAt(null)
+    setHoverAt(null)
+    setDragAt(null)
   }
 
-  const active = usable ? at : null
-  const shownPct = active !== null ? active * 100 : duration > 0 ? (time / duration) * 100 : 0
+  const active = usable ? hoverAt : null
+  // §28.85: the red fill and thumb follow the playhead, and the pointer only
+  // while a press is held. A hover gets its own translucent ghost instead.
+  const playedPct = duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0
+  const shownPct = usable && dragAt !== null ? dragAt * 100 : playedPct
+  const ghostPct = usable && hoverAt !== null && dragAt === null ? hoverAt * 100 : null
+  const ariaTime = usable && dragAt !== null ? targetAt(dragAt) : time
   const previewTime = active !== null ? targetAt(active) : 0
   const tile =
     active !== null && sheet && duration > 0
@@ -132,8 +147,8 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
       aria-label={usable ? 'Movie timeline' : undefined}
       aria-valuemin={usable ? 0 : undefined}
       aria-valuemax={usable ? Math.round(duration) : undefined}
-      aria-valuenow={usable ? Math.round(active !== null ? previewTime : time) : undefined}
-      aria-valuetext={usable ? formatTime(active !== null ? previewTime : time) : undefined}
+      aria-valuenow={usable ? Math.round(ariaTime) : undefined}
+      aria-valuetext={usable ? formatTime(ariaTime) : undefined}
       className={`group relative h-6 min-w-0 flex-1 touch-none select-none ${
         usable ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : ''
       }`}
@@ -142,7 +157,7 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
       onPointerUp={up}
       onPointerCancel={cancel}
       onPointerLeave={() => {
-        if (!dragging.current) setAt(null)
+        if (!dragging.current) setHoverAt(null)
       }}
     >
       {active !== null && (
@@ -168,16 +183,28 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
         </div>
       )}
       <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-border" />
+      {ghostPct !== null && (
+        <div
+          className="pointer-events-none absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-butter/40"
+          style={{ width: `${ghostPct}%` }}
+        />
+      )}
       <div
-        className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-butter"
+        className="pointer-events-none absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-butter"
         style={{ width: `${shownPct}%` }}
       />
       <div
-        className={`absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary transition-opacity ${
+        className={`pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary transition-opacity ${
           active !== null ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
         }`}
         style={{ left: `${shownPct}%` }}
       />
+      {ghostPct !== null && (
+        <div
+          className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/40"
+          style={{ left: `${ghostPct}%` }}
+        />
+      )}
       {hostPct !== null && (
         <div className="pointer-events-none absolute -top-2 flex -translate-x-1/2 flex-col items-center" style={{ left: `${hostPct}%` }}>
           <span className="font-mono text-[9px] text-muted-foreground">{(hostName || 'H').slice(0, 1)}</span>

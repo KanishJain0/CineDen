@@ -4823,3 +4823,21 @@ new ranges. No page or player code changed here. Next useful tests: a short
 faststart cut of the same file (for example the first 60 s, `-c copy`) to
 separate file size/network from player range behaviour, and a short
 faststart 1080p clip for the Avengers 0×0 issue (§28.79).
+
+### 28.85 The 60-second faststart cut: clean until the host unmutes; and a hover ghost on the timeline (2026-12-18)
+
+**The cut (room `6B2WP7`).** `ffmpeg -i "Test Files/Ramaiya_Vastavaiya_(2013)_720p_BluRay.mp4" -t 60 -map 0 -c copy -movflags +faststart`: 8,920,699 bytes, 60.083 s, 1,187,776 bit/s, 1280×720 H.264 + AAC (same codecs and bitstreams as the source), boxes `ftyp@0+32, moov@32+50,671, free@50,703+8, mdat@50,711+8,869,988`, so the index is at the start. The PC companion served this cut; the host was the PC preview page in test Chrome as "Buffy"; the owner joined from the iPhone as "Iphone". The chat showed "Buffy jumped to 0:03" and "Buffy jumped to 0:20" — host seeks from the owner's clicks on the PC bar while looking at the hover behaviour.
+
+**What the iPhone showed (owner report and 3 screenshots).** At first both audio and video played in sync and did not stick; the owner heard it perfectly. As soon as the owner unmuted from the PC host (the host seat's microphone; the host's movie sound is already on, §28.72), the sound became sticky again (stuck, then skipped), and a page reload did not help. Screenshots all show `Video 1728×720 · box 440×194 · static`, `playing · ready 4 · error: none`:
+
+- t 14.9 s: `net 2`, `Ranges: 94 asked / 90 done`, `Range lines: bytes=8520192-8920698 → 8520192-8920698 | bytes=8520192-8920698 → 8520192-8920698`.
+- t 38.7 s: `net 1`, `Ranges: 468 asked / 467 done`, `Range lines: bytes=8917551-8920698 → 8917551-8920698 | bytes=8917551-8920698 → 8917551-8920698` (picture with subtitles).
+- t 40.5 s: `net 1`, `Ranges: 468 asked / 467 done`, same range line (picture).
+
+**What this separates.** The 8.5 MB faststart file plays smoothly, so file size and the repeated range asks (468 asks in ~38 s, most of them for the same 3,148 tail bytes) did not make it stutter by themselves. The stutter started only when the host's microphone opened and the host's voice track reached the iPhone. `voice.ts` already records that on iOS a microphone moves the page to call mode and drops movie sound to call quality (§28.76); the new point is that the viewer's iPhone degraded when a **remote** voice track began to play, not only when the iPhone's own microphone opened. A reload rejoins the voice connection and receives the host's voice again, which fits the stutter returning after reload. Not proved: the iPhone's trace and voice status were not read, so remote-voice playback and the audio-session switch cannot be separated from here; no voice code was changed.
+
+**Hover ghost on the timeline (`Timeline.tsx`).** Hovering no longer moves the red fill or the red thumb: they stay on the playing position. A hover shows a translucent ghost at the pointer (fill `bg-butter/40`, thumb `bg-primary/40`, no animation); the red slider follows the pointer only from press to release (click or drag), then seeks on release as before. The preview box and sprite tile still follow the pointer. The slider's ARIA value now stays on the played time during a hover and follows the drag during a press. No dependency added (RULES D12).
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-Beop2jP0.js`, `viewer-Bh5A148V.js`, `index-D-uHb0vO.css`); preview republished as operation `763af39e-cecd-441f-9327-b323fa243e4b` (2026-12-18T11:16:02Z; published true, deployed_at 11:16:05.948Z) and the live page HTML names `index-Beop2jP0.js`. The temp cut, host scripts and profile were deleted; no companion or test Chrome process was left.
+
+**Not proved:** the hover ghost was not viewed in a browser (no screenshot or two-window check), and it was not tried on a touch screen or in fullscreen. The host microphone stutter on the iPhone was not reproduced or traced here.
