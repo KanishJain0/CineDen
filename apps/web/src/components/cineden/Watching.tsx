@@ -1043,6 +1043,22 @@ export function Watching({
               />
             </div>
 
+            {!isHost && viewerStatus?.soundBlocked && (
+              <button
+                type="button"
+                className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-card/95 px-3 py-1.5 text-xs shadow-sm"
+                onClick={() => {
+                  const element = video.current
+                  if (!element) return
+                  element.muted = false
+                  void element.play().catch(() => undefined)
+                }}
+              >
+                <Volume2 aria-hidden className="size-3.5" />
+                Tap to hear the movie
+              </button>
+            )}
+
             {showVideoInfo && (
               <div
                 role="status"

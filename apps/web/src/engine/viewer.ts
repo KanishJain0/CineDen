@@ -47,6 +47,8 @@ export type ViewerStatus = {
   rangeErrors: string[]
   /** §28.79: the last few raw range headers and the byte span sent for each. */
   rangesSeen: string[]
+  /** §28.90: the browser refused sound on the first play, so the movie started muted. */
+  soundBlocked: boolean
 }
 
 type ActiveRange = {
@@ -190,6 +192,7 @@ export function createViewer(
     rangesRequested: 0,
     rangeErrors: [],
     rangesSeen: [],
+    soundBlocked: false,
   }
   /** §28.77: the same movie state the details panel shows, also readable from the phone's console. */
   function exposeMovie() {
@@ -272,17 +275,33 @@ export function createViewer(
     void attempt.catch(() => {
       if (video.muted) return
       soundBlocked = true
+      status.soundBlocked = true
       video.muted = true
       void video.play().catch(() => undefined)
+      publish()
     })
   }
   const unlockSound = () => {
     if (!soundBlocked) return
     soundBlocked = false
+    status.soundBlocked = false
     video.muted = false
     void video.play().catch(() => undefined)
+    publish()
   }
   document.addEventListener('pointerdown', unlockSound, true)
+  // §28.90: choosing sound in the volume control (or any other way of
+  // unmuting) settles the blocked start as well.
+  video.addEventListener(
+    'volumechange',
+    () => {
+      if (!soundBlocked || video.muted) return
+      soundBlocked = false
+      status.soundBlocked = false
+      publish()
+    },
+    { signal: listeners.signal },
+  )
   /** This tab's seat in the room; the host addresses its offer to exactly this. */
   const peerId = seatId()
   const signal = openSignal(
