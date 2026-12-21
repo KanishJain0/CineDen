@@ -134,6 +134,8 @@ function isAppleTouch() {
 
 /** §28.86: the test switch's per-tab key, so a reload keeps the choice. */
 const VOICE_OFF_KEY = 'cineden-test-voice-off'
+/** §28.87: set before the iPhone reloads to restore sound, read once after. */
+const RELOAD_NOTE_KEY = 'cineden-voice-reload-note'
 
 export function Watching({
   code,
@@ -231,6 +233,8 @@ export function Watching({
     remotePlaying: number
   } | null>(null)
   const [appleTouch] = useState(isAppleTouch)
+  const usedMic = useRef(false)
+  const toldIosAudio = useRef(false)
   /**
    * §28.86: test-only switch, shown on an iPhone or iPad guest. When it is on,
    * this tab joins no voice at all, so the host never offers voice to it.
@@ -245,6 +249,9 @@ export function Watching({
     }
   })
   const toggleVoiceOff = () => {
+    // §28.87: stopping a live test voice channel is not the guest ending a
+    // call, so it must not trigger the reload below.
+    usedMic.current = false
     const next = !voiceOff
     try {
       if (next) window.sessionStorage.setItem(VOICE_OFF_KEY, '1')
@@ -254,8 +261,6 @@ export function Watching({
     }
     setVoiceOff(next)
   }
-  const usedMic = useRef(false)
-  const toldIosAudio = useRef(false)
   const [videoInfo, setVideoInfo] = useState<{
     width: number
     height: number
@@ -633,22 +638,43 @@ export function Watching({
     if (voiceStatus?.state === 'blocked') setMicOpen(false)
   }, [voiceStatus?.state])
 
-  // §28.78: non-Safari browsers on iPhone run WebKit without the audio-session
-  // control, so the page cannot leave call quality after the microphone closes.
-  // §28.81: state only that. The old toast told people to reopen Chrome to
-  // reset the sound, which was never tested.
+  // §28.87: on an iPhone or iPad the microphone moves the browser to call
+  // audio, and movie sound stays in call quality after the microphone closes.
+  // The owner's tests showed that a reload restores clean sound, so closing a
+  // used microphone reloads this page once. The note set before the reload
+  // tells the guest why after it comes back.
   useEffect(() => {
     if (voiceStatus?.state === 'talking') {
       usedMic.current = true
+      if (appleTouch && !isHost && !toldIosAudio.current) {
+        toldIosAudio.current = true
+        toast('Mic on. On iPhone, turning it off reloads the page to restore movie sound.')
+      }
       return
     }
-    if (voiceStatus?.state !== 'off' || !usedMic.current || toldIosAudio.current) return
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
-    const thirdParty = /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent)
-    if (!ios || !thirdParty) return
-    toldIosAudio.current = true
-    toast('On iPhone, the browser keeps movie sound in call quality after the microphone is used. This page cannot reset it.')
-  }, [voiceStatus?.state])
+    if (voiceStatus?.state !== 'off' || !usedMic.current) return
+    usedMic.current = false
+    if (!appleTouch || isHost) return
+    try {
+      window.sessionStorage.setItem(RELOAD_NOTE_KEY, '1')
+    } catch {
+      // Storage refused: the reload still runs.
+    }
+    window.location.reload()
+  }, [voiceStatus?.state, appleTouch, isHost])
+
+  // §28.87: tell an iPhone or iPad guest why the page reloaded.
+  useEffect(() => {
+    if (!appleTouch || isHost) return
+    let reloaded = false
+    try {
+      reloaded = window.sessionStorage.getItem(RELOAD_NOTE_KEY) === '1'
+      if (reloaded) window.sessionStorage.removeItem(RELOAD_NOTE_KEY)
+    } catch {
+      return
+    }
+    if (reloaded) toast('The page reloaded to restore movie sound.')
+  }, [appleTouch, isHost])
 
   useEffect(() => {
     if (!playing) {
