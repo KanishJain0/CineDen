@@ -4908,3 +4908,20 @@ faststart 1080p clip for the Avengers 0×0 issue (§28.79).
 **Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-BeCzFu4C.js`, `viewer-THKGfS4n.js`); preview deployed as operation `1bfdc127-3a5d-46fb-b045-15e7da146ba2` (2026-12-21T12:09:49Z–12:09:51Z) and the live page HTML names `index-BeCzFu4C.js`.
 
 **Not proved:** the stutter's root cause is not confirmed yet and no voice behaviour changed. The `Tap to hear the movie` button was not looked at on an iPhone or in a browser. The voice-off test has not been run.
+
+### 28.91 The iPhone stutter comes from the movie seek, not voice; seek restarts the source and a stuck element is restarted (2026-12-21)
+
+**Owner test in room `A9KJMA` (visible host, 60 s faststart cut, host mic never opened).** With `Voice off (test): ON` (`Voice: off · 0 connected · remote audio 0 playing / 0 elements`, `Audio session: auto`) the sound was clear before the host skipped back, and it stuttered at once after the host skipped back while playing. With voice back on the sound stayed stuttering; pause and reload while the movie played did not clear it. The `Tap to hear the movie` button showed on the iPhone. One screenshot showed `t 15.3s`, `ready 2 · net 2`, `Voice: off · 1 connected · remote audio 1 playing / 1 element`, `Ranges: 162 asked / 146 done` with the same 384 KiB range asked twice (`bytes=1343488-1703935`). Another screenshot at `t 16.1s` with voice off showed `Ranges: 10 asked / 9 done` and two tail ranges (`bytes=8867890-8920698`). The owner also reported that the movie's own progress stopped: the red fill stayed at one point while the host marker moved forward and there was no audio.
+
+**What this settles.** The hidden remote voice audio element is not the cause: the stutter starts on a host seek while the movie plays with voice fully off. The trigger is the seek on the playing iPhone `<video>`: the sound then stutters, and sometimes the element stops moving while the host goes on (red fill stuck, no error, `ready 2`). The cause inside WebKit is still not proven, but the owner's earlier working sequence (host pauses, phone reloads, host plays) is a fresh start with no seek on a playing element, which matches both the seek trigger and the stuck element.
+
+**Change (`viewer.ts`).** On an iPhone or iPad guest only:
+
+- A host seek or a hard sync seek while the element is playing no longer sets `currentTime` on the playing element. `seekRestart` drops the source, closes its ranges, attaches a fresh source after the existing 1 s recovery delay, and the `loadedmetadata` handler moves it to the new spot (while the host plays, the host's current position, not the older target) and plays it. A seek while paused is unchanged.
+- A stuck-element watchdog runs on each sync heartbeat: while the host plays and the element is not paused, not seeking and `readyState >= 2`, if `currentTime` does not move for 5 s the source is restarted at the host's position. Automatic stuck restarts are limited to 3 and reset after a 30 s healthy run (the existing §28.53 rule).
+- `recover()` now shares `restartSource`. The `pause` listener ignores the pause a restart makes so the old source is not started again.
+- On a PC or any non-Apple browser nothing changes: seeks are still set directly.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-D8YThHG4.js`, `viewer-D0QGVtFC.js`, `index-D-7jfhlS.css`); preview deployed as operation `c081f801-5e7f-45c3-82aa-ac4443a5d19d` (2026-12-21T13:33:58Z–13:34:01Z), preview published true, and the live page HTML names `index-D8YThHG4.js`.
+
+**Not proved:** the change was not tried on an iPhone. Whether a restarted source plays cleanly after a host seek on the owner's iPhone, whether the 1 s restart delay is short enough, and whether the stuck-element watchdog fires and recovers the movie are the next owner test. The cause inside WebKit is still not proven.

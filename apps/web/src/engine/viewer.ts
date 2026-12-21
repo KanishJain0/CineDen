@@ -125,6 +125,19 @@ const HEALTHY_RESET_MS = 30_000
  * again in another megabyte rather than the whole file being pulled forward.
  */
 const RECOVERY_HEAD_WINDOW = 1024 * 1024
+/**
+ * §28.91: on an iPhone or iPad, a playing element that does not move for this
+ * long has stopped reading without an error, so its source is put back at the
+ * host's position.
+ */
+const STUCK_RESTART_MS = 5000
+/** §28.91: automatic stuck restarts allowed before a healthy run resets them. */
+const MAX_STUCK_RESTARTS = 3
+
+/** §28.91: every browser on an iPhone or iPad runs WebKit. */
+function isAppleTouch(): boolean {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+}
 
 /**
  * Browsers ask for more than they need (`bytes=0-` means "all of it"). Every
@@ -260,6 +273,11 @@ export function createViewer(
   let healthySince = 0
   /** How long the last finished healthy run lasted, which is what an error reads. */
   let healthyRunMs = 0
+  /** §28.91: on an iPhone, how far the element has moved and when it stopped moving. */
+  let lastProgressAt = 0
+  let stuckSince = 0
+  let stuckRestarts = 0
+  const appleTouch = isAppleTouch()
   /** §28.46: every listener this viewer registers, removed together on stop(). */
   const listeners = new AbortController()
   /**
@@ -469,14 +487,26 @@ export function createViewer(
       return
     }
     recoveries += 1
-    recovering = true
-    status.recovering = true
-    status.state = "the movie's channel stopped; reconnecting it"
+    stuckRestarts = 0
     // The host's playhead, not this element's: a frozen tab's own clock
     // stopped long before the error was delivered, and the host is the
     // authority anyway (§12.3).
-    recoverTo = status.hostPosition > 0 ? status.hostPosition : null
-    for (const range of [...active.values()]) closeRange(range, 'the element stopped reading')
+    restartSource(status.hostPosition, "the movie's channel stopped; reconnecting it")
+  }
+
+  /**
+   * §28.45/§28.91: drop the source, close its ranges, and attach a fresh one
+   * after a beat. `recoverTo` is where the new source goes once it has its
+   * metadata; `loadedmetadata` moves it there and resumes it.
+   */
+  function restartSource(target: number, why: string) {
+    recovering = true
+    status.recovering = true
+    status.state = why
+    recoverTo = Math.max(0, target)
+    stuckSince = 0
+    lastProgressAt = 0
+    for (const range of [...active.values()]) closeRange(range, why)
     publish()
     video.pause()
     video.removeAttribute('src')
@@ -490,6 +520,20 @@ export function createViewer(
       attachSource()
       publish()
     }, RECOVERY_DELAY_MS)
+  }
+
+  /**
+   * §28.91: on an iPhone or iPad a seek while the movie plays makes its sound
+   * stutter and can stop it reading, so the source is put back at the new spot
+   * instead of moving the playing element. A seek while paused stays normal.
+   */
+  function seekRestart(target: number, why: string) {
+    if (stopped) return
+    if (recovering) {
+      recoverTo = Math.max(0, target)
+      return
+    }
+    restartSource(target, why)
   }
 
   /** §12.4: nudges stay inaudible (pitch preserved) and inside ±8%. */
@@ -517,6 +561,14 @@ export function createViewer(
 
   /** A seek is the last band: rate and counters start over afterwards (§12.4). */
   function hardSeek(expected: number) {
+    if (appleTouch && !video.paused && video.src) {
+      // §28.91: see seekRestart.
+      seekRestart(expected, 'moving to the new spot')
+      setRate(1)
+      nudge = null
+      status.resyncs += 1
+      return
+    }
     video.currentTime = expected
     setRate(1)
     nudge = null
@@ -576,6 +628,32 @@ export function createViewer(
     // this figure, and an errored element reports no position of its own
     // (§28.45, §28.47).
     status.hostPosition = Math.max(0, expected)
+
+    // §28.91: on an iPhone or iPad a playing element can stop moving with no
+    // error — the timeline fill stays while the host goes on. A fresh source
+    // at the host's position brings it back. Limited, so a bad connection is
+    // not restarted for ever.
+    if (appleTouch && started && message.playing && !video.paused && !video.seeking && !video.ended && video.readyState >= 2) {
+      const now = localNow()
+      const at = video.currentTime
+      if (at < lastProgressAt || at > lastProgressAt + 0.05) {
+        lastProgressAt = at
+        stuckSince = 0
+      } else if (stuckSince === 0) {
+        stuckSince = now
+      } else if (now - stuckSince >= STUCK_RESTART_MS && !recovering) {
+        const healthyFor = healthySince !== 0 ? now - healthySince : healthyRunMs
+        if (healthyFor > HEALTHY_RESET_MS) stuckRestarts = 0
+        if (stuckRestarts < MAX_STUCK_RESTARTS) {
+          stuckRestarts += 1
+          trace('viewer: stuck element on iPhone, restarting the source')
+          seekRestart(Math.max(status.hostPosition, at), 'restarting the stuck movie')
+        }
+      }
+    } else {
+      stuckSince = 0
+      lastProgressAt = video.currentTime
+    }
 
     if (video.readyState < 2) {
       noteHealth(false)
@@ -677,6 +755,9 @@ export function createViewer(
   video.addEventListener(
     'pause',
     () => {
+      // §28.91: the pause a restart makes is not the guest or the browser
+      // stopping the movie, so it must not start the old source again.
+      if (recovering) return
       if (hostPlaying === true && !video.ended && video.src) {
         playSound()
       }
@@ -746,6 +827,18 @@ export function createViewer(
     // that jumps is followed once; only a target a whole band away counts as a
     // new one while the first is still landing.
     if (video.seeking && Math.abs(target - video.currentTime) < DRIFT_HARD) {
+      status.hostPosition = Math.max(0, position)
+      publish()
+      return
+    }
+    if (appleTouch && !video.paused && video.src) {
+      // §28.91: a seek while playing on an iPhone stutters its sound; put the
+      // source back at the new spot instead.
+      seekRestart(target, 'moving to the new spot')
+      setRate(1)
+      nudge = null
+      status.resyncs += 1
+      status.position = video.currentTime
       status.hostPosition = Math.max(0, position)
       publish()
       return
@@ -1078,7 +1171,11 @@ export function createViewer(
         // old one is history — including for a viewer whose host is paused and
         // will never send the `play` that used to clear it.
         status.lastError = null
-        video.currentTime = Math.max(0, position)
+        // §28.91: while the host plays, go to where the host is now, not where
+        // it was when the restart began, so the restart does not need a second
+        // seek to catch up.
+        const at = hostPlaying === false ? position : Math.max(position, status.hostPosition)
+        video.currentTime = Math.max(0, at)
         if (hostPlaying !== false) playSound()
       },
       { signal: listeners.signal },
