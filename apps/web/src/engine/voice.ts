@@ -586,6 +586,10 @@ export function createVoice(
       }
       elements.clear()
       releaseMic()
+      // §28.89: the teardown itself is part of the iPhone sound reset: after
+      // the peers and their audio elements are gone, ask WebKit for playback
+      // audio again.
+      resetAudioSession()
       signal.close()
       status.state = 'off'
       status.connected = 0

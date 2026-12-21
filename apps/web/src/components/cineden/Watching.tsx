@@ -233,6 +233,11 @@ export function Watching({
   const [appleTouch] = useState(isAppleTouch)
   const usedMic = useRef(false)
   /**
+   * §28.89: bumped after an iPhone or iPad microphone closes, so the voice
+   * effect tears down the connection and builds a fresh one.
+   */
+  const [voiceEpoch, setVoiceEpoch] = useState(0)
+  /**
    * §28.86: test-only switch, shown on an iPhone or iPad guest. When it is on,
    * this tab joins no voice at all, so the host never offers voice to it.
    * Kept in this tab's sessionStorage so a reload stays in the same state.
@@ -335,7 +340,7 @@ export function Watching({
       channel.stop()
       voice.current = null
     }
-  }, [code, isHost, appleTouch, voiceOff])
+  }, [code, isHost, appleTouch, voiceOff, voiceEpoch])
 
   // §14.3: the camera is its own connection as well, so turning it on or off
   // never renegotiates the movie's channel or the voice one.
@@ -635,11 +640,11 @@ export function Watching({
     if (voiceStatus?.state === 'blocked') setMicOpen(false)
   }, [voiceStatus?.state])
 
-  // §28.87/§28.88: on an iPhone or iPad the microphone moves the browser to
-  // call audio, and movie sound stays in call quality after the microphone
-  // closes. Only a reload restores clean sound, so closing a used microphone
-  // offers one tap to reload instead of reloading by itself. A guest who
-  // toggles the mic often keeps their place and chooses when to reload.
+  // §28.87/§28.88/§28.89: on an iPhone or iPad the microphone moves the browser
+  // to call audio, and movie sound stays in call quality after the microphone
+  // closes. Closing a used microphone rebuilds the voice link: the old
+  // connection and its hidden audio elements are closed, the audio session is
+  // reset, and a fresh voice connection joins again. No page reload.
   useEffect(() => {
     if (voiceStatus?.state === 'talking') {
       usedMic.current = true
@@ -648,10 +653,8 @@ export function Watching({
     if (voiceStatus?.state !== 'off' || !usedMic.current) return
     usedMic.current = false
     if (!appleTouch || isHost) return
-    toast('Mic off. On iPhone, movie sound stays in call quality. Reload to restore it.', {
-      duration: 8000,
-      action: { label: 'Reload', onClick: () => window.location.reload() },
-    })
+    setVoiceEpoch((epoch) => epoch + 1)
+    toast('Mic off. Voice is reconnecting to restore movie sound.')
   }, [voiceStatus?.state, appleTouch, isHost])
 
   useEffect(() => {

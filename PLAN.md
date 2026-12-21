@@ -4884,3 +4884,13 @@ faststart 1080p clip for the Avengers 0×0 issue (§28.79).
 **Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-DepYJLMA.js`, `viewer-Bh5A148V.js`, `index-CZe7WSX1.css`); preview deployed on 2026-12-21T10:55:25Z–10:55:31Z and the live page HTML names `index-DepYJLMA.js`.
 
 **Not proved:** the toast with the Reload button was not seen in a browser or on an iPhone; the guards are from reading the code.
+
+### 28.89 iPhone mic close rebuilds the voice link instead of asking for a reload (2026-12-21)
+
+**The chosen option (option 2).** Instead of a Reload toast, closing a used microphone on an iPhone or iPad guest now rebuilds the voice link and resets the audio session, with no page reload. `Watching.tsx` holds a `voiceEpoch` counter in the voice effect's dependencies; when the voice state goes from `talking` to `off` on an Apple touch guest (`appleTouch && !isHost`), the effect bumps it and shows the toast "Mic off. Voice is reconnecting to restore movie sound." The effect cleanup calls `channel.stop()` (closes every voice peer, removes every hidden voice audio element, releases the mic, closes the socket), then a fresh `createVoice` joins again and the host re-offers voice. `voice.ts`'s `stop()` now calls `resetAudioSession()` after the teardown, so `playback` then `auto` is requested after the peers and audio elements are gone. The movie `<video>` element is never touched, so the picture keeps playing. The host, non-Apple devices, a refused microphone, and the test `Voice off` switch do not trigger the rebuild (`usedMic` is cleared by `toggleVoiceOff` first). The Reload toast is removed.
+
+**Why the reconnect can take a few seconds.** The viewer's new channel sends a voice `join` at once and repeats it every 3 s (`ASK_MS`); the host offers when its old peer is no longer `connected` or its pending offer is older than 8 s (`OFFER_RETRY_MS`), as in §28.86. So voice may stay silent for a few seconds after the rebuild.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-BdBTSy9S.js`, `viewer-Bh5A148V.js`, `index-CZe7WSX1.css`); preview deployed on 2026-12-21T11:01:57Z–11:02:00Z and the live page HTML names `index-BdBTSy9S.js`.
+
+**Not proved:** not tested on an iPhone yet. Whether closing the voice connection and resetting the audio session restores clean movie sound without a reload is exactly what the owner's next test checks. If the sound stays in call quality, the page still needs a reload and option 1 (chat only on iPhone) is next.
