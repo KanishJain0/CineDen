@@ -4868,3 +4868,19 @@ faststart 1080p clip for the Avengers 0×0 issue (§28.79).
 **Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-Di5DYejP.js`, `viewer-Bh5A148V.js`, `index-CZe7WSX1.css`); preview deployed on 2026-12-21T10:50:12Z–10:50:15Z and the live page HTML names `index-Di5DYejP.js`. The companion, host script and test Chrome were stopped and the temp files deleted after the owner's test.
 
 **Not proved:** the auto-reload on mic close was not seen on an iPhone. The initial join stutter (clear only after many reloads) is still unexplained; the `Voice off (test)` switch was never ON in these screenshots.
+
+### 28.88 Review of the mic-reload change: one-tap reload instead of an automatic one (2026-12-21)
+
+**The annoyance.** §28.87 reloaded the page every time the iPhone microphone closed after use. A guest who mutes and unmutes often would be reloaded out of the movie each time. The automatic reload is gone. When a used microphone closes on an iPhone or iPad guest, a toast now says "Mic off. On iPhone, movie sound stays in call quality. Reload to restore it." with a **Reload** action button and an 8-second lifetime. The guest keeps their place and chooses when to reload; a guest who toggles the mic often is not interrupted.
+
+**What was cut (`Watching.tsx`).** Removed the mic-on pre-warning toast and its `toldIosAudio` ref, the `RELOAD_NOTE_KEY` `sessionStorage` note, the after-reload toast effect, and the `window.location.reload()` call in the status effect. The status effect is now one block: it sets `usedMic` while `talking`, then only when the state is `off` after a used microphone does it show the toast for `appleTouch && !isHost`. No other component or engine code changed.
+
+**Guards checked by reading the code (not run on a phone):**
+
+- Host: the toast line returns early when `isHost`, so a host page on any device never shows it. `usedMic` is still cleared so the flag cannot leak.
+- Test voice switch: `toggleVoiceOff` clears `usedMic` before `setVoiceOff`, so stopping a live test voice channel does not count as the guest ending a call and shows no toast (and no reload, since there is none). With the switch ON, `voiceStatus` is `null` and the effect does nothing.
+- A guest whose microphone is refused (`blocked`) never becomes `talking`, so `usedMic` stays false and no toast appears.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-DepYJLMA.js`, `viewer-Bh5A148V.js`, `index-CZe7WSX1.css`); preview deployed on 2026-12-21T10:55:25Z–10:55:31Z and the live page HTML names `index-DepYJLMA.js`.
+
+**Not proved:** the toast with the Reload button was not seen in a browser or on an iPhone; the guards are from reading the code.
