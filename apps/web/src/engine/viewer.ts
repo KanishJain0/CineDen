@@ -288,10 +288,18 @@ export function createViewer(
    */
   let soundBlocked = false
   function playSound() {
+    // §28.92: a restart leaves the element with no source for a beat; calling
+    // play() then rejects with a load error, which is not a refused sound.
+    if (!video.src || stopped) return
     const attempt = video.play()
     if (!attempt) return
-    void attempt.catch(() => {
+    void attempt.catch((error: { name?: string } | null) => {
       if (video.muted) return
+      // §28.92: only a browser refusal of sound is a blocked start. A play()
+      // that a restart or pause interrupted (AbortError) or one on an element
+      // with no data is not, and treating it as blocked muted the movie and
+      // brought up Tap to hear the movie after every reconnect.
+      if (error?.name !== 'NotAllowedError') return
       soundBlocked = true
       status.soundBlocked = true
       video.muted = true
@@ -381,8 +389,17 @@ export function createViewer(
   }
 
   function closeRange(range: ActiveRange, error?: string) {
-    if (error) range.port.postMessage({ t: 'error', message: error })
-    else range.port.postMessage({ t: 'end' })
+    // §28.92: a range closed here is still being streamed by the host unless
+    // it is told to stop. Without the cancel, every restart left up to 8 MiB
+    // of abandoned bytes ahead of the new range on the one bulk channel, so
+    // after many skips the fresh source starved and the restarts kept failing.
+    if (error) {
+      active.delete(range.id)
+      sendCtrl({ t: 'rangeCancel', id: range.id })
+      range.port.postMessage({ t: 'error', message: error })
+      return
+    }
+    range.port.postMessage({ t: 'end' })
     active.delete(range.id)
   }
 

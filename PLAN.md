@@ -4925,3 +4925,51 @@ faststart 1080p clip for the Avengers 0×0 issue (§28.79).
 **Checked:** `npm run typecheck --workspace apps/web` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web` exit 0 (`index-D8YThHG4.js`, `viewer-D0QGVtFC.js`, `index-D-7jfhlS.css`); preview deployed as operation `c081f801-5e7f-45c3-82aa-ac4443a5d19d` (2026-12-21T13:33:58Z–13:34:01Z), preview published true, and the live page HTML names `index-D8YThHG4.js`.
 
 **Not proved:** the change was not tried on an iPhone. Whether a restarted source plays cleanly after a host seek on the owner's iPhone, whether the 1 s restart delay is short enough, and whether the stuck-element watchdog fires and recovers the movie are the next owner test. The cause inside WebKit is still not proven.
+
+### 28.92 Abandoned ranges clogged the movie channel; false "sound blocked"; the reconnect loop (2026-12-21)
+
+**Owner test in room `P3RDQN` (visible host, 60 s faststart cut, §28.91 build).**
+On join the sound was clear and the first skips back and forth did not stutter.
+After many skips the sound began to stutter, the page tried to reconnect again
+and again for some time, and then the sound became correct. Turning the iPhone
+microphone on moved the sound to call quality; turning it off restored the
+quality but the sound stuttered and the reconnect loop started again. Several
+times audio played with a black picture (the §28.76 fault), which cleared after
+more reconnects. Every time the page reconnected, the guest had to tap
+**Tap to hear the movie** again.
+
+**Two faults found in `viewer.ts`.**
+
+1. **Abandoned ranges were never cancelled on the host.** A restart closed the
+element's ranges locally and posted an error to the worker, but sent no
+`rangeCancel` to the host. `host.ts` keeps streaming an uncancelled range up to
+its 8 MiB window, and the one `bulk` channel therefore carried the abandoned
+bytes ahead of the new source. After many skips the channel was clogged, the
+fresh source starved, its element errored or stalled, the recovery restarted
+it again and abandoned more ranges: the reconnect loop. It ended only when the
+backlog drained. `closeRange(range, error)` now sends `rangeCancel` before it
+closes the port (the normal end and the worker's own cancel already did).
+2. **`playSound()` treated every `play()` rejection as blocked sound.** A
+`play()` interrupted by a restart (`AbortError`) or called during the beat
+with no source (load error) set `soundBlocked`, muted the element and showed
+**Tap to hear the movie**. That is why the prompt came back after every
+reconnect even when the browser had never refused sound. It now ignores a
+rejection unless its name is `NotAllowedError`, and it returns while the
+element has no source.
+
+**Not changed.** The iPhone voice rebuild on microphone close (§28.89) stays:
+it is what restored the movie quality to `auto` in the owner's tests. The
+source restart on a playing seek (§28.91) stays. The black picture with audio
+is the known iOS media-layer fault; fewer restarts mean it is seen less.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web`
+exit 0 (`index-XjdaZpjX.js`, `viewer-4mQwQHKx.js`, `index-D-7jfhlS.css`); preview
+deployed as operation `b977d967-9f5f-46d5-ab3a-b73422f26665`
+(2026-12-21T14:05:14Z–14:05:17Z), preview published true, and the live page
+HTML names `index-XjdaZpjX.js`.
+
+**Not proved:** neither fix was tried on an iPhone. Whether the `rangeCancel`
+change stops the stutter after many skips and the reconnect loop, whether the
+`AbortError` fix removes the extra taps after a restart, and whether the
+microphone close still stutters are the next owner test.
