@@ -403,6 +403,21 @@ export function createViewer(
     active.delete(range.id)
   }
 
+  /**
+   * §28.93: a range is done for the worker only when every promised byte is in
+   * it. `rangeEnd` travels on the control channel and the last chunks on the
+   * bulk channel, so on a slow link the end can arrive first; closing the
+   * worker's stream there handed the element a short 206, and Safari asked for
+   * the same range again and again (duplicate range lines, stalled element).
+   */
+  function completeRange(range: ActiveRange) {
+    if (active.get(range.id) !== range) return
+    active.delete(range.id)
+    range.port.postMessage({ t: 'end' })
+    status.ranges += 1
+    publish()
+  }
+
   /** A fetch from the Service Worker becomes a rangeReq on the data channel. */
   function openSwRange(header: string | null, port: MessagePort) {
     // §28.46: a stopped viewer has no movie to give. The worker's question is
@@ -425,8 +440,9 @@ export function createViewer(
 
     port.onmessage = (event: MessageEvent<{ t: string }>) => {
       if (event.data.t !== 'cancel') return
-      active.delete(id)
-      sendCtrl({ t: 'rangeCancel', id })
+      if (active.get(range.id) !== range) return
+      active.delete(range.id)
+      sendCtrl({ t: 'rangeCancel', id: range.id })
     }
 
     try {
@@ -462,7 +478,7 @@ export function createViewer(
    */
   function requestRemaining(range: ActiveRange) {
     if (range.next > range.end) {
-      closeRange(range)
+      completeRange(range)
       return
     }
     sendCtrl({ t: 'rangeReq', id: range.id, start: range.next, end: range.end })
@@ -646,11 +662,12 @@ export function createViewer(
     // (§28.45, §28.47).
     status.hostPosition = Math.max(0, expected)
 
-    // §28.91: on an iPhone or iPad a playing element can stop moving with no
-    // error — the timeline fill stays while the host goes on. A fresh source
-    // at the host's position brings it back. Limited, so a bad connection is
-    // not restarted for ever.
-    if (appleTouch && started && message.playing && !video.paused && !video.seeking && !video.ended && video.readyState >= 2) {
+    // §28.91/§28.93: on an iPhone or iPad a playing element can stop moving
+    // with no error — the timeline fill stays while the host goes on, and its
+    // own `seeking` flag can stay set for ever. A fresh source at the host's
+    // position brings it back. Limited, so a bad connection is not restarted
+    // for ever.
+    if (appleTouch && started && message.playing && !video.paused && !video.ended && video.readyState >= 2) {
       const now = localNow()
       const at = video.currentTime
       if (at < lastProgressAt || at > lastProgressAt + 0.05) {
@@ -722,11 +739,21 @@ export function createViewer(
       return
     }
 
+    // §28.93: on an iPhone or iPad a fresh source pays a second or more of
+    // startup, so a restart leaves it behind the host by more than the seek
+    // band at once. Restarting it again for that gap is a loop: only a real
+    // catch-up gap restarts a playing element there, and everything inside
+    // CATCHUP_DRIFT is left to the rate nudge, which closes it without a seek.
+    const onApplePlaying = appleTouch && !video.paused
+    const seekBand = onApplePlaying ? CATCHUP_DRIFT : DRIFT_HARD
     // §12.4: a nudge that has not closed the gap in 5 s is not working, and a
     // seek finishes what the rate change cannot.
     const escalating =
-      nudge !== null && localNow() - nudge.startedAt > NUDGE_SETTLE_MS && Math.abs(drift) > Math.abs(nudge.drift) - 0.05
-    if (Math.abs(drift) > DRIFT_HARD || escalating) {
+      !onApplePlaying &&
+      nudge !== null &&
+      localNow() - nudge.startedAt > NUDGE_SETTLE_MS &&
+      Math.abs(drift) > Math.abs(nudge.drift) - 0.05
+    if (Math.abs(drift) > seekBand || escalating) {
       // §28.54: a small correction has to land on data the element has, or it
       // starts the same round again; a guest that is properly behind has to be
       // taken to the host's playhead instead of waiting for a buffer that will
@@ -1045,9 +1072,9 @@ export function createViewer(
         } else if (message.t === 'rangeEnd') {
           const range = active.get(message.id)
           if (!range) return
-          closeRange(range)
-          status.ranges += 1
-          publish()
+          // §28.93: the end can arrive before the last chunks; the range
+          // completes in the bulk handler when the final byte is delivered.
+          if (range.next > range.end) completeRange(range)
         } else if (message.t === 'rangeErr') {
           const range = active.get(message.id)
           status.rangeFault = true
@@ -1055,7 +1082,14 @@ export function createViewer(
           noteRangeError(`#${message.id}: ${message.reason}`)
           if (range && range.retries < RANGE_RETRIES) {
             range.retries += 1
-            trace(`viewer: range ${message.id} retry ${range.retries} from ${range.next}`)
+            // §28.93: the retry gets a fresh request id. Chunks from the failed
+            // request already queued on the bulk channel still arrive under
+            // the old id and are dropped, instead of being counted into the
+            // retried range (which put duplicate bytes in the worker's stream).
+            active.delete(range.id)
+            range.id = nextRangeId++
+            active.set(range.id, range)
+            trace(`viewer: range ${range.id} retry ${range.retries} from ${range.next}`)
             requestRemaining(range)
             publish()
             return
@@ -1092,6 +1126,8 @@ export function createViewer(
         // it is then handed to the Service Worker by transfer, without another.
         const chunk = payload.slice().buffer
         range.port.postMessage({ t: 'chunk', data: chunk }, [chunk])
+        // §28.93: the last byte is in the worker, so the range can close.
+        if (range.next > range.end) completeRange(range)
       }
     }
     connection.onconnectionstatechange = () => {

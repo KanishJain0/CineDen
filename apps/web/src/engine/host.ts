@@ -394,6 +394,7 @@ export function createHost(
       const res = await fetch(`${base}/file`, { headers: { Range: `bytes=${start}-${end}` }, cache: 'no-store' })
       if (res.status !== 206 || !res.body) throw new Error(`companion answered HTTP ${res.status}`)
       const reader = res.body.getReader()
+      let sent = 0
       for (;;) {
         if (peer.closed || peer.cancelled.delete(id)) {
           await reader.cancel().catch(() => undefined)
@@ -407,8 +408,14 @@ export function createHost(
             return
           }
           await sendBulk(peer, id, value.subarray(offset, Math.min(offset + CHUNK_SIZE, value.byteLength)))
+          sent += Math.min(CHUNK_SIZE, value.byteLength - offset)
         }
       }
+      // §28.93: `rangeEnd` promises the worker its full Content-Length. A short
+      // read from the companion would close the worker's stream early and make
+      // the element re-ask the range, so it is a failed range and retried from
+      // where the bytes stopped.
+      if (sent !== end - start + 1) throw new Error('the range ended before its last byte')
       status.rangesServed += 1
       publish()
       sendCtrl(peer, { t: 'rangeEnd', id, ok: true })

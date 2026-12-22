@@ -4973,3 +4973,64 @@ HTML names `index-XjdaZpjX.js`.
 change stops the stutter after many skips and the reconnect loop, whether the
 `AbortError` fix removes the extra taps after a restart, and whether the
 microphone close still stutters are the next owner test.
+
+### 28.93 Short range answers on the iPhone; a restart loop born from restart startup (2026-12-22)
+
+**Owner test in room `VZNBC8` (visible host, 60 s faststart cut, §28.92 build).**
+The `Tap to hear the movie` prompt no longer came back after a reconnect and the
+sound returned after a reconnect. The rest matched the earlier test: after a few
+skips the sound stuttered and the reconnect loop ran; sometimes the picture was
+black while audio played and the red playhead stopped while the host marker went
+on. Screenshots (7) showed `Audio session: auto`, `Voice: off · 1 connected ·
+remote audio 1 playing / 1 element`, `playing · ready 4 · net 2`, `error:
+none`, `Video 1728×720`; `Ranges: 489 asked / 456 done`, then `527 / 494`, then
+`740 / 694`; each with the **same range header twice in a row** (`bytes=6111744-
+6553599`, `bytes=6144512-6553599`, `bytes=2686976-2949119`). Two screenshots
+showed `t 39.6s` frozen while the host marker moved on; another showed
+`Reconnecting the movie…` at `t 0:00`. The `Range errors` and `Last` lines were
+absent, so no `rangeErr` was sent in this test.
+
+**Fault 1: the worker's stream was closed before its last bytes arrived.**
+`host.ts` sends `rangeEnd` on the `ctrl` channel right after the last chunk is
+queued on the `bulk` channel. Those are two SCTP streams, so on a phone link
+`rangeEnd` can arrive first. `viewer.ts` then closed the worker stream at once
+and dropped the chunks that followed; the worker handed the element a 206 whose
+body was **shorter than its `Content-Length`**. Safari re-asked the same range
+again and again (the duplicate range lines and hundreds of asks), and the gaps
+in the byte stream made the decoder stutter, stop moving at `ready 4`, or keep
+audio without picture. The fix:
+
+- A range is now complete only when every byte of its span is in the worker
+  (`range.next > range.end`). `rangeEnd` just confirms it; the last chunk's
+  handler posts `end` and counts the range. No more short 206.
+- A retried range (`rangeErr`) gets a fresh request id, so chunks still queued
+  from the failed request are dropped by id instead of being counted twice into
+  the retried range (which also put duplicate bytes into the stream).
+- `host.ts` checks the bytes it sent against the promised range and throws (so
+  the viewer retries from where it stopped) instead of sending a short
+  `rangeEnd`.
+
+**Fault 2: a seek-restart was also treated as drift on an iPhone.**
+On an Apple touch guest, a fresh source needs a second or more of startup and
+range fetch, so once it is ready to play the host is already more than the 1 s
+seek band ahead. The heartbeat then called `hardSeek`, which on a playing iPhone
+is `seekRestart` again: restart, 1 s delay, behind again, restart — the
+reconnect loop. While the element plays on Apple touch, only a real catch-up
+gap (over `CATCHUP_DRIFT`, 5 s) restarts the source; a gap inside that band is
+left to the ±8% rate nudge, and the 5 s nudge escalation no longer seeks there.
+The stuck-element watchdog also no longer requires `!video.seeking`: WebKit can
+leave its own `seeking` flag set after a short or lost range, which hid a
+frozen element (the frozen `t 39.6s` screenshots) from the watchdog.
+
+**Not changed.** The range cancel on restart (§28.92), the seek restart
+(§28.91), the voice rebuild on mic close (§28.89) and the sound-blocked guard
+(§28.92) stay. The black picture with audio is the known iOS media-layer fault
+(§28.76); with the restarts gone it should be seen much less.
+
+**Checked:** `npm run typecheck --workspace apps/web` exit 0;
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace apps/web`
+exit 0 (`index-DaIifyYZ.js`, `viewer-DCqV4zeX.js`, `index-D-7jfhlS.css`).
+
+**Not proved:** neither fix was tried on an iPhone or in any browser here: the
+cross-channel reordering cannot be forced on loopback, and no iPhone is
+available in this workspace.
