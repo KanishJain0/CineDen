@@ -5034,3 +5034,291 @@ exit 0 (`index-DaIifyYZ.js`, `viewer-DCqV4zeX.js`, `index-D-7jfhlS.css`).
 **Not proved:** neither fix was tried on an iPhone or in any browser here: the
 cross-channel reordering cannot be forced on loopback, and no iPhone is
 available in this workspace.
+
+## §28.94 — Host stop-go loop: stop only for a viewer that stays dry; a shorter wait and a steady rate (2026-12-22)
+
+*Entries §28.94–§28.100 were rebuilt on 2026-12-23 from the code comments and
+the uncommitted diff after the working plan text was lost. The original test
+notes and build hashes of these entries are not available.*
+
+**Cause (`host.ts`).** A single `buffer` report below `HAVE_FUTURE_DATA` is a
+phone crossing a chunk boundary, not a stall. The host paused on it at once and
+waited for 3 s of buffer (`BUFFER_RESUME_AHEAD = 3`, §12.5), then paused again
+at the next boundary. A phone whose buffer never fills to 3 s got a stop-go
+loop that paused and restarted the movie every few seconds.
+
+**Change (`host.ts`).**
+
+- `Peer.drySince` records when the current dry streak began, 0 while the viewer
+  is playable. A `buffer` report that is not dry clears it. A viewer now counts
+  as waiting only when it has stayed dry for `BUFFER_CONFIRM_MS` (600 ms) and
+  its report is fresh; one dip does not pause the movie.
+- `BUFFER_RESUME_AHEAD` is 1 s instead of 3 s, and `BUFFER_PATIENCE_MS` is
+  1.5 s instead of 3 s: a stopped element does not keep fetching, so a long
+  wait was itself the cadence of the loop.
+
+**Change (`viewer.ts`).** For supported seats (outside Apple touch):
+
+- `targetRate(drift, moving)` has hysteresis: once a nudge is running it stops
+  below a lower line (`DRIFT_IGNORE * 0.6`) than it starts at (`DRIFT_IGNORE`),
+  so a gap sitting on the 100 ms edge does not toggle the rate on and off every
+  heartbeat.
+- The rate is rounded to whole percent (`Math.round(raw * 100) / 100`). A rate
+  write rebuilds the pitch-corrected audio renderer on a phone, and the linear
+  target changed value on every few milliseconds of drift. The rounded target
+  cuts the writes to a handful over a correction and stays inside §12.4's ±8 %
+  bands.
+
+**Not proved:** rebuilt text; no browser run was recorded for this entry.
+
+## §28.95 — iPhone keeps playback rate 1.0 (2026-12-22)
+
+**Owner test on iPhone (voice-off test).** With voice fully off, 43–51 s
+buffered and resyncs 0, the movie still stuttered from the first second, and
+the sync engine held `playbackRate` at 1.06–1.07 for the whole session. On iOS
+a non-1.0 rate is a pitch-preserved time stretch of the sound, and the stutter
+went with it.
+
+**Change (`viewer.ts`).** An Apple touch viewer now keeps rate 1.0 whatever its
+element is doing; a paused element does not fall into the rate bands either.
+The heartbeat has an Apple touch branch that sets rate 1, clears any nudge and
+returns before the §12.4 rate bands. This is outside the v1 support matrix
+(RULES D11); Chrome, Edge and Firefox keep the §12.4 rate nudge (RULES E2).
+`lastRestartAt` records when the source was last put back, for the §28.96
+restart cooldown.
+
+**Not proved:** rebuilt text; no iPhone was available in the workspace.
+
+## §28.96 — iPhone: a gap over 5 s restarts the source, with a cooldown (2026-12-22)
+
+**Change (`viewer.ts`).**
+
+- On Apple touch, with rate held at 1.0 (§28.95), a gap over `CATCHUP_DRIFT`
+  (5 s) while the host plays closes by a source restart (`seekRestart`), not
+  by a seek on the playing element (§28.91). The restart waits
+  `RESTART_COOLDOWN_MS` (10 s): a restart lands the viewer a few tenths of a
+  second behind the host, and a second restart before the fresh source settles
+  is the §28.93 loop.
+- A gap inside 5 s is left alone on Apple touch: no rate nudge and no seek.
+- The health band for `noteHealth` is `DRIFT_HARD` on Apple touch instead of
+  `DRIFT_SOFT`; a viewer that is never nudged is healthy up to the hard band.
+  Without this its stuck-restart and recovery budgets would never reset.
+- A stuck element still goes to the stuck watchdog (§28.91), which restarts it
+  without the cooldown.
+
+**Not proved:** rebuilt text; no iPhone was available in the workspace.
+
+## §28.97 — The free relay clock does not start at `until: 0` (2026-12-22)
+
+**Cause (`relay.ts`).** `until: 0` in a free answer from `/turn` means the room
+may relay and its twenty minutes have not started yet (§28.37). The clock
+starts with the first relayed byte. A budget tick that landed between the
+relayed pair appearing and `/turn/start` answering compared the clock with that
+0, saw it expired, and stopped the movie one second before the clock it had
+just asked for began.
+
+**Change (`relay.ts`).** In `createRelayBudget`'s refresh, a free answer counts
+as live only when `until > 0` and `Date.now() < until`. The spent flag is
+lifted only for a non-free answer or a live free window, and is set only when
+`until > 0` and the time is past it.
+
+## §28.98 — Fullscreen shows the live camera tiles over the film (2026-12-22)
+
+**Change (`Watching.tsx`).** Fullscreen shows the stage column only, so the
+chat column and its camera previews are out of sight. The live camera tiles
+(`liveCams`) now go over the film when the theater is on as well as when the
+chat is closed (`theater || !chatOpen`), so a guest in fullscreen can still see
+the other guests' cameras.
+
+## §28.99 — A chat button in the fullscreen control bar; phones get a compact seat strip (2026-12-22)
+
+**Change (`Watching.tsx`).** Fullscreen hides the chat column and left no way
+back to the chat: the old chat button over the stage showed only while the chat
+was closed, and the folded-chat button was outside the fullscreen element. The
+chat button now sits in the control bar whenever `theater` is on, so it hides
+and returns with the bar. A new helper `openChat()` exits browser or in-page
+fullscreen, opens the chat and clears the unread count; the fullscreen chat
+button and the folded-chat button both use it.
+
+**Change (`SeatPanel.tsx`, `Watching.tsx`).** On a phone the seats are now a
+compact one-row strip of thumbnails that scrolls sideways (64 px tall
+pictures, fixed card widths, `overflow-x-auto`), not a two-column grid. The old
+`wide` single-picture rule is removed. A live camera can no longer fill the
+chat sheet and hide the messages; on a wider screen the seats stay the
+one-column list.
+
+## §28.100 — Camera previews stay fixed in the chat column; a new message scrolls only the message area (2026-12-22)
+
+**Change (`Watching.tsx`).**
+
+- The camera previews (`SeatPanel`) were the first item in the message scroll
+  area, stuck to its top. They now sit in their own fixed header row above the
+  message area (`shrink-0 border-b bg-card px-5 py-3`) and the messages scroll
+  in their own `div` (`chatScroll`), so the previews stay in one place while
+  messages come in.
+- Auto-scroll on a new message uses `chatScroll.scrollTop =
+  chatScroll.scrollHeight` instead of `scrollIntoView({ block: 'end' })`.
+  `scrollIntoView` could also move the page outside the message area, which
+  pushed the film up the screen on a phone.
+
+## §28.101 — iPhone fullscreen keeps its stream; a gap over one second is closed at once (2026-12-22)
+
+**Owner report:** in fullscreen on a phone the picture keeps refreshing and
+many "Waiting for the connection." pauses come up. Between the devices there is
+sometimes a delay of about 2000 ms. The delay must not be more than 1000 ms.
+
+**Cause, fullscreen (`Watching.tsx`).** On an iPhone the Fullscreen button
+called `video.webkitEnterFullscreen()` (§28.81). That hands the video to the
+iOS system player, which takes the element out of the page and asks for the
+stream again. The Service Worker is not part of that player's read path in the
+same way, so the element went back to buffering (the waiting panel says
+"Waiting for the connection." when `buffering` is set) over and over. The
+in-page `theater` flag also stayed false, because `theater` was only
+`document.fullscreenElement === screen.current`, which native player fullscreen
+never sets.
+
+**Cause, delay (`viewer.ts`).** Rate stays 1.0 on Apple touch (§28.95), so the
+§12.4 rate bands cannot close a gap. The only Apple touch correction was a
+source restart for a gap over `CATCHUP_DRIFT` (5 s, §28.96), because a restart
+for 1 s used to loop: a restart lands 0.7–1.0 s behind. So a gap of 1–5 s (a
+stall, a fullscreen reload, a jump landing) was left alone and showed as about
+2000 ms of delay. RULES A2 asks for one second.
+
+**Change, fullscreen (`Watching.tsx`).** On iPhone/iPod the button no longer
+calls `webkitEnterFullscreen`. It turns on an in-page fullscreen instead
+(`inPageFull`): the stage column becomes `fixed inset-0 z-50`, the same stage
+that desktop fullscreen shows, so the film, the control bar, the live camera
+tiles and the chat button all work as in fullscreen. The video element stays in
+the page and its stream is not touched. `theater` is now
+`nativeTheater || inPageFull`. The same button leaves in-page fullscreen, and
+the chat button (`openChat`) leaves it too. When the browser refuses
+`requestFullscreen`, the stage falls back to the same in-page fullscreen in
+place of the native video player. Desktop and iPad still use the browser's
+element fullscreen.
+
+**Change, delay (`viewer.ts`).** On Apple touch, a gap over `DRIFT_HARD`
+(1 s) that is not a full catch-up is now closed by moving the playhead in
+place (`video.currentTime = expected`), at most once per
+`SPOT_SEEK_COOLDOWN_MS` (2.5 s), and not while the source is recovering. A gap
+over `CATCHUP_DRIFT` (5 s) still uses the full source restart when the restart
+cooldown has passed. Rate stays 1.0. Supported seats are unchanged: they seek
+at the same 1 s hard band.
+
+**Not proved:** no iPhone or real camera here, and native fullscreen cannot be
+seen in this test browser. The in-page fullscreen was checked by reading the
+code and by the typecheck/build only; it was not opened in a browser for this
+entry. The spot seek was not measured on a device; a plain seek while playing
+on an iPhone is the action §28.91 avoided because it could stutter sound or
+stop the element reading. If the element stops after a spot seek, the next
+step is a short restart that starts at the host's position plus the measured
+fetch lag, so its landing is inside one second.
+
+**Checked:** `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace @cineden/web` exit 0 (`index-CMseGZmL.js`, `viewer-NLLPfswP.js`, `index-BA1zHSbS.css`); preview deployed, operation `2f5bba7d-142c-4d10-81a4-bcebfb84b9e9` (2026-12-23T10:51:54Z–10:51:57Z); a cache-busted request (`CF-Cache-Status: MISS`) names `index-CMseGZmL.js` in the live HTML (an edge HIT still named the old file).
+
+**Proved:** the changes typecheck and build, and the preview serves the new bundle. **Not proved:** the fix was not tried in a browser or on an iPhone. To check: enter fullscreen on the iPhone and look for one continuous picture with no repeated waiting panel; watch `drift` in the video details and confirm it stays under 1000 ms.
+## §28.102 — Review of §28.101: one fullscreen state, one cooldown, no spot-seek loop (2026-12-23)
+
+**Review request:** read §28.101 with fresh eyes, simplify it, and check that the
+in-page fullscreen leaves no stale state and that the spot seek cannot loop or
+fight the source restart.
+
+**Faults found and fixed in `Watching.tsx`.**
+1. The key handler was registered in an effect whose deps did not include
+   `goFullscreen`, so the `F` key ran the first render's copy with `inPageFull`
+   always false. While in-page fullscreen was on, `F` tried the native request
+   instead of leaving it. `goFullscreen` and `openChat` now sit above the key
+   effect and are in its deps.
+2. The `C` key called `setChatOpen((current) => !current)` directly. From
+   in-page fullscreen that opened the chat under the fixed stage, so the chat
+   opened out of sight. Opening now goes through `openChat`, which leaves
+   fullscreen first.
+3. `Escape` did nothing in in-page fullscreen (desktop/tablet fallback); it now
+   leaves it.
+4. The in-page stage now has `h-[100dvh]` with `inset-0`, so its bottom bar sits
+   above the phone's own toolbar instead of behind it.
+
+**Faults found and fixed in `viewer.ts`.**
+1. The spot seek was an `else if` of the catch-up branch, so a gap over
+   `CATCHUP_DRIFT` during the 10 s restart cooldown fell through to a plain
+   seek. That seek fought the restart it belonged to. A gap over 5 s is now
+   only handled by the restart branch; until its cooldown passes the element
+   is left alone.
+2. A spot seek moves `currentTime`, which the stuck watchdog reads as progress.
+   A frozen element could be seeked every 2.5 s for ever and never reach the
+   5 s stuck restart. A spot seek now also needs `stuckSince === 0`, so a
+   frozen element goes to the stuck restart as before.
+3. One cooldown now covers a restart and an in-place seek
+   (`Math.max(lastRestartAt, lastSpotSeekAt)`), so a fresh source is not
+   seeked again while it settles.
+4. A spot seek now calls `maySeekTo(expected)` first, as the supported seats
+   do, so it never cancels the range the element is waiting for. The
+   `!recovering` test was removed as dead: a recovering source has
+   `readyState < 2` and returns above it.
+
+**Not proved:** no iPhone and no real camera here; nothing was tried in a
+browser for this entry either. The `stuckSince` value and the cooldown order
+were checked by reading the code only.
+
+**Checked:** `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace @cineden/web` exit 0 (`index-vknnuNeA.js`, `viewer-DI913Nab.js`, `index-Bp4Xlcqf.css`); preview deployed, operation `902d7c4b-a090-47fd-9e06-5a13023ebb5f` (2026-12-23T11:04:36Z–11:04:39Z), requestId `3b7e9c2a-5f1d-4a6b-9c8e-1d2f3a4b5c6d`; a cache-busted request (`CF-Cache-Status: MISS`) names `index-vknnuNeA.js` in the live HTML (an edge HIT still named the old file). To check on the iPhone: fullscreen stays one continuous picture; `F`, Escape and the chat button leave it on a tablet or desktop fallback; `drift` stays under 1000 ms; a frozen picture restarts instead of being re-seeked every few seconds.
+
+## §28.103 — iPhone gap correction is a restart that lands ahead; each correction logs its drift (2026-12-23)
+
+**Request:** rework the iPhone gap correction so it cannot stutter sound or land
+behind, and log each correction's drift in the viewer status.
+
+**Change, correction (`viewer.ts`).** The §28.101 in-place spot seek is gone:
+on an iPhone a seek while the movie plays stutters the sound and can stop the
+element reading (§28.91). An Apple touch gap over `DRIFT_HARD` (1 s) now uses
+the source restart (`seekRestart`), which drops the source and never seeks the
+playing element. It waits for `GAP_RESTART_COOLDOWN_MS` (4 s) and needs
+`stuckSince === 0`; a frozen element still goes to the stuck watchdog, and a
+catch-up gap over `CATCHUP_DRIFT` (5 s) still uses `RESTART_COOLDOWN_MS` (10 s).
+The old `SPOT_SEEK_COOLDOWN_MS` and `lastSpotSeekAt` state are removed.
+
+**Change, no landing behind (`viewer.ts`).** A fresh source starts reading a
+beat after it is told where to go (0.7–1.0 s behind, §28.96). On Apple touch
+only, `loadedmetadata` aims past the host's playhead by a lead
+(`landingLeadMs`, starts at 0.8 s, capped at 900 ms so it stays under RULES
+A2's one-second bound), taken from `hostNow()` (last synced `hostPosition` plus
+the time since). The first heartbeat where the fresh source plays again reads
+the drift, which is the lead's error: one step moves `landingLeadMs` by that
+much (`landingLeadMs + drift`), clamped, with no stored lag figure. The lead
+is not used while the host is paused, and the target is clamped to
+`duration - 0.05`. Supported seats keep `Math.max(position, hostPosition)`.
+
+**Change, status (`viewer.ts`, `Watching.tsx`).** `ViewerStatus` has a new
+`corrections` list of `{ kind, driftMs, leadMs }` (last 8, newest last); `kind`
+is `gap`, `catch-up` or `stuck`. Each correction adds one entry and one
+`resyncs` count, writes a trace line, and appears in `__cinedenMovie`. The
+video details panel shows the last three entries under "Corrections:".
+
+**Not proved:** no iPhone here and no browser run for this entry. The lead,
+the landing measurement and the cooldown were checked by reading the code and
+by the typecheck/build only. If a restart still lands behind (lag over the
+900 ms cap), the cooldown stops a loop but the gap stays until the lag falls.
+
+**Follow-up fix, same entry.** `applySeek` stored the raw seek target in
+`status.hostPosition` without a time stamp, so `hostNow()` extrapolated it from
+the previous sync's time. All three `applySeek` paths now store the
+extrapolated target `target` and set `hostPositionAt = localNow()`.
+`landingLeadMs` is now cleared on pause (`applyPause` and the paused `sync`
+branch), so a stalled element is not measured as landing lag.
+
+**Review, same entry.**
+1. The lead and `hostNow()` were applied to every seat in `loadedmetadata`;
+   they are now Apple touch only, and supported seats keep the old target.
+2. The landing measurement is simpler: one lead figure (`landingLeadMs`) and
+   one `landingCheck` flag replace the separate lag figure, the 100 ms margin
+   and the 50/50 smooth. One step of `lead + drift` lands the lead on the real
+   delay. `LANDING_MARGIN_MS` and `gapLeadMs()` clamping are gone.
+3. The pause path also clears `landingCheck` in the element's `pause` event, so
+   a browser pause and resume is not measured as a landing. `applySeek` clears
+   it at the top, so a host seek while paused is not measured either. The
+   measurement also needs `stuckSince === 0`.
+4. Cooldowns: the gap branch needs 4 s since the last restart and the catch-up
+   branch 10 s; both measure from `restartSource`, so a correction after a
+   catch-up restart waits its own cooldown. A stuck restart still bypasses the
+   cooldown but needs 5 s without movement, and it clears `landingCheck`.
+
+**Checked:** `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace @cineden/web` exit 0 (`index-B8t_1Az1.js`, `viewer-BLoKS8BL.js`, `index-Bp4Xlcqf.css`); preview deployed, operation `7224c4c0-af97-4b29-b3fe-36b7e9f1daa4` (2026-12-23T13:02:13Z–13:02:16Z), requestId `a2d9f0b4-6c17-4e83-9f52-0b8e7d1c3a46`; a cache-busted request (`CF-Cache-Status: MISS`) names `index-B8t_1Az1.js` in the live HTML.
+

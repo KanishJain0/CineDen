@@ -60,18 +60,16 @@ type Props = {
  */
 export function SeatPanel({ self, others, devices, onDevices }: Props) {
   /**
-   * §28.72.7: on a phone the tiles are a two-column grid, but a tile with no
-   * picture takes the whole row, and a single picture does too — one picture in
-   * one cell left an empty cell beside it that read as a tile that failed to
-   * load. Two pictures split the row.
+   * §28.99: on a phone the seats are a compact one-row strip of thumbnails
+   * that scrolls sideways, so a live camera can never fill the whole chat
+   * sheet and hide the messages. On a wider screen the seats stay the
+   * one-column list they were.
    */
-  const pictures = (self.stream ? 1 : 0) + others.filter((one) => one.cameraOn && one.stream).length
   return (
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-1">
+    <div className="flex items-stretch gap-2 overflow-x-auto md:grid md:grid-cols-1 md:overflow-visible">
       <SeatCard
         name={`${self.name} (you)`}
         stream={self.stream}
-        wide={pictures === 1}
         talking={self.talking}
         micOpen={self.micOn}
         controls={
@@ -117,7 +115,6 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
           key={one.id}
           name={one.name}
           stream={one.cameraOn ? one.stream : null}
-          wide={pictures === 1}
           talking={one.talking}
           micOn={one.micOn}
           cameraOn={one.cameraOn}
@@ -138,13 +135,11 @@ type CardProps = {
   micOn?: boolean
   /** §28.72: the camera of the person on this tile is sending. */
   cameraOn?: boolean
-  /** §28.72.7: the only picture in the column, so it takes the whole row. */
-  wide?: boolean
   /** Camera, microphone and settings, on this tab's own tile only. */
   controls?: ReactNode
 }
 
-function SeatCard({ name, stream, talking, wide = false, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
+function SeatCard({ name, stream, talking, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
   const [collapsed, setCollapsed] = useState(false)
   const label = [talking ? `${name}, talking` : name, micOpen || micOn ? 'microphone on' : 'microphone off', cameraOn ? 'camera on' : null]
     .filter(Boolean)
@@ -192,7 +187,9 @@ function SeatCard({ name, stream, talking, wide = false, micOpen = false, micOn 
       <div
         role="group"
         aria-label={label}
-        className="col-span-2 self-start overflow-hidden rounded-md border bg-background md:col-span-1"
+        className={`shrink-0 self-start overflow-hidden rounded-md border bg-background ${
+          controls ? 'w-36 md:w-auto' : 'w-auto max-w-48'
+        }`}
       >
         {line()}
         {controls && <div className="grid grid-cols-3 divide-x border-t">{controls}</div>}
@@ -208,7 +205,7 @@ function SeatCard({ name, stream, talking, wide = false, micOpen = false, micOn 
   /** §28.68: a folded tile is the same row, with the button that unfolds it. */
   if (collapsed) {
     return (
-      <div role="group" aria-label={label} className="self-start rounded-md border bg-background">
+      <div role="group" aria-label={label} className="w-32 shrink-0 self-start rounded-md border bg-background md:w-auto">
         {line(
           <Button
             variant="quiet"
@@ -229,9 +226,13 @@ function SeatCard({ name, stream, talking, wide = false, micOpen = false, micOn 
     <div
       role="group"
       aria-label={label}
-      className={`self-start overflow-hidden rounded-md border bg-background ${wide ? 'col-span-2 md:col-span-1' : ''}`}
+      className={`w-32 shrink-0 self-start overflow-hidden rounded-md border bg-background md:w-auto ${
+        controls ? 'max-md:w-36' : ''
+      }`}
     >
-      <div className="relative aspect-video w-full">
+      {/* §28.99: a phone thumbnail is 64 px tall, so even three live cameras
+          leave the messages the rest of the chat sheet. */}
+      <div className="relative aspect-video w-full max-md:aspect-auto max-md:h-16">
         <Preview stream={stream} />
         <span className="absolute inset-x-0 bottom-0 truncate bg-background/70 px-1.5 py-0.5 text-[10px]">{name}</span>
         <Button
