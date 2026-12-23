@@ -164,6 +164,8 @@ export function Watching({
   const voice = useRef<Voice | null>(null)
   const camera = useRef<Camera | null>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
+  /** §28.100: the message scroll area itself, so a new message scrolls only it. */
+  const chatScroll = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [dur, setDur] = useState(0)
@@ -173,7 +175,15 @@ export function Watching({
   const [vol, setVol] = useState(80)
   const [chatOpen, setChatOpen] = useState(true)
   /** §28.73: the stage is the fullscreen element, so the film owns the screen. */
-  const [theater, setTheater] = useState(false)
+  const [nativeTheater, setNativeTheater] = useState(false)
+  /**
+   * §28.101: on an iPhone the element's own fullscreen player takes the video
+   * out of the page and reloads its stream — constant refresh and "waiting for
+   * the connection" pauses. The stage is made fullscreen inside the page
+   * instead, so the element and its stream stay where they are.
+   */
+  const [inPageFull, setInPageFull] = useState(false)
+  const theater = nativeTheater || inPageFull
   const [unread, setUnread] = useState(0)
   const [draft, setDraft] = useState('')
   /** §28.49: this tab's quick reactions, and whether they are being edited. */
@@ -555,6 +565,48 @@ export function Watching({
     [isHost, me, notify],
   )
 
+  /**
+   * §28.73: the page used to go fullscreen, and the header and the chat came
+   * with it, so the film stayed a strip. Only the stage column goes now.
+   * §28.101: an iPhone no longer opens the element's own fullscreen player
+   * (`webkitEnterFullscreen`). That player takes the video out of the page,
+   * reloads the stream and leaves it buffering again and again. The stage is
+   * made fullscreen inside the page instead: the fixed stage covers the
+   * viewport and the video keeps its stream. iPad and desktop still use the
+   * browser's element fullscreen; a refused request falls back to the same
+   * in-page stage.
+   */
+  const goFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => undefined)
+      return
+    }
+    if (inPageFull) {
+      setInPageFull(false)
+      return
+    }
+    const target = screen.current
+    if (/iPhone|iPod/.test(navigator.userAgent) || !target?.requestFullscreen || document.fullscreenEnabled === false) {
+      setInPageFull(true)
+      return
+    }
+    void target
+      .requestFullscreen({ navigationUI: 'hide' })
+      .catch(() => setInPageFull(true))
+  }
+  /**
+   * §28.99: the chat column sits outside the fullscreen element, so opening
+   * the chat from fullscreen leaves fullscreen first. The button that calls
+   * this in fullscreen lives in the control bar, so it fades and returns with
+   * the bar instead of floating on its own.
+   */
+  const openChat = () => {
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined)
+    setInPageFull(false)
+    setChatOpen(true)
+    setUnread(0)
+  }
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.target as HTMLElement).closest('textarea,input')) return
@@ -567,12 +619,18 @@ export function Watching({
       else if ((event.key === 'v' || event.key === 'V') && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (!event.repeat) setMic(true)
       } else if (event.key === 'm' || event.key === 'M') setMuted((current) => !current)
-      else if (event.key === 'c' || event.key === 'C') setChatOpen((current) => !current)
-      else if (event.key === 'f' || event.key === 'F') goFullscreen()
+      // §28.102: opening the chat from in-page fullscreen leaves fullscreen, as
+      // the bar's own chat button does. A plain toggle left the fixed stage
+      // over the chat, so the chat opened out of sight.
+      else if (event.key === 'c' || event.key === 'C') {
+        if (chatOpen) setChatOpen(false)
+        else openChat()
+      } else if (event.key === 'f' || event.key === 'F') goFullscreen()
+      else if (event.key === 'Escape' && inPageFull) setInPageFull(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggle, seek, setMic])
+  }, [toggle, seek, setMic, chatOpen, inPageFull, goFullscreen, openChat])
 
   // Letting go of V closes the microphone, and so does losing the window: a tab
   // switched away with the microphone open must not keep sending (§14.1).
@@ -687,7 +745,10 @@ export function Watching({
     const added = msgs.length - seen.current
     if (added > 0 && !chatOpen) setUnread((current) => current + added)
     seen.current = msgs.length
-    chatEnd.current?.scrollIntoView({ block: 'end' })
+    // §28.100: scroll only the message area. `scrollIntoView` can also move
+    // the page outside it, which pushed the film up the screen on a phone.
+    const area = chatScroll.current
+    if (area) area.scrollTop = area.scrollHeight
   }, [msgs, chatOpen])
 
   const send = () => {
@@ -768,34 +829,10 @@ export function Watching({
         .catch(() => undefined)
     }
   }
-  /**
-   * §28.72: a phone does not make an element fullscreen, only its own video
-   * player — so the document request is tried and the element's player is the
-   * fallback. Without it the button did nothing on an iPhone.
-   */
-  const goFullscreen = () => {
-    const element = video.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => undefined)
-      return
-    }
-    // §28.73: the page used to go fullscreen, and the header and the chat came
-    // with it, so the film stayed a strip. Only the stage column goes now.
-    // §28.81: an iPhone opens the element's own player straight from the tap.
-    // Waiting for a `requestFullscreen` promise to reject can lose the gesture,
-    // and WebKit may then refuse to open the player at all.
-    const target = screen.current
-    const applePhone = /iPhone|iPod/.test(navigator.userAgent)
-    if (!target?.requestFullscreen || document.fullscreenEnabled === false || (applePhone && element?.webkitEnterFullscreen)) {
-      element?.webkitEnterFullscreen?.()
-      return
-    }
-    void target.requestFullscreen({ navigationUI: 'hide' }).catch(() => element?.webkitEnterFullscreen?.())
-  }
   // The browser owns the exit (Esc, a swipe, the system button), so the layout
   // follows it instead of keeping a second idea of "fullscreen".
   useEffect(() => {
-    const sync = () => setTheater(document.fullscreenElement === screen.current)
+    const sync = () => setNativeTheater(document.fullscreenElement === screen.current)
     document.addEventListener('fullscreenchange', sync)
     return () => document.removeEventListener('fullscreenchange', sync)
   }, [])
@@ -979,7 +1016,14 @@ export function Watching({
           becomes the right-hand column it is on a desktop, so the film keeps
           the width it was rotated for instead of a 67 px strip. */}
       <div className="flex min-h-0 flex-1 flex-col max-md:landscape:flex-row md:flex-row">
-        <div ref={screen} className="relative flex min-w-0 flex-1 flex-col bg-background">
+        <div
+          ref={screen}
+          className={`relative flex min-w-0 flex-1 flex-col bg-background ${
+            // §28.101: the in-page fullscreen stage covers the whole viewport;
+            // `dvh` keeps its bottom bar above the phone's own toolbar.
+            inPageFull ? 'fixed inset-0 z-50 h-[100dvh]' : ''
+          }`}
+        >
           <div
             className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden ${
               theater ? 'bg-black' : 'bg-background'
@@ -1104,6 +1148,21 @@ export function Watching({
                   </div>
                 )}
                 {!isHost && viewerStatus && (
+                  <p>
+                    Buf {viewerStatus.ahead.toFixed(1)}s · drift {Math.round(viewerStatus.driftNowMs)}ms · rate{' '}
+                    {viewerStatus.rateNow.toFixed(2)} · resyncs {viewerStatus.resyncs}
+                  </p>
+                )}
+                {!isHost && viewerStatus && viewerStatus.corrections.length > 0 && (
+                  <p className="break-all">
+                    Corrections:{' '}
+                    {viewerStatus.corrections
+                      .slice(-3)
+                      .map((one) => `${one.kind} ${one.driftMs}ms (lead ${one.leadMs}ms)`)
+                      .join(' | ')}
+                  </p>
+                )}
+                {!isHost && viewerStatus && (
                   <p className="break-all">
                     Ranges: {viewerStatus.rangesRequested} asked / {viewerStatus.ranges} done
                     {viewerStatus.rangeFault ? ' · FAULT' : ''}
@@ -1141,37 +1200,15 @@ export function Watching({
 
             {/* §28.56: a camera over the movie is a camera covering the movie, so
                 with the chat open the tiles live in that column and only fall
-                back to the stage when there is no column to sit in. */}
-            {!chatOpen &&
+                back to the stage when there is no column to sit in.
+                §28.98: fullscreen shows the stage column only, so the chat
+                column and its previews are out of sight. The tiles go over the
+                film there even when the chat is open, or a guest in fullscreen
+                could not see the other guests' cameras at all. */}
+            {(theater || !chatOpen) &&
               liveCams.map((one, index) => (
                 <CameraTile key={one.id} seat={one.id} stream={one.stream} index={index} name={camName(one.id)} />
               ))}
-
-            {/* §28.73: the folded chat is outside the fullscreen element, so
-                fullscreen gets its own button. Opening the chat leaves
-                fullscreen, because the chat cannot be shown over the film. */}
-            {theater && !chatOpen && (
-              <Button
-                variant="quiet"
-                size="icon"
-                className={`absolute right-3 top-3 z-30 size-10 rounded-full border bg-card transition-opacity ${
-                  idle ? 'pointer-events-none opacity-0' : 'opacity-100'
-                }`}
-                aria-label="Open chat"
-                onClick={() => {
-                  void document.exitFullscreen?.().catch(() => undefined)
-                  setChatOpen(true)
-                  setUnread(0)
-                }}
-              >
-                <MessageSquare className="size-4" />
-                {unread > 0 && (
-                  <span className="absolute right-0 top-0 grid size-5 place-items-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-                    {unread}
-                  </span>
-                )}
-              </Button>
-            )}
 
             {link === 'unreachable' && (
               <div
@@ -1422,6 +1459,26 @@ export function Watching({
                 </Button>
               </>
             )}
+            {/* §28.99: fullscreen hides the chat column and left no way back to
+                the chat. This button is in the control bar, so it hides and
+                returns with the bar. Opening the chat leaves fullscreen. */}
+            {theater && (
+              <Button
+                variant="quiet"
+                size="icon"
+                className="relative size-8 shrink-0 sm:size-9"
+                aria-label="Open chat"
+                title="Open chat — leaves full screen"
+                onClick={openChat}
+              >
+                <MessageSquare />
+                {unread > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 grid size-4 place-items-center rounded-full bg-primary text-[9px] font-bold text-primary-foreground">
+                    {unread}
+                  </span>
+                )}
+              </Button>
+            )}
             <Button
               variant="quiet"
               size="icon"
@@ -1456,30 +1513,29 @@ export function Watching({
               </Button>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-              {/* §28.56: the camera previews belong in this column rather than over the
-                  film. They are the first thing in the scroll area and stick there on
-                  desktop; on a phone the sheet is only a third of the screen tall, so a
-                  fixed strip would have pushed the message field off the screen. Two-up
-                  on a phone, one full-width tile per person once the column is 320 px. */}
-              <div className="sticky top-0 z-10 bg-card pb-1">
-                <SeatPanel
-                  self={{
-                    name: me,
-                    stream: camera.current?.local() ?? null,
-                    cameraOn: cameraLive,
-                    micOn: talking,
-                    talking,
-                    cameraNote: cameraReason,
-                    micNote: voiceStatus?.state === 'blocked' ? (voiceStatus.error ?? 'Microphone blocked') : null,
-                    onCamera: toggleCamera,
-                    onMic: setMic,
-                  }}
-                  others={seats}
-                  devices={devices}
-                  onDevices={setDevices}
-                />
-              </div>
+            {/* §28.100: the camera previews sit in the chat column, outside the
+                message scroll area, so they stay in one place while messages
+                come in. §28.99: on a phone they are one compact row of
+                thumbnails (64 px pictures), so the messages keep the space. */}
+            <div className="z-10 shrink-0 border-b bg-card px-5 py-3">
+              <SeatPanel
+                self={{
+                  name: me,
+                  stream: camera.current?.local() ?? null,
+                  cameraOn: cameraLive,
+                  micOn: talking,
+                  talking,
+                  cameraNote: cameraReason,
+                  micNote: voiceStatus?.state === 'blocked' ? (voiceStatus.error ?? 'Microphone blocked') : null,
+                  onCamera: toggleCamera,
+                  onMic: setMic,
+                }}
+                others={seats}
+                devices={devices}
+                onDevices={setDevices}
+              />
+            </div>
+            <div ref={chatScroll} className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
               {msgs.length === 0 && <p className="text-sm text-muted-foreground">No messages yet.</p>}
               {msgs.map((message, index) => {
                 if (message.notice) {
@@ -1648,10 +1704,7 @@ export function Watching({
         ) : (
           <Button
             variant="quiet"
-            onClick={() => {
-              setChatOpen(true)
-              setUnread(0)
-            }}
+            onClick={openChat}
             aria-label="Open chat"
             className="absolute bottom-24 right-4 z-20 flex size-12 items-center justify-center rounded-full border bg-card md:static md:h-auto md:w-10 md:rounded-none md:border-y-0 md:border-r-0"
           >

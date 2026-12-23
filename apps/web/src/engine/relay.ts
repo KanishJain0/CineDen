@@ -186,13 +186,20 @@ export function createRelayBudget(onChange: (state: RelayState) => void): RelayB
     state.allowance = access.kind
     state.until = access.kind === 'free' ? access.until : 0
     if (state.mode !== 'relayed') return
-    if (state.spent && state.why === 'time' && access.kind !== 'free') {
+    // §28.97: `until: 0` in a free answer means the room may relay and its
+    // twenty minutes have not started yet (§28.37) — /turn says that before ICE
+    // knows the path, and the clock starts with the first relayed byte. A tick
+    // that landed between the relayed pair appearing and `/turn/start`
+    // answering compared the clock with that 0 and stopped the movie one second
+    // before the clock it had just asked for began.
+    const live = access.kind === 'free' && access.until > 0 && Date.now() < access.until
+    if (state.spent && state.why === 'time' && (access.kind !== 'free' || live)) {
       state.spent = false
       state.why = null
       trace('relay: limit lifted')
       return
     }
-    if (access.kind === 'free' && Date.now() >= access.until && !state.spent) {
+    if (access.kind === 'free' && access.until > 0 && Date.now() >= access.until && !state.spent) {
       state.spent = true
       state.why = 'time'
       trace('relay: free session ended, stopping playback')

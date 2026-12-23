@@ -49,6 +49,17 @@ export type ViewerStatus = {
   rangesSeen: string[]
   /** §28.90: the browser refused sound on the first play, so the movie started muted. */
   soundBlocked: boolean
+  /** §28.103: each automatic gap correction, newest last: the kind, the drift it saw, and the lead it aimed with. */
+  corrections: GapCorrection[]
+}
+
+/** §28.103: one gap correction, logged so the viewer status says what it saw and did. */
+export type GapCorrection = {
+  kind: 'gap' | 'catch-up' | 'stuck'
+  /** Host minus viewer at the correction, in ms: positive means the viewer was behind. */
+  driftMs: number
+  /** How far ahead of the host's playhead the fresh source was aimed, in ms. */
+  leadMs: number
 }
 
 type ActiveRange = {
@@ -133,6 +144,25 @@ const RECOVERY_HEAD_WINDOW = 1024 * 1024
 const STUCK_RESTART_MS = 5000
 /** §28.91: automatic stuck restarts allowed before a healthy run resets them. */
 const MAX_STUCK_RESTARTS = 3
+/**
+ * §28.96: on an iPhone or iPad the source is never nudged with a playback
+ * rate, so a large gap is closed by a source restart. This is the least time
+ * between two of those restarts: a restart lands the viewer a few tenths of a
+ * second behind the host, and a fresh source restarted again before it has
+ * settled is the §28.93 loop.
+ */
+const RESTART_COOLDOWN_MS = 10_000
+/**
+ * §28.103: on Apple touch a fresh source starts reading again a beat after it
+ * is told where to go. That beat is what put a restart 0.7–1.0 s behind the
+ * host (§28.96), so an Apple touch restart aims this far past the host's
+ * playhead. The lead starts at §28.96's 0.8 s, is corrected by the drift seen
+ * after each landing, and stays under RULES A2's one-second bound.
+ */
+const LANDING_DEFAULT_MS = 800
+const LANDING_MAX_MS = 900
+/** §28.103: least time between two automatic gap restarts on Apple touch. */
+const GAP_RESTART_COOLDOWN_MS = 4000
 
 /** §28.91: every browser on an iPhone or iPad runs WebKit. */
 function isAppleTouch(): boolean {
@@ -206,6 +236,7 @@ export function createViewer(
     rangeErrors: [],
     rangesSeen: [],
     soundBlocked: false,
+    corrections: [],
   }
   /** §28.77: the same movie state the details panel shows, also readable from the phone's console. */
   function exposeMovie() {
@@ -228,6 +259,7 @@ export function createViewer(
       rangeErrors: [...status.rangeErrors],
       rangesSeen: [...status.rangesSeen],
       lastError: status.lastError,
+      corrections: status.corrections.map((correction) => ({ ...correction })),
     }
   }
   const publish = () => {
@@ -277,6 +309,13 @@ export function createViewer(
   let lastProgressAt = 0
   let stuckSince = 0
   let stuckRestarts = 0
+  /** §28.95: when the source was last put back, for the restart cooldown. */
+  let lastRestartAt = 0
+  /** §28.103: when the host position was last measured here, so a restart can aim at where the host is now. */
+  let hostPositionAt = 0
+  /** §28.103: how far ahead of the host an Apple touch restart aims, and whether one is waiting to be measured. */
+  let landingLeadMs = LANDING_DEFAULT_MS
+  let landingCheck = false
   const appleTouch = isAppleTouch()
   /** §28.46: every listener this viewer registers, removed together on stop(). */
   const listeners = new AbortController()
@@ -537,8 +576,10 @@ export function createViewer(
     status.recovering = true
     status.state = why
     recoverTo = Math.max(0, target)
+    landingCheck = false
     stuckSince = 0
     lastProgressAt = 0
+    lastRestartAt = localNow()
     for (const range of [...active.values()]) closeRange(range, why)
     publish()
     video.pause()
@@ -569,6 +610,29 @@ export function createViewer(
     restartSource(target, why)
   }
 
+  /** The host's playhead now, from the last sync and the time since it (host plays at rate 1). */
+  function hostNow(): number {
+    if (hostPlaying === false || !clock.synced()) return status.hostPosition
+    return status.hostPosition + Math.max(0, (localNow() - hostPositionAt) / 1000)
+  }
+
+  /** §28.103: the lead an Apple touch restart aims with. */
+  function gapLeadMs(): number {
+    return Math.max(0, Math.min(LANDING_MAX_MS, landingLeadMs))
+  }
+
+  /** §28.103: count a correction and log the drift it saw in the viewer status. */
+  function noteCorrection(kind: GapCorrection['kind'], drift: number) {
+    const entry: GapCorrection = {
+      kind,
+      driftMs: Math.round(drift * 1000),
+      leadMs: Math.round(gapLeadMs()),
+    }
+    status.corrections = [...status.corrections.slice(-7), entry]
+    status.resyncs += 1
+    trace(`viewer: ${kind} correction at drift ${entry.driftMs}ms, lead ${entry.leadMs}ms`)
+  }
+
   /** §12.4: nudges stay inaudible (pitch preserved) and inside ±8%. */
   function setRate(rate: number) {
     status.rateNow = rate
@@ -582,14 +646,22 @@ export function createViewer(
    * at 1.02, a 900 ms lag at ~1.08, and the rate is exactly 1.0 once the drift
    * is small enough to ignore.
    */
-  function targetRate(drift: number): number {
+  function targetRate(drift: number, moving: boolean): number {
     const magnitude = Math.abs(drift)
-    if (magnitude < DRIFT_IGNORE) return 1
+    // §28.94: once a nudge is running, it stops below a lower line than it
+    // starts at, so a gap sitting on the 100 ms edge does not toggle the rate
+    // on and off every heartbeat.
+    if (magnitude < (moving ? DRIFT_IGNORE * 0.6 : DRIFT_IGNORE)) return 1
     const nudge =
       magnitude < DRIFT_SOFT
         ? 0.02 + ((0.03 - 0.02) * (magnitude - DRIFT_IGNORE)) / (DRIFT_SOFT - DRIFT_IGNORE)
         : 0.05 + ((0.08 - 0.05) * (Math.min(magnitude, DRIFT_HARD) - DRIFT_SOFT)) / (DRIFT_HARD - DRIFT_SOFT)
-    return drift > 0 ? 1 + Math.min(nudge, MAX_NUDGE) : 1 - Math.min(nudge, MAX_NUDGE)
+    const raw = drift > 0 ? 1 + Math.min(nudge, MAX_NUDGE) : 1 - Math.min(nudge, MAX_NUDGE)
+    // §28.94: a rate write rebuilds the pitch-corrected audio renderer on a
+    // phone, and the linear target changed value every time the sampled gap
+    // moved a few milliseconds. Whole percent steps are still inside §12.4's
+    // bands and cut the writes to a handful over a correction.
+    return Math.round(raw * 100) / 100
   }
 
   /** A seek is the last band: rate and counters start over afterwards (§12.4). */
@@ -661,6 +733,7 @@ export function createViewer(
     // this figure, and an errored element reports no position of its own
     // (§28.45, §28.47).
     status.hostPosition = Math.max(0, expected)
+    hostPositionAt = localNow()
 
     // §28.91/§28.93: on an iPhone or iPad a playing element can stop moving
     // with no error — the timeline fill stays while the host goes on, and its
@@ -680,7 +753,7 @@ export function createViewer(
         if (healthyFor > HEALTHY_RESET_MS) stuckRestarts = 0
         if (stuckRestarts < MAX_STUCK_RESTARTS) {
           stuckRestarts += 1
-          trace('viewer: stuck element on iPhone, restarting the source')
+          noteCorrection('stuck', hostNow() - at)
           seekRestart(Math.max(status.hostPosition, at), 'restarting the stuck movie')
         }
       }
@@ -696,8 +769,12 @@ export function createViewer(
 
     const drift = expected - video.currentTime
     // §28.53: paused, seeking, or waiting on a buffer is not a healthy stretch,
-    // however well the numbers happen to line up.
-    noteHealth(message.playing && !video.paused && !video.seeking && Math.abs(drift) <= DRIFT_SOFT)
+    // however well the numbers happen to line up. §28.96: an Apple touch viewer
+    // is never nudged, so a drift under the hard band is its normal state and
+    // still counts as health — without it the stuck-restart and recovery
+    // budgets would never reset on an iPhone.
+    const healthBand = appleTouch ? DRIFT_HARD : DRIFT_SOFT
+    noteHealth(message.playing && !video.paused && !video.seeking && Math.abs(drift) <= healthBand)
     status.position = video.currentTime
     status.driftNowMs = drift * 1000
     status.driftMaxMs = Math.max(status.driftMaxMs, Math.abs(drift) * 1000)
@@ -710,6 +787,8 @@ export function createViewer(
       // seek on resume instead (§12.4).
       setRate(1)
       nudge = null
+      // §28.103: see applyPause.
+      landingCheck = false
       if (!video.paused) video.pause()
       publish()
       return
@@ -739,21 +818,60 @@ export function createViewer(
       return
     }
 
-    // §28.93: on an iPhone or iPad a fresh source pays a second or more of
-    // startup, so a restart leaves it behind the host by more than the seek
-    // band at once. Restarting it again for that gap is a loop: only a real
-    // catch-up gap restarts a playing element there, and everything inside
-    // CATCHUP_DRIFT is left to the rate nudge, which closes it without a seek.
-    const onApplePlaying = appleTouch && !video.paused
-    const seekBand = onApplePlaying ? CATCHUP_DRIFT : DRIFT_HARD
+    // §28.103: a source that has just been put back is playing again. The drift
+    // left is the lead's error: aim past it by that much next time. One step
+    // lands the lead on the delay actually seen, with no stored lag figure.
+    if (landingCheck && !video.paused && stuckSince === 0) {
+      landingCheck = false
+      landingLeadMs = Math.max(0, Math.min(LANDING_MAX_MS, Math.round(landingLeadMs + drift * 1000)))
+      trace(`viewer: landing drift ${Math.round(drift * 1000)}ms, next lead ${landingLeadMs}ms`)
+    }
+
+    // §28.95/§28.96: the voice-off test on the owner's iPhone (voice fully off,
+    // 43–51 s buffered, resyncs 0) still stuttered from the first second, and
+    // the sync engine was holding playbackRate at 1.06–1.07 for the whole
+    // session. On iOS a non-1.0 rate is a pitch-preserved time-stretch of the
+    // sound, and the stutter went with it. So an Apple touch viewer keeps rate
+    // 1.0, whatever its element is doing: a paused element must not fall into
+    // the rate bands below either.
+    //
+    // §28.103: a gap over RULES A2's one second is closed by a source restart
+    // with no seek on the playing element, because a seek while playing on an
+    // iPhone stutters the sound and can stop it reading (§28.91). The restart
+    // aims past the host by the measured landing lag, so it lands on the host
+    // instead of 0.7–1.0 s behind it (§28.96). A restart still waits for the
+    // gap cooldown and for a moving element: a frozen element belongs to the
+    // stuck watchdog and a real catch-up to RESTART_COOLDOWN_MS. This applies
+    // only to Apple touch, which is outside the v1 support matrix (RULES D11);
+    // every supported seat still uses the §12.4 rate bands.
+    if (appleTouch) {
+      setRate(1)
+      nudge = null
+      const now = localNow()
+      if (Math.abs(drift) > DRIFT_HARD && stuckSince === 0) {
+        if (Math.abs(drift) > CATCHUP_DRIFT) {
+          // §28.96: a real catch-up (asleep phone, host minutes ahead).
+          if (now - lastRestartAt >= RESTART_COOLDOWN_MS) {
+            noteCorrection('catch-up', drift)
+            seekRestart(expected, 'catching up with the host')
+          }
+        } else if (now - lastRestartAt >= GAP_RESTART_COOLDOWN_MS) {
+          // §28.103: RULES A2's one second. A restart, not a seek.
+          noteCorrection('gap', drift)
+          seekRestart(expected, 'closing the gap with the host')
+        }
+      }
+      publish()
+      return
+    }
+
     // §12.4: a nudge that has not closed the gap in 5 s is not working, and a
     // seek finishes what the rate change cannot.
     const escalating =
-      !onApplePlaying &&
       nudge !== null &&
       localNow() - nudge.startedAt > NUDGE_SETTLE_MS &&
       Math.abs(drift) > Math.abs(nudge.drift) - 0.05
-    if (Math.abs(drift) > seekBand || escalating) {
+    if (Math.abs(drift) > DRIFT_HARD || escalating) {
       // §28.54: a small correction has to land on data the element has, or it
       // starts the same round again; a guest that is properly behind has to be
       // taken to the host's playhead instead of waiting for a buffer that will
@@ -767,7 +885,7 @@ export function createViewer(
       return
     }
 
-    const rate = targetRate(drift)
+    const rate = targetRate(drift, nudge !== null)
     if (rate === 1) {
       setRate(1)
       nudge = null
@@ -802,6 +920,8 @@ export function createViewer(
       // §28.91: the pause a restart makes is not the guest or the browser
       // stopping the movie, so it must not start the old source again.
       if (recovering) return
+      // §28.103: a paused element is not landing from a restart any more.
+      landingCheck = false
       if (hostPlaying === true && !video.ended && video.src) {
         playSound()
       }
@@ -847,6 +967,9 @@ export function createViewer(
     status.pauseEvents += 1
     setRate(1)
     nudge = null
+    // §28.103: a paused element is not landing from a restart any more; a stall
+    // must not be read as landing lag.
+    landingCheck = false
     if (!video.paused) video.pause()
     status.position = video.currentTime
     publish()
@@ -866,12 +989,19 @@ export function createViewer(
       return
     }
     const target = Math.max(0, expected)
+    // §28.103: a host seek is a decision, not a landing; its drift is not the
+    // landing lag.
+    landingCheck = false
     // §28.54: a second seek to the place the element is already going is not a
     // decision, it is churn — it cancels the range the first one opened. A host
     // that jumps is followed once; only a target a whole band away counts as a
     // new one while the first is still landing.
+    // §28.103: the host position is the extrapolated playhead and its time is
+    // stamped here, so hostNow() does not add time from an old sync to a raw
+    // target.
     if (video.seeking && Math.abs(target - video.currentTime) < DRIFT_HARD) {
-      status.hostPosition = Math.max(0, position)
+      status.hostPosition = target
+      hostPositionAt = localNow()
       publish()
       return
     }
@@ -883,7 +1013,8 @@ export function createViewer(
       nudge = null
       status.resyncs += 1
       status.position = video.currentTime
-      status.hostPosition = Math.max(0, position)
+      status.hostPosition = target
+      hostPositionAt = localNow()
       publish()
       return
     }
@@ -892,7 +1023,8 @@ export function createViewer(
     nudge = null
     status.resyncs += 1
     status.position = video.currentTime
-    status.hostPosition = Math.max(0, position)
+    status.hostPosition = target
+    hostPositionAt = localNow()
     if (playing && video.paused) void video.play().catch(() => undefined)
     publish()
   }
@@ -1226,8 +1358,15 @@ export function createViewer(
         status.lastError = null
         // §28.91: while the host plays, go to where the host is now, not where
         // it was when the restart began, so the restart does not need a second
-        // seek to catch up.
-        const at = hostPlaying === false ? position : Math.max(position, status.hostPosition)
+        // seek to catch up. §28.103: on Apple touch only, aim past it by the
+        // landing lead, because the fresh source starts reading a beat later;
+        // a target without the lead lands behind the host.
+        let at = hostPlaying === false ? position : Math.max(position, status.hostPosition)
+        if (appleTouch && hostPlaying !== false) {
+          at = Math.max(position, hostNow()) + gapLeadMs() / 1000
+          landingCheck = true
+        }
+        if (Number.isFinite(video.duration)) at = Math.min(at, Math.max(0, video.duration - 0.05))
         video.currentTime = Math.max(0, at)
         if (hostPlaying !== false) playSound()
       },
@@ -1288,6 +1427,7 @@ export function createViewer(
       held = null
       recovering = false
       recoverTo = null
+      landingCheck = false
       clock.stop()
       signal.close()
       ctrl?.close()

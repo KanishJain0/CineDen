@@ -63,16 +63,26 @@ type Peer = {
   buffering: boolean
   ahead: number
   bufferAt: number
+  /** §28.94: when the current dry streak began, 0 while the viewer is not dry. */
+  drySince: number
 }
 
-/** §12.5: the host resumes once every viewer has this much buffered again. */
-const BUFFER_RESUME_AHEAD = 3
+/** §28.94: the host resumes once every viewer has this much buffered again. */
+const BUFFER_RESUME_AHEAD = 1
 /**
- * §12.5's 3 s cannot be the only way out: pausing the host also pauses the
- * viewer, and a stopped element does not keep fetching. Once nobody is dry any
- * more, this much patience is enough runway to start again.
+ * §28.94: how long a viewer must stay dry before the host stops for it. A
+ * single report below `HAVE_FUTURE_DATA` is a phone crossing a chunk boundary,
+ * not a stall; pausing on it froze everyone for the whole resume wait, and on a
+ * phone whose buffer never fills to 3 s the wait restarted the movie every few
+ * seconds.
  */
-const BUFFER_PATIENCE_MS = 3000
+const BUFFER_CONFIRM_MS = 600
+/**
+ * §12.5's wait cannot be long: pausing the host also pauses the viewer, and a
+ * stopped element does not keep fetching. §28.94: 1.5 s is enough runway to
+ * start again, and the old 3 s was itself the cadence of a stop-go loop.
+ */
+const BUFFER_PATIENCE_MS = 1500
 /** A report older than this is not evidence: a suspended tab stops sending. */
 const BUFFER_FRESH_MS = 2500
 /**
@@ -449,7 +459,14 @@ export function createHost(
     const now = localNow()
     let waiting: Peer | null = null
     for (const peer of peers.values()) {
-      if (peer.bufferAt > 0 && now - peer.bufferAt < BUFFER_FRESH_MS && peer.buffering) {
+      // §28.94: only a dry viewer that has stayed dry long enough stops the movie.
+      if (
+        peer.bufferAt > 0 &&
+        now - peer.bufferAt < BUFFER_FRESH_MS &&
+        peer.buffering &&
+        peer.drySince > 0 &&
+        now - peer.drySince >= BUFFER_CONFIRM_MS
+      ) {
         waiting = peer
         break
       }
@@ -548,6 +565,7 @@ export function createHost(
       buffering: false,
       ahead: 0,
       bufferAt: 0,
+      drySince: 0,
     }
     peers.set(id, peer)
 
@@ -593,9 +611,17 @@ export function createHost(
         peer.name = (message.name ?? '').slice(0, 24)
         refreshWaitingFor()
       } else if (message.t === 'buffer') {
+        const now = localNow()
         peer.buffering = message.buffering
         peer.ahead = message.ahead
-        peer.bufferAt = localNow()
+        peer.bufferAt = now
+        // §28.94: a dry streak is measured from its first report, and any
+        // playable report ends it, so one dip does not pause the movie.
+        if (message.buffering) {
+          if (peer.drySince === 0) peer.drySince = now
+        } else {
+          peer.drySince = 0
+        }
         refreshWaitingFor()
       } else if (message.t === 'camBytes') {
         // §28.66: a guest's camera is another connection per pair, and its
