@@ -836,6 +836,83 @@ export function Watching({
     document.addEventListener('fullscreenchange', sync)
     return () => document.removeEventListener('fullscreenchange', sync)
   }, [])
+  /**
+   * §17.7 (§28.104): hold a screen wake lock while the movie plays.
+   *
+   * The lock follows the `<video>` element on this tab, host or viewer: `play`
+   * asks for it; `pause`, `ended`, a media error, tab hide and leaving the
+   * room release it. The page asks again on the next visible beat if the movie
+   * still plays. An unsupported browser or a refusal is silent: the movie plays
+   * as before and no text on screen changes.
+   */
+  useEffect(() => {
+    const element = video.current
+    if (!element) return
+    let sentinel: WakeLockSentinel | null = null
+    let pending = false
+    let stopped = false
+    const release = () => {
+      const lock = sentinel
+      sentinel = null
+      if (!lock || lock.released) return
+      trace('wake lock: released')
+      void lock.release().catch(() => undefined)
+    }
+    const hold = () => {
+      // §28.104 review: a sentinel the browser has released must not block a
+      // new request, even when its `release` event has not run yet.
+      if (sentinel?.released) sentinel = null
+      if (stopped || pending || sentinel || element.paused || element.ended) return
+      if (document.visibilityState !== 'visible') return
+      const api = navigator.wakeLock
+      if (!api || typeof api.request !== 'function') return
+      pending = true
+      // The promise chain also catches a browser that throws from `request`.
+      void Promise.resolve()
+        .then(() => api.request('screen'))
+        .then((lock) => {
+          pending = false
+          if (stopped || element.paused || element.ended || document.visibilityState !== 'visible') {
+            void lock.release().catch(() => undefined)
+            return
+          }
+          sentinel = lock
+          trace('wake lock: held')
+          lock.addEventListener('release', () => {
+            if (sentinel !== lock) return
+            sentinel = null
+            trace('wake lock: released')
+          })
+        })
+        .catch(() => {
+          pending = false
+          trace('wake lock: refused')
+        })
+    }
+    const onPlay = () => hold()
+    const onPause = () => release()
+    const onVisible = () => {
+      // §28.104 review: release on hide here, not only when the browser drops
+      // the lock by itself.
+      if (document.visibilityState === 'visible') hold()
+      else release()
+    }
+    element.addEventListener('play', onPlay)
+    element.addEventListener('pause', onPause)
+    element.addEventListener('ended', onPause)
+    element.addEventListener('error', onPause)
+    document.addEventListener('visibilitychange', onVisible)
+    if (!element.paused) hold()
+    return () => {
+      stopped = true
+      element.removeEventListener('play', onPlay)
+      element.removeEventListener('pause', onPause)
+      element.removeEventListener('ended', onPause)
+      element.removeEventListener('error', onPause)
+      document.removeEventListener('visibilitychange', onVisible)
+      release()
+    }
+  }, [])
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
   const relayStopped = relay?.spent ? (relay.why === 'time' ? RELAY_TIME : RELAY_CAP) : null

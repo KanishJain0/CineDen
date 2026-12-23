@@ -839,6 +839,13 @@ status, file summary, and "Start" disabled until at least one viewer is ready.
 
 While playing, hold a screen wake lock. Release on pause, on room end, and on tab hide.
 
+**Built (2026-12-23, §28.104):** `Watching.tsx` asks for `navigator.wakeLock.request('screen')`
+when the movie `<video>` fires `play` (host or viewer), and releases it on `pause`, on
+`ended`, on a media error, on tab hide, and on unmount when the room ends or the tab
+leaves. The page asks again when the tab is visible if the movie still plays. An
+unsupported browser or a refused request is silent. Checked in one visible Chrome
+window for play, pause, resume, minimize/restore and leave.
+
 ---
 
 ## 18. Limits and known constraints
@@ -1074,8 +1081,9 @@ optional.
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass. *Built
 before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), keyboard shortcuts (§17.5),
-the camera (§14.3, §28.41) and most of §20's error states. *Left:* the installer, the update check,
-wake lock, the accessibility pass, §14.2's mixing, and every one of these seen on a real connection.
+the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104).
+*Left:* the installer, the update check, the accessibility pass, §14.2's mixing, and every one of
+these seen on a real connection.
 
 ---
 
@@ -5321,4 +5329,65 @@ branch), so a stalled element is not measured as landing lag.
    cooldown but needs 5 s without movement, and it clears `landingCheck`.
 
 **Checked:** `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace @cineden/web` exit 0 (`index-B8t_1Az1.js`, `viewer-BLoKS8BL.js`, `index-Bp4Xlcqf.css`); preview deployed, operation `7224c4c0-af97-4b29-b3fe-36b7e9f1daa4` (2026-12-23T13:02:13Z–13:02:16Z), requestId `a2d9f0b4-6c17-4e83-9f52-0b8e7d1c3a46`; a cache-busted request (`CF-Cache-Status: MISS`) names `index-B8t_1Az1.js` in the live HTML.
+
+## §28.104 — Screen wake lock while the movie plays (§17.7) (2026-12-23)
+
+**Request:** start §17.7: hold a screen wake lock while the movie plays, release
+it on pause, room end and tab hide, check it in one Chrome window, log it in
+PLAN.md, update the plan, and deploy the preview.
+
+**Change (`Watching.tsx`).** One new effect follows the movie `<video>` element
+on this tab, host or viewer. On `play` it asks for
+`navigator.wakeLock.request('screen')`. On `pause` and `ended` it releases the
+lock. A room end, or leaving the room, unmounts the view; the effect cleanup
+releases the lock there. The browser drops a wake lock by itself when the page
+is hidden, so on `visibilitychange` back to visible the page asks again if the
+movie still plays. No support (`!navigator.wakeLock`) or a refused request is
+silent: the movie plays as before and no text on screen changes (§22.3). Each
+step writes a `wake lock:` line to `__cinedenTrace`: `held`, `released` or
+`refused`.
+
+**Review, same entry.** Three faults found and fixed:
+
+1. A lock the browser had already released (`sentinel.released`) still blocked the
+   next request when its `release` event had not run yet. `hold()` now drops a
+   released sentinel first.
+2. A synchronous throw from `navigator.wakeLock.request` left `pending` true for
+   the rest of the view and was an uncaught error. The call now runs inside the
+   promise chain, so a throw becomes a refused request like a rejection.
+3. Tab hide release waited for the browser to drop the lock, and a media `error`
+   did not release it. `visibilitychange` now releases on hidden itself, and the
+   `error` event releases like `pause` and `ended`.
+
+**Checked:** `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace @cineden/web` exit 0 (`index-B5nGLu74.js`, `viewer-BLoKS8BL.js`, `index-Bp4Xlcqf.css`); preview deployed, operation `cbea6146-cae1-4a2c-8e1a-38348d018258` (2026-12-23T13:54:53Z–13:54:57Z), requestId `7b1f3c2e-9d4a-4e8b-a6c1-2f5e8d9a0b3c`; a cache-busted request (`CF-Cache-Status: MISS`) names `index-B5nGLu74.js` in the live HTML.
+
+**Checked after the review:** `npm run typecheck` exit 0; the same build command
+exit 0 (`index-CO4-p13d.js`, `viewer-BLoKS8BL.js`, `index-Bp4Xlcqf.css`); preview
+deployed, operation `a1c8a743-4605-4977-9dfb-8760f5da0848`
+(2026-12-23T14:08:24Z–14:08:28Z), requestId `5d8e2a4f-71b6-4c39-9a0d-3e6f1b7c8d2a`;
+a cache-busted request (`CF-Cache-Status: MISS`) names `index-CO4-p13d.js` in the live
+HTML. The one-window Chrome check was run again with the same steps and gave the
+same trace order: `held`, `released` (pause), `held` (play), `released` (hidden),
+`held` (visible), `released` (leave).
+
+**Checked in one Chrome window (2026-12-23).** Visible Chrome on the dev site
+`http://127.0.0.1:5173` with the local room service and the companion serving
+`avengers-1080p-h264-8min.mp4`. A headless guest window joined only to unlock
+the host lobby's Start movie button. `'wakeLock' in navigator` was true. The
+`wake lock:` trace lines on the host window, in order:
+
+- movie playing: `held`
+- Pause button clicked: `released`
+- Play button clicked: `held`
+- Chrome window minimized (`visibility: hidden`): `released`
+- Chrome window restored (`visibility: visible`): `held`
+- Leave, then confirm Leave (back at `/`, video element gone): `released`
+
+**Not proved:** the physical screen staying awake was not observed; the check
+proves the browser granted, released and re-granted the lock through the real
+API. Only Chrome was tried; Edge and Firefox were not tried. The viewer side
+uses the same effect but was not measured on its own window. Console messages
+were not captured for the run. No iPhone was available. The review fixes were
+not forced in the browser: the released-sentinel race and the media-error
+release were checked by reading the code only.
 
