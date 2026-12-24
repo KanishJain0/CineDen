@@ -60,7 +60,8 @@
   --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.53 0.2 27);
+  /* §28.105: 0.51, not 0.53, so red text on the lavender page is 4.8:1 and white on red is 6.2:1. */
+  --primary: oklch(0.51 0.2 27);
   --primary-bright: oklch(0.78 0.12 27);
   --primary-foreground: oklch(0.99 0.004 90);
   --secondary: oklch(0.29 0.045 158);
@@ -69,7 +70,7 @@
   --muted-foreground: oklch(0.46 0.025 158);
   --accent: oklch(0.84 0.045 302);
   --accent-foreground: var(--foreground);
-  --destructive: oklch(0.53 0.2 27);
+  --destructive: oklch(0.51 0.2 27);
   --destructive-foreground: var(--primary-foreground);
   --ok: oklch(0.4 0.08 158);
   --velvet: var(--foreground);

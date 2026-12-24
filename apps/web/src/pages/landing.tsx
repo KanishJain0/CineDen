@@ -110,7 +110,7 @@ export function Landing() {
                   if (field.current) field.current.value = clean(field.current.value)
                 }}
                 placeholder="K7M2QF"
-                className="h-12 min-w-0 flex-1 rounded-md border border-foreground/30 bg-card px-4 font-mono text-lg uppercase placeholder:text-muted-foreground/60"
+                className="h-12 min-w-0 flex-1 rounded-md border border-foreground/30 bg-card px-4 font-mono text-lg uppercase placeholder:text-muted-foreground"
               />
               <Button type="submit" variant="secondary" size="xl" disabled={!ready}>
                 Join room <ArrowRight />

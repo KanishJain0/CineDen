@@ -110,7 +110,7 @@ export function NewRoom() {
         </Step>
 
         <Step n={2} title="Companion app" done={connected === 'ready'} locked={!file && connected === 'ready'}>
-          <div className="flex items-center gap-2 text-sm">
+          <div role="status" className="flex items-center gap-2 text-sm">
             <span className={`size-2 rounded-full ${connected === 'ready' ? 'bg-ok' : 'bg-primary'}`} />
             {connected === 'ready' ? (
               <span>

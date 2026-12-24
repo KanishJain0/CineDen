@@ -96,7 +96,13 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, t
                 </span>
                 <span className="text-[10px] text-muted-foreground">Gone when the movie starts</span>
               </div>
-              <div ref={chatList} className="h-44 space-y-3 overflow-y-auto px-4 py-4">
+              <div
+                ref={chatList}
+                role="region"
+                aria-label="Chat messages"
+                tabIndex={0}
+                className="h-44 space-y-3 overflow-y-auto px-4 py-4"
+              >
                 {msgs.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No messages yet. Say hi while everyone settles in.</p>
                 ) : (
@@ -113,7 +119,7 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, t
                     ),
                                   ))}
               </div>
-              <div className="h-5 px-4 text-xs text-muted-foreground">
+              <div className="h-5 px-4 text-xs text-muted-foreground" role="status" aria-live="polite">
                 {typing && typing.until > Date.now() ? `${typing.name} is typing...` : ''}
               </div>
               <div className="border-t p-3">
@@ -134,7 +140,7 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, t
                       }
                     }}
                     placeholder="Say something while you wait…"
-                    className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm"
+                    className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground"
                   />
                   <Button variant="hero" size="icon" className="h-9 w-9" aria-label="Send message" disabled={!draft.trim()} onClick={send}>
                     <Send />

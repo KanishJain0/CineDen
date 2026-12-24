@@ -609,9 +609,14 @@ export function Watching({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement).closest('textarea,input')) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      // §28.105: a text field, a device list, an editable box or a focused slider
+      // (the volume slider) keeps its own keys.
+      if (target?.closest('textarea,input,select,[contenteditable="true"],[role="slider"]')) return
       const element = video.current
       if (event.code === 'Space') {
+        // §28.105: a focused button or link keeps its own Space activation.
+        if (target?.closest('button, a, [role="button"], [role="switch"], [role="checkbox"]')) return
         event.preventDefault()
         toggle()
       } else if (event.key === 'ArrowRight') seek((element?.currentTime ?? 0) + (event.shiftKey ? 30 : 5))
@@ -956,7 +961,7 @@ export function Watching({
         maxLength={6}
         value={unlockCode}
         onChange={(event) => setUnlockCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-        className="w-32 rounded-md border bg-background px-3 py-2 text-center font-mono text-lg tracking-[0.3em] text-foreground"
+        className="w-32 rounded-md border bg-background px-3 py-2 text-center font-mono text-lg tracking-[0.3em] text-foreground placeholder:text-muted-foreground"
       />
       <Button variant="hero" size="sm" type="submit" disabled={unlockBusy || unlockCode.length !== 6}>
         {unlockBusy ? 'Checking…' : 'Unlock'}
@@ -1182,7 +1187,6 @@ export function Watching({
 
             {showVideoInfo && (
               <div
-                role="status"
                 className="absolute left-2 top-2 z-20 max-w-[calc(100%-1rem)] rounded-md border bg-card/95 p-2 font-mono text-[10px] leading-snug text-foreground shadow-sm"
               >
                 {videoInfo ? (
@@ -1289,7 +1293,6 @@ export function Watching({
 
             {link === 'unreachable' && (
               <div
-                role="status"
                 className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm sm:top-5"
               >
                 <span className="mr-2 inline-block size-1.5 rounded-full bg-butter align-middle" />
@@ -1411,11 +1414,13 @@ export function Watching({
           </div>
 
           <div
+            role="toolbar"
+            aria-label="Movie controls"
             className={`flex items-center gap-1.5 px-3 transition-opacity duration-200 sm:gap-3 sm:px-6 ${
               theater
                 ? 'absolute inset-x-0 bottom-0 z-30 h-20 bg-gradient-to-t from-background/90 via-background/60 to-transparent pt-4'
                 : 'h-20 shrink-0 border-t bg-background'
-            } ${idle ? 'opacity-0' : 'opacity-100'} ${theater && idle ? 'pointer-events-none' : ''}`}
+            } ${idle ? 'opacity-0 focus-within:opacity-100' : 'opacity-100'} ${theater && idle ? 'pointer-events-none' : ''}`}
           >
             {isHost ? (
               <div className="flex items-center gap-1">
@@ -1544,7 +1549,7 @@ export function Watching({
                 variant="quiet"
                 size="icon"
                 className="relative size-8 shrink-0 sm:size-9"
-                aria-label="Open chat"
+                aria-label={unread > 0 ? `Open chat, ${unread} unread` : 'Open chat'}
                 title="Open chat — leaves full screen"
                 onClick={openChat}
               >
@@ -1612,7 +1617,13 @@ export function Watching({
                 onDevices={setDevices}
               />
             </div>
-            <div ref={chatScroll} className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+            <div
+              ref={chatScroll}
+              role="region"
+              aria-label="Chat messages"
+              tabIndex={0}
+              className="flex-1 space-y-5 overflow-y-auto px-5 py-5"
+            >
               {msgs.length === 0 && <p className="text-sm text-muted-foreground">No messages yet.</p>}
               {msgs.map((message, index) => {
                 if (message.notice) {
@@ -1647,7 +1658,7 @@ export function Watching({
               })}
               <div ref={chatEnd} />
             </div>
-            <div className="h-6 px-4 text-xs text-muted-foreground">
+            <div className="h-6 px-4 text-xs text-muted-foreground" role="status" aria-live="polite">
               {typing && typing.until > Date.now() ? `${typing.name} is typing...` : ''}
             </div>
             {/* §28.49: one tap throws an emoji on everyone's screen. The pencil
@@ -1744,7 +1755,8 @@ export function Watching({
                     }
                   }}
                   placeholder="Add your commentary…"
-                  className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none rounded-md border bg-background px-3 py-2.5 text-sm"
+                  aria-label="Message the room"
+                  className="field-sizing-content max-h-20 min-w-0 flex-1 resize-none rounded-md border bg-background px-3 py-2.5 text-sm placeholder:text-muted-foreground"
                 />
                 <Popover>
                   <PopoverTrigger asChild>
@@ -1782,7 +1794,7 @@ export function Watching({
           <Button
             variant="quiet"
             onClick={openChat}
-            aria-label="Open chat"
+            aria-label={unread > 0 ? `Open chat, ${unread} unread` : 'Open chat'}
             className="absolute bottom-24 right-4 z-20 flex size-12 items-center justify-center rounded-full border bg-card md:static md:h-auto md:w-10 md:rounded-none md:border-y-0 md:border-r-0"
           >
             <MessageSquare className="size-4" />
@@ -1794,12 +1806,13 @@ export function Watching({
           </Button>
         )}
       </div>
-      <p className="sr-only" aria-live="polite">
-        {link === 'unreachable' ? 'Room service unreachable, reconnecting.' : ''}
-        {buffering ? 'Waiting for the connection.' : playing ? 'Playing' : 'Paused'}
-        {talking ? ' Talking.' : ''}
-        {file ? ` ${file.name}` : ''}
-        {other ? ` in sync with ${other}` : ''}
+      {/* §17.6 (§28.105): one polite live region for buffering, waiting and sync notices. */}
+      <p className="sr-only" role="status" aria-live="polite">
+        {link === 'unreachable' ? 'Room service unreachable, reconnecting. ' : ''}
+        {blocked ? `${blocked} ` : waitingLine ? `${waitingLine} ` : playing ? 'Playing. ' : 'Paused. '}
+        {talking ? 'Talking. ' : ''}
+        {file ? `${file.name}. ` : ''}
+        {other ? `In sync with ${other}.` : ''}
       </p>
     </div>
   )
