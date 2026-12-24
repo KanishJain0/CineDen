@@ -149,9 +149,22 @@ export function Timeline({ duration, time, isHost, hostPct, hostName, onSeek, sh
       aria-valuemax={usable ? Math.round(duration) : undefined}
       aria-valuenow={usable ? Math.round(ariaTime) : undefined}
       aria-valuetext={usable ? formatTime(ariaTime) : undefined}
-      className={`group relative h-6 min-w-0 flex-1 touch-none select-none ${
-        usable ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : ''
-      }`}
+      className={`group relative h-6 min-w-0 flex-1 touch-none select-none ${usable ? 'cursor-pointer' : ''}`}
+      onKeyDown={(event) => {
+        if (!usable) return
+        const step = event.shiftKey ? 30 : 5
+        let next: number | null = null
+        if (event.key === 'ArrowRight') next = Math.max(0, Math.min(duration - 0.25, time + step))
+        else if (event.key === 'ArrowLeft') next = Math.max(0, time - step)
+        else if (event.key === 'Home') next = 0
+        else if (event.key === 'End') next = Math.max(0, duration - 0.25)
+        if (next === null) return
+        // §28.105: the timeline is a real slider: arrows, Shift+arrows, Home and
+        // End move it here, and do not also reach the window's seek shortcut.
+        event.preventDefault()
+        event.stopPropagation()
+        onSeek(next)
+      }}
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}

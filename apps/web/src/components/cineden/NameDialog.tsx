@@ -31,13 +31,18 @@ export function NameDialog({ open, onCancel, onDone }: { open: boolean; onCancel
                 setError(false)
               }}
               placeholder="Your name"
+              aria-invalid={error}
               className="h-12 rounded-md text-base"
             />
             {value.length > 20 && (
               <span className="absolute right-3 top-3.5 font-mono text-xs text-muted-foreground">{value.length}/24</span>
             )}
           </div>
-          {error && <p className="text-sm text-destructive">A name, so people know who's talking.</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              A name, so people know who's talking.
+            </p>
+          )}
           <Button type="submit" variant="hero" size="xl" className="w-full">
             Continue
           </Button>

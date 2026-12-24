@@ -277,7 +277,7 @@ function TalkMark({ on, name, kind }: { on: boolean; name: string; kind: 'microp
       title={words}
       aria-label={words}
       role="img"
-      className={`grid size-5 place-items-center [&_svg]:size-3.5 ${on ? 'text-foreground' : 'text-muted-foreground/70'}`}
+      className={`grid size-5 place-items-center [&_svg]:size-3.5 ${on ? 'text-foreground' : 'text-muted-foreground'}`}
     >
       {icon}
     </span>

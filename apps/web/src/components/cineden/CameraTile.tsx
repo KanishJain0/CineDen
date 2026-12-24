@@ -235,7 +235,7 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
   }
 
   /** §28.73: the corner grip, for a mouse. It resizes without moving the tile. */
-  const gripDown = (event: React.PointerEvent<HTMLSpanElement>) => {
+  const gripDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     event.stopPropagation()
     event.preventDefault()
     try {
@@ -246,7 +246,7 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
     resize.current = { startX: event.clientX, width: box.current?.getBoundingClientRect().width ?? layout.width }
   }
 
-  const gripMove = (event: React.PointerEvent<HTMLSpanElement>) => {
+  const gripMove = (event: React.PointerEvent<HTMLButtonElement>) => {
     const held = resize.current
     const stage = bounds()
     if (!held || !stage) return
@@ -257,9 +257,31 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
     setLayout((current) => ({ ...current, width }))
   }
 
-  const gripUp = (event: React.PointerEvent<HTMLSpanElement>) => {
+  const gripUp = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (resize.current) event.stopPropagation()
     resize.current = null
+  }
+
+  /** §28.105: arrow keys move the tile like a drag does, and keep it inside the stage. */
+  const nudge = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const key = event.key
+    if (inline || (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown')) return
+    event.preventDefault()
+    event.stopPropagation()
+    const element = box.current
+    const stage = bounds()
+    if (!element || !stage) return
+    const rect = element.getBoundingClientRect()
+    const step = event.shiftKey ? 64 : 16
+    const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0
+    const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0
+    setLayout((current) => {
+      const fromX = current.x ?? rect.left - stage.left
+      const fromY = current.y ?? rect.top - stage.top
+      const x = Math.round(Math.min(Math.max(0, fromX + dx), Math.max(0, stage.width - rect.width)))
+      const y = Math.round(Math.min(Math.max(0, fromY + dy), Math.max(0, stage.height - rect.height)))
+      return { ...current, x, y }
+    })
   }
 
   if (layout.hidden && !inline) {
@@ -287,7 +309,9 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
     <div
       ref={box}
       role="group"
-      aria-label={`${name}'s camera`}
+      aria-label={inline ? `${name}'s camera` : `${name}'s camera. Use the arrow keys to move it.`}
+      tabIndex={inline ? undefined : 0}
+      onKeyDown={nudge}
       onPointerDown={
         inline
           ? undefined
@@ -329,19 +353,34 @@ export function CameraTile({ stream, name, index, inline = false, seat }: Props)
         {name}
       </span>
       {!inline && (
-        <span
-          role="button"
-          tabIndex={-1}
+        <button
+          type="button"
           aria-label={`Resize ${name}'s camera`}
-          title="Drag to resize"
+          title="Drag or use arrow keys to resize"
           onPointerDown={gripDown}
           onPointerMove={gripMove}
           onPointerUp={gripUp}
           onPointerCancel={gripUp}
-          className="absolute bottom-5 right-0.5 z-10 grid size-4 cursor-nwse-resize touch-none place-items-center text-foreground/70"
+          // §28.105: a real button, so the resize is reachable by keyboard.
+          onKeyDown={(event) => {
+            const key = event.key
+            if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown') return
+            event.preventDefault()
+            event.stopPropagation()
+            const smaller = key === 'ArrowLeft' || key === 'ArrowDown'
+            const step = event.shiftKey ? 64 : 16
+            const stage = bounds()
+            const cap = stage ? Math.min(MAX_WIDTH, Math.round(stage.width)) : MAX_WIDTH
+            setLayout((current) => ({
+              ...current,
+              width: Math.round(Math.min(cap, Math.max(MIN_WIDTH, current.width + (smaller ? -step : step)))),
+            }))
+          }}
+          // §28.105: inset enough that the 2px ring and 2px offset stay inside the tile.
+          className="absolute bottom-5 right-1.5 z-10 grid size-4 cursor-nwse-resize touch-none place-items-center text-foreground"
         >
           <span aria-hidden className="size-2.5 border-b-2 border-r-2 border-current" />
-        </span>
+        </button>
       )}
     </div>
   )

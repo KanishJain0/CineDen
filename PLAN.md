@@ -835,6 +835,12 @@ status, file summary, and "Start" disabled until at least one viewer is ready.
   playback is active (it would interrupt), only a badge count.
 - Live region for buffering and sync notices.
 
+**Built (2026-12-24, §28.105):** checked against the current UI and fixed where it
+fell short. The focus ring is the one global 2px/2px outline; the transport bar is a
+labelled toolbar and the timeline is a keyboard slider; the light theme's red is
+darker for 4.5:1; status messages, the typing line and one calm live region exist.
+The gaps and checks are in §28.105.
+
 ### 17.7 Wake lock
 
 While playing, hold a screen wake lock. Release on pause, on room end, and on tab hide.
@@ -1081,8 +1087,9 @@ optional.
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass. *Built
 before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), keyboard shortcuts (§17.5),
-the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104).
-*Left:* the installer, the update check, the accessibility pass, §14.2's mixing, and every one of
+the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104)
+and the accessibility pass (§17.6, §28.105).
+*Left:* the installer, the update check, §14.2's mixing, and every one of
 these seen on a real connection.
 
 ---
@@ -5390,4 +5397,134 @@ uses the same effect but was not measured on its own window. Console messages
 were not captured for the run. No iPhone was available. The review fixes were
 not forced in the browser: the released-sentinel race and the media-error
 release were checked by reading the code only.
+
+## §28.105 — Accessibility pass (§17.6) (2026-12-24)
+
+**Request:** check the current UI against each §17.6 rule, list what is missing,
+fix the gaps, and log the work as the next §28 entry.
+
+**What was missing, rule by rule.**
+
+1. *Focus ring (2px, 2px offset) on every interactive element.* `Button`, `Input`,
+   `Slider`, `Checkbox` and the dialog Close button replaced the global ring with
+   `outline-none`/`outline-hidden` and a 1px `ring`, so the ring was thinner or
+   missing. The hero button's `transition-all` animated the ring offset in
+   (measured mid-transition at 1px). The timeline's focus ring was removed.
+2. *All controls reachable by keyboard; transport bar is a labelled toolbar.*
+   The transport bar was a plain `div` with no role or name. The timeline
+   (`role="slider"`) had no key handler, so arrow keys only reached the window
+   shortcut and Home/End did nothing. The camera tile's resize grip was a
+   `span role="button" tabIndex={-1}`: not reachable by Tab. The window key
+   handler also ran on Space over a focused button, so Space both clicked the
+   button and toggled play/pause.
+3. *Contrast ≥ 4.5:1.* The light theme's `--primary` (L 0.53) gave red text on the
+   lavender page 4.44:1. The landing code input's placeholder at 60% was 2.03:1.
+   The SeatPanel off-talk icon at 70% was 2.46:1. The chat textareas had no
+   placeholder colour, so the browser default (half the text colour) applied on
+   dark panels.
+4. *Reduced motion.* Already covered by the global reset in `styles.css`; no
+   change was needed.
+5. *Typing indicator is polite; chat messages are not announced; badge count only.*
+   The typing line had no `role="status"`. The count was a visual badge only.
+   The "video details" debug panel and an unreachable floating banner had
+   `role="status"`, which could announce noise.
+6. *Live region for buffering and sync notices.* No region carried waiting,
+   buffering or sync text. `join.tsx` status/error text, `new.tsx`'s companion
+   status and the name dialog error had no live role.
+7. *Chat and inputs.* The chat scroll area could not take focus. The player's
+   chat textarea had no accessible name. With the idle controls hidden
+   (`opacity-0`), keyboard focus did not show them.
+
+**Fixes.** `styles.css`: light `--primary` and `--destructive` L 0.53 → 0.51.
+`ui/button.tsx`, `input.tsx`, `slider.tsx`, `checkbox.tsx`, `dialog.tsx`: removed the
+local ring overrides so the global `:focus-visible` outline applies; the hero button
+uses `transition`, which does not animate the ring offset. `Timeline.tsx`: arrows
+±5 s, Shift+arrows ±30 s, Home/End, with the event stopped so the window shortcut
+is not run twice. `CameraTile.tsx`: the grip is a real `<button>`; arrows resize by
+16 px (Shift 64 px) within the same limits. `Watching.tsx`: transport bar is
+`role="toolbar" aria-label="Movie controls"`; idle bar adds
+`focus-within:opacity-100`; Space is ignored when the target is a button, link,
+select or ARIA button/switch/checkbox; "Open chat" name includes `N unread`;
+typing line is `role="status" aria-live="polite"`; chat scroll area is
+`role="region" aria-label="Chat messages"` with `tabIndex={0}`; textarea is named
+"Message the room"; one `sr-only` `role="status"` paragraph reports unreachable,
+blocked, waiting, playing/paused, talking, the file name and "In sync with …";
+the two stray status roles are removed. `SeatPanel.tsx`: off icon uses full
+`text-muted-foreground`. `Lobby.tsx`: chat region and typing status. `landing.tsx`
+and `Watching.tsx` code input: placeholder uses `text-muted-foreground`. `join.tsx`,
+`new.tsx`: `role="status"`. `NameDialog.tsx`: `aria-invalid` and `role="alert"`.
+
+**Checked.** `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace @cineden/web`
+exit 0 (`index-CraxER9-.js`, `viewer-BLoKS8BL.js`, `index-BRA_RGv6.css`).
+
+Headless Chrome on the dev site `http://127.0.0.1:5173`, driven over the DevTools
+protocol (real key events, `prefers-reduced-motion` emulated):
+
+- Landing page, 6 Tab stops (wordmark link, How it works, Need a hand?, Start a
+  movie night, code input, footer link): each had computed outline
+  `solid 2px 2px` and no box-shadow. The code input placeholder resolved to
+  `oklch(0.46 0.025 158)` on the card `oklch(0.975 0.008 302)`.
+- Reduced motion: `animate-rise` and `animate-talk-ring` read `rise 0.2s` and
+  `talk-ring 1.4s` normally, and `none 0s` with `prefers-reduced-motion: reduce`.
+- Player (local room service and companion, movie playing on the host, a guest
+  in the room): the transport bar had `role="toolbar"` with name "Movie controls"
+  and 7 controls; the timeline had `role="slider"`, `tabIndex` 0,
+  `aria-valuenow` 0, `aria-valuemax` 480, `aria-valuetext` 0:00. A keyboard walk
+  of 6 Tab stops (room code, Leave, Back 5 seconds, Pause, Forward 5 seconds,
+  Movie timeline) all had `solid 2px 2px`. ArrowRight on the timeline moved the
+  movie from 1.18 s to 7.18 s and `aria-valuenow` became 7. The chat scroll area
+  was `role="region"` named "Chat messages" with `tabIndex` 0; the textarea was
+  named "Message the room"; the guest's typing showed "Sam is typing..." in a
+  `role="status"`; the guest's message arrived; after the host collapsed chat,
+  the button name was "Open chat, 1 unread"; that button had a `solid 2px 2px`
+  ring and Enter opened the chat. The `sr-only` live region read "Playing.
+  avengers-1080p-h264-8min.mp4. In sync with Sam."
+- Contrast, computed from the OKLCH tokens: light red text on the page 4.84:1
+  (was 4.44), white on red 6.20:1 (was 5.69), `muted-foreground` on the page
+  5.34:1; the dark and cinema theme pairs were already at or above 7.4:1.
+
+**Review, same entry (2026-12-24).** Read the whole change again. Three faults
+found and fixed:
+
+1. The window shortcut handler skipped text fields only. With the Volume popover
+   open, ArrowLeft/Right on the volume slider changed the volume and also seeked
+   the movie by 5 s; Space and the arrows on the device list (`<select>`) and an
+   editable box did the same. A focused `textarea`, `input`, `select`,
+   contenteditable box or `[role="slider"]` now keeps its own keys.
+2. The resize grip sat at `right-0.5`: the 2 px ring plus 2 px offset was cut off
+   on the right by the tile's `overflow-hidden`. It moved to `right-1.5` (7 px of
+   room measured).
+3. Dragging a camera tile to move it was still pointer-only. The tile is now a
+   focusable group (`tabIndex` 0, name "…'s camera. Use the arrow keys to move
+   it."). Arrow keys move it 16 px (Shift 64 px) and keep it inside the stage;
+   the grip title says "Drag or use arrow keys to resize".
+
+**Checked after the review.** `npm run typecheck` exit 0; the same build command
+exit 0 (`index-C66YUeES.js`, `viewer-BLoKS8BL.js`, `index-Dl_LzcC8.css`).
+Headless Chrome on the dev site with the local room service and the companion
+served `avengers-1080p-h264-8min.mp4`; fake camera and microphone devices were
+passed to Chrome for the camera check:
+
+- Volume slider focused while the movie played: two ArrowLeft presses took the
+  volume from 80 to 78 and the movie from 0.17 s to 1.64 s (it played on; no
+  jump). The volume thumb had the `solid 2px 2px` ring.
+- Space on the "Mute movie" checkbox set it to checked and left the movie
+  playing.
+- The host turned its camera on; the guest saw the tile on the stage with name
+  "Alex's camera. Use the arrow keys to move it.", `tabIndex` 0 and a resize
+  button. Two ArrowLeft and two ArrowUp presses moved it from left 698/top 384
+  to left 666/top 352 (32 px each way) with the `solid 2px 2px` ring, while the
+  movie went from 3.18 s to 4.21 s (no seek). The focused resize grip read
+  `solid 2px 2px`, and its right edge sat 7 px inside the tile.
+
+Preview deployed, operation `3200d018-bd91-435a-bcb9-fc5afcb444b9`
+(2026-12-24T10:25:06Z–10:25:10Z), requestId `9b6f3a5c-2e7d-4c41-8f0b-6a1d2e9c5b74`;
+a cache-busted request (`CF-Cache-Status: MISS`) names `index-C66YUeES.js`,
+`viewer-BLoKS8BL.js` and `index-Dl_LzcC8.css` in the live HTML.
+
+**Not proved:** no screen reader was run; the announcements above were read as
+text from the DOM, not heard. The Lobby chat region was checked by code and
+typecheck only; the player checks used headless Chrome, not Safari, Edge or
+Firefox. New chat messages are not announced in the live region by design (the
+badge count is in the button name).
 

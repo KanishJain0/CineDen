@@ -122,12 +122,12 @@ export function Join() {
         <div className="mx-auto mt-10 max-w-xs">
           {status === 'connecting' ? (
             <div className="space-y-3">
-              <p className="text-sm">Connecting...</p>
+              <p role="status" className="text-sm">Connecting...</p>
               <Bar />
             </div>
           ) : (
             <div className="space-y-6">
-              <p>
+              <p role="status">
                 {status === 'gone'
                   ? 'That room has ended. Rooms close when the movie does.'
                   : status === 'unreachable'
