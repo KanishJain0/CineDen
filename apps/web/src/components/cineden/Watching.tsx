@@ -82,6 +82,10 @@ const RELAY_CAP = 'Relay limit reached for this session. Playback stops here rat
 /** §28.36: the free relay session, for a network that could not connect directly. */
 const RELAY_TIME = 'The free relay session is over. The movie stops here rather than spending the allowance.'
 const RELAY_SPENT = 'The relay\'s free sessions for this room are used up. If a direct connection cannot be made, a code lifts the limit.'
+/** §14.2: 10^(-6/20) — a 6 dB drop is about half the amplitude. */
+const DUCK_GAIN = 0.501
+/** §14.2: ducking ramps the movie down and back up over this long. */
+const DUCK_RAMP_MS = 200
 
 /**
  * §28.49: the row above the chat field. It belongs to this tab and this room —
@@ -162,6 +166,10 @@ export function Watching({
   const screen = useRef<HTMLDivElement>(null)
   const engine = useRef<Host | Viewer | null>(null)
   const voice = useRef<Voice | null>(null)
+  /** §14.2: the movie's duck factor (1 is full volume) and the frame driving its ramp. */
+  const duckGain = useRef(1)
+  const duckFrame = useRef<number | null>(null)
+  const volRef = useRef(80)
   const camera = useRef<Camera | null>(null)
   const chatEnd = useRef<HTMLDivElement>(null)
   /** §28.100: the message scroll area itself, so a new message scrolls only it. */
@@ -173,6 +181,11 @@ export function Watching({
   // the volume control; starting muted made a working movie look broken.
   const [muted, setMuted] = useState(false)
   const [vol, setVol] = useState(80)
+  /** §14.2: voices have their own volume, their own mute and their own seats. */
+  const [voiceVol, setVoiceVol] = useState(100)
+  const [voicesMuted, setVoicesMuted] = useState(false)
+  const [duckOn, setDuckOn] = useState(false)
+  const [mutedSeats, setMutedSeats] = useState<string[]>([])
   const [chatOpen, setChatOpen] = useState(true)
   /** §28.73: the stage is the fullscreen element, so the film owns the screen. */
   const [nativeTheater, setNativeTheater] = useState(false)
@@ -214,6 +227,33 @@ export function Watching({
   const setMic = useCallback((open: boolean) => {
     setMicOpen(open)
     voice.current?.hold(open)
+  }, [])
+  /**
+   * §14.2: move the movie's duck factor to `target`, a frame at a time. The
+   * element's `volume` has no ramp of its own, and a straight jump is a click.
+   */
+  const rampDuck = useCallback((target: number) => {
+    if (duckFrame.current !== null) {
+      window.cancelAnimationFrame(duckFrame.current)
+      duckFrame.current = null
+    }
+    const from = duckGain.current
+    if (from === target) return
+    if (!video.current) {
+      duckGain.current = target
+      return
+    }
+    const started = performance.now()
+    const step = (now: number) => {
+      const t = Math.max(0, Math.min(1, (now - started) / DUCK_RAMP_MS))
+      duckGain.current = from + (target - from) * t
+      const element = video.current
+      if (element) {
+        element.volume = Math.min(1, Math.max(0, (volRef.current / 100) * duckGain.current))
+      }
+      duckFrame.current = t < 1 ? window.requestAnimationFrame(step) : null
+    }
+    duckFrame.current = window.requestAnimationFrame(step)
   }, [])
   const seen = useRef(msgs.length)
   const shownVoiceError = useRef<string | null>(null)
@@ -390,6 +430,36 @@ export function Watching({
     camera.current?.setDevice(devices.camera)
   }, [devices.camera, code, isHost])
 
+  // §14.2: the voice volume, the master mute and the muted seats live in this
+  // tab. They are sent to the voice channel whenever they change, and again
+  // when the channel is rebuilt, so a rejoin keeps the same mix.
+  useEffect(() => {
+    voice.current?.setVolume(voiceVol)
+  }, [voiceVol, code, isHost, voiceEpoch])
+  useEffect(() => {
+    voice.current?.setMuted(voicesMuted)
+  }, [voicesMuted, code, isHost, voiceEpoch])
+  useEffect(() => {
+    for (const id of mutedSeats) voice.current?.setSeatMuted(id, true)
+  }, [mutedSeats, code, isHost, voiceEpoch])
+  // §14.2: ducking is off until this tab turns it on, and it moves only this
+  // tab's movie: the other people still hear the film at full volume.
+  useEffect(() => {
+    if (!duckOn) return
+    const channel = voice.current
+    channel?.onSpeech((speaking) => rampDuck(speaking ? DUCK_GAIN : 1))
+    return () => {
+      channel?.onSpeech(null)
+      rampDuck(1)
+    }
+  }, [duckOn, code, isHost, voiceEpoch, rampDuck])
+  useEffect(
+    () => () => {
+      if (duckFrame.current !== null) window.cancelAnimationFrame(duckFrame.current)
+    },
+    [],
+  )
+
   useEffect(() => {
     const element = video.current
     if (!element) return
@@ -469,7 +539,9 @@ export function Watching({
   useEffect(() => {
     const element = video.current
     if (!element) return
-    element.volume = vol / 100
+    volRef.current = vol
+    // §14.2: the movie's volume is its own slider times the duck factor.
+    element.volume = Math.min(1, Math.max(0, (vol / 100) * duckGain.current))
     element.muted = muted
   }, [vol, muted])
 
@@ -987,6 +1059,12 @@ export function Watching({
    * from whether a stream happens to sit in `cams`. A stream left behind by a
    * phone that reloaded used to be a black tile nobody could get rid of.
    */
+  /** §14.2: silence or restore one person's voice on this device only. */
+  const toggleSeatMute = (id: string) => {
+    const next = !mutedSeats.includes(id)
+    voice.current?.setSeatMuted(id, next)
+    setMutedSeats((current) => (next ? [...current, id] : current.filter((one) => one !== id)))
+  }
   const seats: SeatOther[] = members
     .filter((member) => member.id !== meId)
     .map((member) => {
@@ -998,6 +1076,8 @@ export function Watching({
         talking: (voiceStatus?.talking ?? []).includes(id),
         micOn: member.mic === true,
         cameraOn: member.cam === true,
+        muted: mutedSeats.includes(id),
+        onMute: () => toggleSeatMute(id),
       }
     })
   /** Only a camera somebody says is on goes over the movie (§28.72). */
@@ -1492,6 +1572,7 @@ export function Watching({
                 <div className="space-y-2">
                   <p className="text-sm">Movie</p>
                   <Slider
+                    label="Movie volume"
                     value={[vol]}
                     onValueChange={([value]) => {
                       setVol(value ?? 0)
@@ -1502,6 +1583,32 @@ export function Watching({
                 </div>
                 <label className="flex items-center gap-2 text-sm">
                   <Checkbox checked={muted} onCheckedChange={(checked) => setMuted(checked === true)} /> Mute movie
+                </label>
+                {/* §14.2: the voices have their own slider, master mute and
+                    optional ducking, all separate from the movie's sound. */}
+                <div className="space-y-2 border-t pt-3">
+                  <p className="text-sm">Voices</p>
+                  <Slider
+                    label="Voice volume"
+                    value={[voiceVol]}
+                    onValueChange={([value]) => {
+                      setVoiceVol(value ?? 0)
+                      setVoicesMuted(false)
+                    }}
+                    max={100}
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={voicesMuted} onCheckedChange={(checked) => setVoicesMuted(checked === true)} /> Mute
+                  voices
+                </label>
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={duckOn}
+                    onCheckedChange={(checked) => setDuckOn(checked === true)}
+                  />
+                  <span>Duck the movie while someone talks</span>
                 </label>
               </PopoverContent>
             </Popover>

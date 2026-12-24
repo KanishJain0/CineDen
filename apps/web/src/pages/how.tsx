@@ -133,8 +133,9 @@ export function How() {
               puts emoji into a message.
             </p>
             <p>
-              Your volume is yours alone. The speaker button sets how loud the movie is on your device and can mute it
-              without changing anyone else's.
+              Your volume is yours alone. The speaker button sets the movie and the voices on their own sliders, and can
+              mute either one without changing anyone else's. Each person's seat tile has its own mute for their voice,
+              and the movie can duck by 6 dB while somebody talks — off until you turn it on.
             </p>
           </Section>
 

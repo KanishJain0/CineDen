@@ -670,9 +670,8 @@ for.
 the mic button. The microphone is not opened until the first hold, and a window that loses focus
 releases it. Measured on one machine with Chrome's fake capture device (§28.20), with a full room's
 three connections — host↔guest and guest↔guest — since §14.1's "per pair" is three pairs at capacity.
-**Not built:**
-the §14.2 mixing (separate voice volume, ducking,
-per-person mute). These voice connections are not counted toward §10.4's relay cap; that cap's scope
+The §14.2 mixing (separate voice volume, ducking, master mute and per-person mute) is built
+(§28.106). These voice connections are not counted toward §10.4's relay cap; that cap's scope
 is stated there (§28.23).
 
 **Built (2026-12-04): the camera (§14.3).** `engine/camera.ts` gives every pair a second, video-only
@@ -687,6 +686,12 @@ reopens a live track (§28.71). **Not built:** a self-view.
 - Optional "duck the movie while someone talks": movie gain drops 6 dB with a 200ms ramp while
   any remote voice is speaking, restored 400ms after silence. Off by default.
 - A master mute and per-person mute.
+
+**Built (2026-12-24, §28.106):** the volume popover has a separate Voice slider, "Mute voices"
+and an off-by-default "Duck the movie while someone talks" checkbox; each other seat's tile has
+a "Mute {name}'s voice" button. Ducking lowers this tab's movie volume by 6 dB (factor 0.501)
+over 200 ms while a voice this tab can hear talks, and ramps it back after 400 ms of silence.
+A muted seat or a master mute never ducks.
 
 ### 14.3 Camera
 
@@ -798,7 +803,9 @@ motion: 140–200ms, ease-out, opacity/transform only
 
 - Sidebar is 320px, collapsible, remembered per tab in memory only.
 - Transport bar hides after 3s of no pointer movement during playback.
-- `⛶` fullscreen, `🔊` volume popover with two sliders (movie / voice).
+- `⛶` fullscreen, `🔊` volume popover with two sliders (movie / voice), "Mute movie",
+  "Mute voices" and "Duck the movie while someone talks" (off by default); each other seat's
+  tile has its own voice mute button.
 - The remote-position marker is a 2px line with the person's initial.
 - A camera tile, when enabled, is 160×90, bottom-right of the stage, draggable, snappable.
 
@@ -1087,10 +1094,10 @@ optional.
 **M3 — three people and polish.** Capacity enforcement, per-viewer sync, optional camera,
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass. *Built
 before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), keyboard shortcuts (§17.5),
-the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104)
-and the accessibility pass (§17.6, §28.105).
-*Left:* the installer, the update check, §14.2's mixing, and every one of
-these seen on a real connection.
+the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104),
+the accessibility pass (§17.6, §28.105) and §14.2's mixing (voice volume, ducking, master mute,
+per-person mute; §28.106).
+*Left:* the installer, the update check, and every one of these seen on a real connection.
 
 ---
 
@@ -5527,4 +5534,126 @@ text from the DOM, not heard. The Lobby chat region was checked by code and
 typecheck only; the player checks used headless Chrome, not Safari, Edge or
 Firefox. New chat messages are not announced in the live region by design (the
 badge count is in the button name).
+
+## §28.106 — §14.2 mixing: voice volume, ducking, master mute, per-person mute (2026-12-24)
+
+**Request:** build §14.2's mixing as the next M3 item: a separate voice volume, an
+off-by-default ducking toggle, a master mute and a per-person mute; prove it in
+headless Chrome with the fake microphone; log it here, update the M3 list, and run
+typecheck and the web build.
+
+**What was built.**
+
+- `engine/voice.ts`: each remote voice still plays through its own hidden
+  `<audio data-cineden-voice="true">` element. New `setVolume(percent)`,
+  `setMuted(muted)` and `setSeatMuted(id, muted)` set that element's `volume`
+  (0–1) and `muted` (master mute or that seat's mute), so the stream and the movie
+  are untouched. `VoiceStatus` and `window.__cinedenVoice` now carry `volume`,
+  `muted` and `seatMuted`.
+- Ducking: `onSpeech(listener)` polls inbound `audioLevel` every 200 ms, only for
+  voices this tab can hear (not master-muted, not a muted seat). It calls
+  `listener(true)` on the first loud sample and `listener(false)` after 400 ms
+  below the talking threshold (0.02), counted from the last loud sample. One
+  poll runs at a time. It runs only while a listener is set.
+- `Watching.tsx`: state for voice volume (100), voices muted (false), ducking
+  (false) and muted seats; effects send them to the voice channel and re-send them
+  when the channel is rebuilt. `rampDuck` moves the movie's duck factor frame by
+  frame (`requestAnimationFrame`, 200 ms) and sets `video.volume = (vol/100) ×
+  duckGain` (6 dB = factor 0.501). The volume popover has Movie and Voice sliders
+  (both named for screen readers), Mute movie, Mute voices and "Duck the movie
+  while someone talks".
+- `SeatPanel.tsx`: every other seat's tile has a mute button named "Mute {name}'s
+  voice" / "Unmute {name}'s voice" with `aria-pressed`, in the row, collapsed and
+  picture layouts; the tile group name adds "voice muted".
+- `ui/slider.tsx`: optional `label` prop sets `aria-label` on the thumb, which is
+  the `role="slider"` element.
+- `how.tsx`: the volume paragraph names the two sliders, the per-person mute and
+  the ducking option.
+
+**Checked.** `npm run typecheck` exit 0.
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace @cineden/web`
+exit 0 (`index-DYW8XeCS.js`, `viewer-BLoKS8BL.js`, `index-X7mZjmrd.css`).
+
+One Chrome window pair on the dev site `http://127.0.0.1:5173` (an already-running
+dev server served the new code), local room service, the companion serving
+`avengers-1080p-h264-8min.mp4`, and Chrome's fake microphone
+(`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`). Host
+"Alex" and viewer "Sam" in one room, driven over the DevTools protocol:
+
+- Popover: sliders "Movie volume" and "Voice volume"; labels "Mute movie", "Mute
+  voices", "Duck the movie while someone talks"; ducking `aria-checked` "false" at
+  start. Host movie volume 0.8 (80%); remote voice element volume 1, unmuted.
+- Ducking off, Sam holds V: host hears inbound (peak 0.0156); movie stays 0.8 for
+  1.2 s.
+- Ducking on while Sam talks: movie drops 0.8 → 0.4008 (min 0.4008); first below
+  0.79 at 170 ms, 0.405 at 365 ms (195 ms ramp). The viewer's own movie stayed 0.8.
+- Release: movie stayed 0.4008 through the hold (still 0.4008 at 623 ms, rising at
+  685 ms); reached 0.795 at 867 ms.
+- Voice slider by keyboard: Home → 0 (element and status), End → 1, two ArrowLeft
+  → 0.98; movie t 9.17 → 9.40 s with volume 0.8 (no seek).
+- Mute voices: voice element muted, movie untouched; unmute restores it.
+- Sam's tile: "Mute Sam's voice", `aria-pressed` false; click → "Unmute Sam's
+  voice", `aria-pressed` true, only Sam's voice element muted (`seatMuted` has one
+  id). A muted Sam talking did not duck the movie (0.8). After unmute, Sam talking
+  ducked it to 0.4008 (1456 ms after the press — the fake microphone restarting),
+  and after release it came back to 0.8 (1368 ms).
+- The movie kept playing throughout (t 30.4 s at the end, not paused).
+
+All 36 checks passed.
+
+**Not proved:** the sound was not heard. The checks read element `volume` and
+`muted` and the WebRTC inbound stats in Chrome, not speakers. Only Chrome and the
+fake microphone were used; no real device, no Safari/Edge/Firefox, no phone.
+Ducking reacted in about 0.2 s on first use, but took up to about 1.5 s right after
+Sam's microphone had been closed and reopened. Per-person mute was checked with one
+other seat only; a full room has two.
+
+**Review fixes (2026-12-24, same day, fresh-eyes pass).**
+
+- `voice.ts`: `speechTick` is now async-safe. A `speechBusy` flag stops a slow
+  `getStats` from overlapping the next tick, and the listener identity is checked
+  again after the awaits.
+- `voice.ts`: the silence hold now counts from the last loud sample (`lastLoudAt`)
+  instead of the first quiet one. The movie starts to return about 200 ms sooner
+  and the hold matches the 400 ms in the plan. `silentSince` is gone.
+- `voice.ts`: the two copies of the inbound stats reader are now one helper,
+  `peakLevel(pc)`, shared by `sampleLevel` and `speechTick`.
+- `voice.ts`: `setSeatMuted` returns early when the seat is already in that state,
+  and re-applies the mix to that seat's element only.
+- `Watching.tsx`: the ducking effect now does nothing when ducking is off; the
+  cleanup of the previous run already clears the listener and ramps the volume
+  back, so the duplicate reset is gone.
+- Checked again after these fixes: `npm run typecheck` exit 0 and the web build
+  exit 0 (`index-CG3hRc8j.js`, `viewer-BLoKS8BL.js`, `index-X7mZjmrd.css`).
+
+**Chrome re-check after review fixes (2026-12-24).** One Chrome window pair on the
+dev site `http://127.0.0.1:5173` (serving the new code), local room service, the
+companion serving `avengers-1080p-h264-8min.mp4`, and the fake microphone flags.
+Host "Alex" and viewer "Sam". A test-only probe wrapped `getStats` in the host
+page to log each inbound audio level with its time and connection. 26/26 checks
+passed:
+
+- Popover controls present; ducking off by default; host movie 0.8; remote voice
+  element volume 1, unmuted. Ducking off: Sam talks, movie stays 0.8.
+- Ducking on, four press/release trials. Each dropped to 0.4008 and returned to
+  0.8. Duck ramps 231/190/195/195 ms; release ramps 196/196/192/193 ms.
+- Release hold, from the last loud voice sample in the host's inbound stats to the
+  first frame of the rise: 614, 609, 608, 412 ms. The extra 12–214 ms is the
+  200 ms poll step: the release fires on the first poll at or after 400 ms after
+  that sample. The old rule counted from the first quiet poll, one step later.
+- Same-sample comparison on the logged poll samples: in trials 2 and 4 the old
+  rule would have released at +878 ms and +688 ms after keyup; the new code
+  released at +693 ms and +497 ms (185 ms and 191 ms earlier). Trials 1 and 3
+  land on the same poll tick as the old rule, which is expected when no poll
+  falls between the two release times.
+- Per-person mute: "Mute Sam's voice" muted only Sam's element; Sam talking did
+  not duck the movie (0.8). After unmute, Sam ducked it to 0.4008, and it returned
+  to 0.8. The viewer's own movie stayed 0.8; the host movie kept playing
+  (t 20.8 s).
+
+**Not proved in the re-check:** the sound was not heard; timings come from the
+movie element's `volume` and Chrome's inbound `audioLevel` stats, with Chrome and
+the fake microphone only. The fake microphone's tone has quiet gaps below the
+0.02 threshold, so a long hold can un-duck by design. One earlier trial faded
+before keyup and could not measure the release; the four logged trials did not.
 
