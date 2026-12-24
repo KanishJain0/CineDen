@@ -29,6 +29,12 @@ export type VoiceStatus = {
    * person it came from — no extra message has to cross the room.
    */
   talking: PeerId[]
+  /** §14.2: loudness of every remote voice, 0–100. The movie has its own. */
+  volume: number
+  /** §14.2: this tab has silenced every remote voice. */
+  muted: boolean
+  /** §14.2: the seats this tab has silenced one by one. */
+  seatMuted: PeerId[]
   error: string | null
 }
 
@@ -46,6 +52,18 @@ export type Voice = {
   setInput(deviceId: string): void
   /** §28.68: the speaker remote voices play through; '' is the system default. */
   setOutput(deviceId: string): void
+  /** §14.2: loudness of every remote voice, 0–100; the movie has its own slider. */
+  setVolume(percent: number): void
+  /** §14.2: silence every remote voice at once. */
+  setMuted(muted: boolean): void
+  /** §14.2: silence or restore one seat's voice. */
+  setSeatMuted(id: PeerId, muted: boolean): void
+  /**
+   * §14.2: called when a voice this tab can hear starts talking, and again once
+   * 400 ms (DUCK_HOLD_MS) have passed since the last loud sample. `null` turns the calls off. A muted seat or a
+   * master mute never calls: a voice nobody hears does not duck the movie.
+   */
+  onSpeech(listener: ((speaking: boolean) => void) | null): void
   stop(): void
 }
 
@@ -94,6 +112,12 @@ const LEVEL_MS = 1000
  */
 const TALKING_LEVEL = 0.02
 /**
+ * §14.2: ducking reads the inbound level more often than the one-second ring
+ * sample, and waits this long after the last speech before it lets go.
+ */
+const SPEECH_POLL_MS = 200
+const DUCK_HOLD_MS = 400
+/**
  * A viewer asks to be offered voice this often until it has a connection. The
  * host offers once per `join`, and a frame lost in that first moment would
  * otherwise leave a room with no talking in it for the whole movie.
@@ -125,7 +149,16 @@ export function createVoice(
   { room, role }: { room: string | null; role: 'host' | 'viewer' },
   onStatus: (status: VoiceStatus) => void,
 ): Voice {
-  const status: VoiceStatus = { state: 'off', connected: 0, inbound: 0, talking: [], error: null }
+  const status: VoiceStatus = {
+    state: 'off',
+    connected: 0,
+    inbound: 0,
+    talking: [],
+    volume: 100,
+    muted: false,
+    seatMuted: [],
+    error: null,
+  }
   const peers = new Map<PeerId, Peer>()
   /** Voice playback elements, one per peer id, across reconnects. */
   const elements = new Map<PeerId, HTMLAudioElement>()
@@ -135,6 +168,18 @@ export function createVoice(
   let input = ''
   /** §28.68: the chosen speaker for every voice element; '' is the default. */
   let output = ''
+  /** §14.2: remote voice loudness 0–100, master mute, and the seats muted by hand. */
+  let voiceVolume = 100
+  let masterMuted = false
+  const seatMuted = new Set<PeerId>()
+  /** §14.2: who asked to hear when a voice this tab can hear starts and stops. */
+  let speechListener: ((speaking: boolean) => void) | null = null
+  let speaking = false
+  /** When the last loud sample was seen; the hold counts from here. */
+  let lastLoudAt = 0
+  let speechTimer: number | null = null
+  /** One poll at a time: a slow `getStats` must not overlap the next tick. */
+  let speechBusy = false
   /**
    * Whether the microphone should be open. Held down by `V`, latched by the
    * tile's toggle, and false again the moment it is closed — so a slow
@@ -210,6 +255,15 @@ export function createVoice(
     })
   }
 
+  /**
+   * §14.2: the voice slider and the mute switches act on the element, so the
+   * stream, the bitrate and the movie's own element are never touched.
+   */
+  function applyMix(audio: HTMLAudioElement, id: PeerId) {
+    audio.volume = voiceVolume / 100
+    audio.muted = masterMuted || seatMuted.has(id)
+  }
+
   /** One element per peer, kept for the tab's lifetime: a rebuilt connection reuses it. */
   function element(id: PeerId): HTMLAudioElement {
     const existing = elements.get(id)
@@ -220,6 +274,7 @@ export function createVoice(
     audio.style.display = 'none'
     document.body.appendChild(audio)
     applyOutput(audio)
+    applyMix(audio, id)
     elements.set(id, audio)
     return audio
   }
@@ -244,6 +299,7 @@ export function createVoice(
     // reuses the one the browser has already allowed to play.
     const audio = peer.audio ?? element(peer.id)
     audio.srcObject = new MediaStream([track])
+    applyMix(audio, peer.id)
     void audio.play().catch(() => trace('voice: remote audio is waiting for a click'))
     trace('voice: remote track')
   }
@@ -510,22 +566,28 @@ export function createVoice(
     publish()
   }
 
+  /** §14.2: the loudest inbound audio level on one connection, 0–1. */
+  async function peakLevel(pc: RTCPeerConnection): Promise<number> {
+    let peak = 0
+    const report = await pc.getStats().catch(() => null)
+    report?.forEach((entry) => {
+      const stat = entry as { type?: string; kind?: string; mediaType?: string; audioLevel?: number }
+      // §28.72: Safari names the kind `mediaType` and leaves `kind` out, so
+      // the ring for a talking guest never lit on a phone. Both are read.
+      const kind = stat.kind ?? stat.mediaType
+      if (stat.type === 'inbound-rtp' && kind === 'audio' && typeof stat.audioLevel === 'number') {
+        peak = Math.max(peak, stat.audioLevel)
+      }
+    })
+    return peak
+  }
+
   async function sampleLevel() {
     let level = 0
     const talking: PeerId[] = []
     for (const [id, peer] of peers) {
       if (peer.pc.connectionState !== 'connected') continue
-      let loudest = 0
-      const report = await peer.pc.getStats().catch(() => null)
-      report?.forEach((entry) => {
-        const stat = entry as { type?: string; kind?: string; mediaType?: string; audioLevel?: number }
-        // §28.72: Safari names the kind `mediaType` and leaves `kind` out, so
-        // the ring for a talking guest never lit on a phone. Both are read.
-        const kind = stat.kind ?? stat.mediaType
-        if (stat.type === 'inbound-rtp' && kind === 'audio' && typeof stat.audioLevel === 'number') {
-          loudest = Math.max(loudest, stat.audioLevel)
-        }
-      })
+      const loudest = await peakLevel(peer.pc)
       // §28.68: per pair, so this is who is talking rather than that somebody is.
       if (loudest >= TALKING_LEVEL) talking.push(id)
       level = Math.max(level, loudest)
@@ -537,6 +599,44 @@ export function createVoice(
   }
 
   const levelTimer = window.setInterval(() => void sampleLevel(), LEVEL_MS)
+
+  /**
+   * §14.2: ducking listens to the same inbound level as the talking ring, but
+   * only for voices this tab can hear: a muted seat or a master mute never
+   * ducks. The hold counts from the last loud sample, so a gap between words
+   * shorter than DUCK_HOLD_MS does not pump the movie's volume.
+   */
+  async function speechTick() {
+    const listener = speechListener
+    if (!listener || stopped || speechBusy) return
+    speechBusy = true
+    let loud = false
+    try {
+      for (const [id, peer] of peers) {
+        if (peer.pc.connectionState !== 'connected') continue
+        if (masterMuted || seatMuted.has(id)) continue
+        if ((await peakLevel(peer.pc)) >= TALKING_LEVEL) {
+          loud = true
+          break
+        }
+      }
+    } finally {
+      speechBusy = false
+    }
+    if (speechListener !== listener || stopped) return
+    if (loud) {
+      lastLoudAt = Date.now()
+      if (!speaking) {
+        speaking = true
+        listener(true)
+      }
+      return
+    }
+    if (speaking && Date.now() - lastLoudAt >= DUCK_HOLD_MS) {
+      speaking = false
+      listener(false)
+    }
+  }
 
   let asks = 0
   const ask = () => {
@@ -573,12 +673,49 @@ export function createVoice(
       for (const audio of elements.values()) applyOutput(audio)
       trace(`voice: speaker ${output === '' ? 'system default' : 'changed'}`)
     },
+    setVolume(percent: number) {
+      const next = Math.max(0, Math.min(100, Math.round(percent)))
+      if (next === voiceVolume) return
+      voiceVolume = next
+      for (const [id, audio] of elements) applyMix(audio, id)
+      status.volume = voiceVolume
+      publish()
+    },
+    setMuted(muted: boolean) {
+      if (masterMuted === muted) return
+      masterMuted = muted
+      for (const [id, audio] of elements) applyMix(audio, id)
+      status.muted = masterMuted
+      publish()
+    },
+    setSeatMuted(id: PeerId, muted: boolean) {
+      if (seatMuted.has(id) === muted) return
+      if (muted) seatMuted.add(id)
+      else seatMuted.delete(id)
+      const audio = elements.get(id)
+      if (audio) applyMix(audio, id)
+      status.seatMuted = [...seatMuted]
+      publish()
+    },
+    onSpeech(listener) {
+      if (speechTimer !== null) window.clearInterval(speechTimer)
+      speechTimer = null
+      speechListener = listener
+      speaking = false
+      lastLoudAt = 0
+      if (listener && !stopped) speechTimer = window.setInterval(() => void speechTick(), SPEECH_POLL_MS)
+    },
     stop() {
       stopped = true
       document.removeEventListener('pointerdown', unlockAudio, true)
       document.removeEventListener('keydown', unlockAudio, true)
       window.clearInterval(levelTimer)
       window.clearInterval(askTimer)
+      if (speechTimer !== null) window.clearInterval(speechTimer)
+      speechTimer = null
+      speechListener = null
+      speaking = false
+      lastLoudAt = 0
       for (const id of [...peers.keys()]) closePeer(id)
       for (const audio of elements.values()) {
         audio.srcObject = null
@@ -595,6 +732,9 @@ export function createVoice(
       status.connected = 0
       status.inbound = 0
       status.talking = []
+      status.volume = 100
+      status.muted = false
+      status.seatMuted = []
       status.error = null
       publish()
     },

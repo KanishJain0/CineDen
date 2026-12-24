@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Headphones, Mic, MicOff, Settings, Video, VideoOff } from 'lucide-react'
+import { ChevronDown, ChevronUp, Headphones, Mic, MicOff, Settings, Video, VideoOff, Volume2, VolumeX } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Seat } from './Shell'
@@ -16,6 +16,10 @@ export type SeatOther = {
   micOn: boolean
   /** §28.72: that person's camera is sending, as the room was told. */
   cameraOn: boolean
+  /** §14.2: this tab has silenced that person's voice. */
+  muted: boolean
+  /** §14.2: silence or restore that person's voice on this device only. */
+  onMute: () => void
 }
 
 /** This tab's own seat: the one that carries the camera, mic and device controls. */
@@ -118,6 +122,8 @@ export function SeatPanel({ self, others, devices, onDevices }: Props) {
           talking={one.talking}
           micOn={one.micOn}
           cameraOn={one.cameraOn}
+          muted={one.muted}
+          onMute={one.onMute}
         />
       ))}
     </div>
@@ -135,15 +141,38 @@ type CardProps = {
   micOn?: boolean
   /** §28.72: the camera of the person on this tile is sending. */
   cameraOn?: boolean
+  /** §14.2: this tab has silenced that person's voice. */
+  muted?: boolean
+  /** §14.2: only somebody else's tile carries a voice mute button. */
+  onMute?: () => void
   /** Camera, microphone and settings, on this tab's own tile only. */
   controls?: ReactNode
 }
 
-function SeatCard({ name, stream, talking, micOpen = false, micOn = false, cameraOn = false, controls }: CardProps) {
+function SeatCard({ name, stream, talking, micOpen = false, micOn = false, cameraOn = false, muted = false, onMute, controls }: CardProps) {
   const [collapsed, setCollapsed] = useState(false)
-  const label = [talking ? `${name}, talking` : name, micOpen || micOn ? 'microphone on' : 'microphone off', cameraOn ? 'camera on' : null]
+  const label = [
+    talking ? `${name}, talking` : name,
+    micOpen || micOn ? 'microphone on' : 'microphone off',
+    cameraOn ? 'camera on' : null,
+    muted ? 'voice muted' : null,
+  ]
     .filter(Boolean)
     .join(', ')
+  /** §14.2: one button that silences that person's voice for this tab alone. */
+  const muteButton = onMute && (
+    <Button
+      variant="quiet"
+      size="icon"
+      className="size-6"
+      aria-label={muted ? `Unmute ${name}'s voice` : `Mute ${name}'s voice`}
+      aria-pressed={muted}
+      title={muted ? `Unmute ${name}'s voice` : `Mute ${name}'s voice`}
+      onClick={onMute}
+    >
+      {muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+    </Button>
+  )
 
   /**
    * §28.72: the name, the talking ring, the headphones mark and the two marks
@@ -170,6 +199,7 @@ function SeatCard({ name, stream, talking, micOpen = false, micOn = false, camer
         <span className="ml-auto flex shrink-0 items-center gap-2 pr-1 text-muted-foreground">
           <TalkMark on={micOn} name={name} kind="microphone" />
           <TalkMark on={cameraOn} name={name} kind="camera" />
+          {muteButton}
         </span>
       )}
       {extra}
@@ -251,6 +281,7 @@ function SeatCard({ name, stream, talking, micOpen = false, micOn = false, camer
           <span className="absolute right-1 top-1 flex items-center gap-2 rounded-full bg-background/80 px-1.5 py-0.5 text-muted-foreground">
             <TalkMark on={micOn} name={name} kind="microphone" />
             <TalkMark on={cameraOn} name={name} kind="camera" />
+            {muteButton}
           </span>
         )}
       </div>
