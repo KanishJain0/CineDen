@@ -5740,3 +5740,30 @@ release.
 
 Checks after the fixes: `go vet ./...`, `go test ./...`, `go build`,
 `npm run typecheck` and the web build all passed (2026-12-25).
+
+**Preview deployed (2026-12-25).** Rebuilt with
+`VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev` (`index-BITBl7wq.js`)
+and republished to the preview site
+`https://cineden-m0-spike-nle2u2-preview.freebuff.site`. The page answers 200,
+the chunk carries the lobby line, and the site is published. To see the line,
+the host's companion must report a lower version than the release (the
+`0.0.0-m0` build is up to date and shows no line) and be started with
+`-site https://cineden-m0-spike-nle2u2-preview.freebuff.site`.
+
+**Checked on the preview (2026-12-25).** A companion built with
+`-ldflags "-X main.appVersion=0.0.0-a0" -site https://cineden-m0-spike-nle2u2-preview.freebuff.site`
+printed `update    : v0.0.0-m0 is available` and its `/health` carried
+`"update":"v0.0.0-m0"`. A headless Chrome window on the preview opened
+`/new#pair=…`, the host "Alex" made the room, and the lobby showed
+"Update available: companion v0.0.0-m0. Get it" on the file strip, with
+"Get it" pointing to `https://github.com/KanishJain0/CineDen/releases`
+(`target=_blank`, `rel=noreferrer`). Screenshot reviewed and deleted.
+
+Chrome 159 blocked the preview's `https://…` page from reaching
+`http://127.0.0.1:<port>/health` until local network access was allowed: in
+headless it failed with `TypeError: Failed to fetch` and the page said the
+companion was not running. The check reran with
+`--disable-features=LocalNetworkAccessChecks`, then `/health` answered and the
+line appeared. This is the browser's local network access rule, not a change
+in this app; a person on the preview must allow the page to reach the
+companion if Chrome asks.
