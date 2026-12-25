@@ -18,6 +18,8 @@ type Props = {
   hostName: string
   members: Member[]
   file: SessionFile | null
+  /** §21.2: the newer companion release the host's app found, if any. */
+  update?: string | null
   /** §28.50: the waiting room's chat, which the movie does not inherit. */
   msgs: ChatMessage[]
   typing: { name: string; until: number } | null
@@ -27,7 +29,7 @@ type Props = {
   onLeave: () => void
 }
 
-export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
+export function Lobby({ code, me, meId, isHost, hostName, members, file, update, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
   const [draft, setDraft] = useState('')
   /**
    * §28.61: the list scrolls itself. `scrollIntoView` on a node inside it moves
@@ -155,6 +157,19 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, msgs, t
         <section className="mt-8 flex flex-wrap items-center justify-between gap-3 border-y py-4 text-xs text-muted-foreground">
           <p className="font-mono">{file ? `${formatSize(file.size)} · ${file.mime}` : 'No file shared yet'}</p>
           <p>Shared from {hostName || 'the host'}'s computer · never uploaded</p>
+          {update && (
+            <p className="text-primary">
+              Update available: companion {update}.{' '}
+              <a
+                className="underline underline-offset-2 hover:text-foreground"
+                href="https://github.com/KanishJain0/CineDen/releases"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Get it
+              </a>
+            </p>
+          )}
         </section>
 
         <div className="mt-6 flex flex-col-reverse items-start justify-between gap-6 sm:flex-row sm:items-center">

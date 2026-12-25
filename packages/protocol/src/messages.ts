@@ -71,6 +71,11 @@ export type CompanionHealth = {
   version: string
   protocol: number
   platform: string
+  /**
+   * §21.2/§28.107: the newer release tag the companion's launch check found,
+   * only when there is one. Additive: older companions omit it.
+   */
+  update?: string
 }
 
 export type CompanionStat = {

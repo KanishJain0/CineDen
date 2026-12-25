@@ -30,8 +30,11 @@ import (
 	"strings"
 )
 
+// appVersion is a var, not a const, so a test build can set a different
+// version with -ldflags without editing source (PLAN §21.2, §28.107).
+var appVersion = "0.0.0-m0"
+
 const (
-	appVersion   = "0.0.0-m0"
 	protocol     = 1
 	oneMiB       = int64(1 << 20)
 	chunkBuffer  = 64 << 10
@@ -54,11 +57,15 @@ type companion struct {
 	mime    string
 	token   string
 	allowed map[string]bool
+	// update is the newer release tag /health reports; empty until the launch
+	// check finds one, and always empty when the check is off (§21.2.6).
+	update updateState
 }
 
 func main() {
 	var sites originList
 	flag.Var(&sites, "site", "site origin to print a pairing link for (repeatable, e.g. https://cineden.preview.example)")
+	noUpdateCheck := flag.Bool("no-update-check", false, "skip the launch check for a newer companion release")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: cineden-companion [-site URL] [file]\n\n"+
 			"With no file, drag the movie into this window (or type its path) and press Enter.\n"+
@@ -145,6 +152,13 @@ func main() {
 		fmt.Printf("spike 2   : %s/spike2.html?role=host#%s\n", site, fragment)
 	}
 	fmt.Printf("viewer    : %s/spike2.html?role=viewer\n", origins[len(origins)-1])
+
+	// §21.2.6: the check runs once, on launch only, never during a session.
+	if *noUpdateCheck {
+		fmt.Printf("update    : check disabled\n")
+	} else {
+		go c.checkUpdate()
+	}
 
 	if err := http.Serve(listener, mux); err != nil {
 		fail("server stopped: %v", err)
@@ -335,6 +349,10 @@ func (c *companion) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if update := c.update.get(); update != "" {
+		fmt.Fprintf(w, `{"ok":true,"version":%q,"protocol":%d,"platform":%q,"update":%q}`, appVersion, protocol, runtime.GOOS+"/"+runtime.GOARCH, update)
+		return
+	}
 	fmt.Fprintf(w, `{"ok":true,"version":%q,"protocol":%d,"platform":%q}`, appVersion, protocol, runtime.GOOS+"/"+runtime.GOARCH)
 }
 
