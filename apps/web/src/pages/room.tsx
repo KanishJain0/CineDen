@@ -1,6 +1,6 @@
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { CompanionStat } from '@cineden/protocol'
+import type { CompanionHealth, CompanionStat } from '@cineden/protocol'
 import { Button } from '@/components/ui/button'
 import { CenteredPage } from '@/components/cineden/Shell'
 import { NameDialog } from '@/components/cineden/NameDialog'
@@ -50,6 +50,25 @@ function Session({ code }: { code: string }) {
   }, [code, name, isHost])
   const [watching, setWatching] = useState(false)
   const [gone, setGone] = useState(false)
+  // §21.2/§28.107: the host's companion says whether a newer release exists;
+  // the lobby shows one line. Viewers do not run the companion, so it stays null.
+  const [update, setUpdate] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!isHost) return
+    const { pair } = pairing()
+    if (!pair) return
+    let live = true
+    void fetch(`http://127.0.0.1:${pair.port}/health`, { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((health: CompanionHealth) => {
+        if (live && health.update) setUpdate(health.update)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [isHost])
 
   // A reloaded host has no session file: the companion still knows it, so ask
   // it rather than leaving the lobby without a movie.
@@ -169,6 +188,7 @@ function Session({ code }: { code: string }) {
       hostName={room.hostName}
       members={room.members}
       file={isHost ? file : room.hostFile}
+      update={update}
       msgs={room.msgs}
       typing={room.typing}
       sendChat={room.sendChat}

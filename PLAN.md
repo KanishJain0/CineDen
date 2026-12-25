@@ -162,7 +162,7 @@ tray/status item and an error dialog.
 
 | Endpoint | Purpose | Notes |
 |---|---|---|
-| `GET /health` | `{ok, version, protocol, platform}` | No token required; no file information. |
+| `GET /health` | `{ok, version, protocol, platform}` | No token required; no file information. Adds `update` (the newer release tag) only when the launch check found one (§28.107). |
 | `GET /s/<token>/stat` | `{name, size, mime}` | 403 on wrong token. |
 | `GET /s/<token>/file` | The bytes; `Range` honoured | 206 with `Content-Range`; 416 when unsatisfiable. |
 
@@ -973,6 +973,10 @@ in a footer.
 6. The version check happens on launch only, never during a session, and can be disabled in the
    app's config.
 
+**Built (2026-12-24, §28.107):** the launch check, the console notice and the lobby line. The
+companion has no tray yet (§6.1), so the notice is a line in its console window. The one-click
+install (§21.2.3) is off until the installer exists. The switch is the `-no-update-check` flag.
+
 ### 21.2a What the release it reads looks like
 
 `releases/latest` — public, unauthenticated, one request, no identifier in it (C7) — answers with
@@ -1095,9 +1099,10 @@ optional.
 installer, update check, keyboard shortcuts, wake lock, error states, accessibility pass. *Built
 before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), keyboard shortcuts (§17.5),
 the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104),
-the accessibility pass (§17.6, §28.105) and §14.2's mixing (voice volume, ducking, master mute,
-per-person mute; §28.106).
-*Left:* the installer, the update check, and every one of these seen on a real connection.
+the accessibility pass (§17.6, §28.105), §14.2's mixing (voice volume, ducking, master mute,
+per-person mute; §28.106) and the update check (§21.2, §28.107).
+*Left:* the installer (and with it the one-click install step, §21.2.3), and every one of these
+seen on a real connection.
 
 ---
 
@@ -5657,3 +5662,81 @@ the fake microphone only. The fake microphone's tone has quiet gaps below the
 0.02 threshold, so a long hold can un-duck by design. One earlier trial faded
 before keyup and could not measure the release; the four logged trials did not.
 
+
+## §28.107 — §21.2 update check: launch check, console notice, lobby line (2026-12-24)
+
+**Request:** start the §21.2 update check as recommended: add the launch check in
+the companion, the tray notice and the lobby line, keep the install step off
+until the installer exists, test it, log it here, update the M3 list, and run
+the checks.
+
+**What was built.**
+
+- `companion/update.go`: `latestNewer` makes one unauthenticated
+  `GET releases/latest` with a 5 s timeout and no identifier. It reads
+  `tag_name`, compares it as `v<major>.<minor>.<patch>[-suffix]` with the app's
+  version (three numbers first, then no suffix beats a suffix, then the suffix
+  by its text and the number at its end), and counts a newer release only when it carries the machine's
+  binary asset (`cineden-companion-windows-amd64.exe`) and `SHA256SUMS.txt`.
+  A network error, a non-200 answer, an unreadable tag, or a missing asset
+  gives no update and a logged line. Nothing is downloaded or run.
+- `companion/main.go`: `appVersion` is now a `var` (default `0.0.0-m0`) so a
+  test build can set it with `-ldflags`. The check runs once, on launch only,
+  in a goroutine. `-no-update-check` turns it off (§21.2.6). A newer tag prints
+  two console lines; `/health` adds `"update":"<tag>"` only when there is one.
+- The companion has no tray yet (§6.1 names it as a later item), so the
+  "tray notification" is the console line for now.
+- `packages/protocol/src/messages.ts`: `CompanionHealth.update?: string`.
+- `apps/web/src/pages/room.tsx`: the host asks its companion's `/health` when
+  it enters a room and passes `update` to the lobby. `Lobby.tsx` shows one line
+  under the file strip: "Update available: companion <tag>. Get it", where
+  "Get it" links to the releases page (§21.2.5).
+- Install (§21.2.3): not built. The line says nothing about installing and no
+  button downloads or runs anything.
+
+**Checks.**
+
+- `go vet ./...` exit 0; `go test ./...` passed (parse, compare, asset name,
+  newer/same/older/404/missing-sum/missing-binary/unreadable-tag/network-fail
+  cases); `go build` exit 0.
+- `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev
+  npm run build --workspace @cineden/web` exit 0 (`index-BITBl7wq.js`,
+  `viewer-BLoKS8BL.js`, `index-X7mZjmrd.css`).
+- Real network, real release (`v0.0.0-m0`): the normal build printed
+  `update    : up to date (0.0.0-m0)` and `/health` had no `update`. A build
+  with `-ldflags "-X main.appVersion=0.0.0-a0"` printed
+  `update    : v0.0.0-m0 is available — the install step is off until the installer exists`,
+  printed the releases page link, and `/health` returned `"update":"v0.0.0-m0"`.
+  `-no-update-check` printed `update    : check disabled` and `/health` had no
+  `update`.
+- Lobby line: one Chrome window on the dev site `http://127.0.0.1:5173/new`
+  with the `0.0.0-a0` companion, host "Alex", room created. The lobby showed
+  "Update available: companion v0.0.0-m0. Get it" on the file strip, and the
+  link points to `https://github.com/KanishJain0/CineDen/releases`. A
+  screenshot was reviewed and deleted.
+
+**Not proved:** the tray notice (no tray exists), the viewer side (viewers
+have no companion, so the line stays off for them), and the install step (off
+by design). The check was tried against the real release only; the "newer"
+branch on the real network used a lower test version, not a newer published
+release.
+
+**Review fixes (2026-12-25).** A second read found three things and fixed them:
+
+- Version compare: the suffix compared as plain text, so `0.0.0-m10` read as
+  older than `0.0.0-m9`. `suffixNewer` now compares the text and then the
+  digits at the end as a number. `parseSemver` also ignored `+build` metadata
+  in the wrong place: `1.2.3+sha` was read as a suffix, so it looked older
+  than `1.2.3`; it now drops `+…` before it looks for `-`. A trailing `-` with
+  no suffix is refused. Test cases cover all three.
+- `checkUpdate` had a fallback line for an empty note that `latestNewer` can
+  never return. Removed.
+- `room.tsx` had tab indentation in the new health effect, unlike the rest of
+  the file. Fixed.
+- Missing-asset handling and the lobby line were read again and left as they
+  are: a newer tag without the binary or `SHA256SUMS.txt` gives no update and
+  one logged line, and the lobby line shows the tag as text with a fixed
+  releases-page link and no install action.
+
+Checks after the fixes: `go vet ./...`, `go test ./...`, `go build`,
+`npm run typecheck` and the web build all passed (2026-12-25).
