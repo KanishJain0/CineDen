@@ -5954,3 +5954,34 @@ and the code never asks for one. Both limits the review found were fixed the sam
   console only. A viewer that seats late sees the generic `That room has ended.` and not the
   update wording, because the room service keeps no ended state.
 
+**Second review (2026-12-27): the two fixes read again.** A fresh read of commit `8ba5f93`.
+
+- *Movie-ended flow.* `end` is called for `movie-ended` and `update` only; `Watching`'s
+  `onEnded` returns for a viewer (`if (!isHost) return`), so a viewer never closes the host's
+  room. The browser sends `ended` before the close frame on the same socket, the room service
+  relays `ended` and then the host `bye`, and the viewer's guards keep its `ended` reason and
+  clear a pending host-gone timer. The host's Ended screen does not use the socket; `Back to
+  start` still forgets the seat and lands on `/`. Verified in two headless Chrome windows on
+  the dev site with the deployed room service: 12/12 checks. The host jumped the movie near
+  the end; both windows showed `That's the end.`; the viewer still showed it 6 s later (past
+  the 4 s host-gone grace) and did not flip to `Alex closed the room.`; a third window on the
+  old invite link saw `That room has ended.`; the host's `Back to start` reached `/`.
+- *Process check.* Read again and left: own PID is excluded; `PROCESS_QUERY_LIMITED_INFORMATION`
+  is the least right that answers `QueryFullProcessImageNameW`; every handle is closed; a
+  failed snapshot returns 0 and the installer's 15 s retry is the fallback; the compare is
+  case-insensitive through `filepath.Clean` and `strings.EqualFold`.
+- *Fixed:* the room heartbeat interval kept ticking after `end` (its posts were already
+  no-ops on the closed connection); it now returns at once when this tab no longer owns the
+  room.
+- *Simplified:* `UpdateState` was written out in both `Lobby.tsx` and `room.tsx`; it is now
+  exported once from `Lobby.tsx`. `processImagePath` uses a buffer array with one early
+  return instead of a slice with two checks. `TestOtherInstances` also checks that the count
+  returns to 0 after the helper exits.
+- Checks after this review: `gofmt` clean, `go vet ./...`, `go test -count=1 ./...`,
+  `go build` exit 0; `GOOS=linux go vet ./...` exit 0 for the non-Windows stub;
+  `npm run typecheck` exit 0; the web build exit 0 (`index-CMIUmZD-.js`).
+- Noted limits: a second copy running at a higher integrity level may not open to
+  `PROCESS_QUERY_LIMITED_INFORMATION`, and a path reached through 8.3 short names or a
+  substituted drive would not match the installed path string; in both cases the check reads
+  0 and the installer retry is what happens.
+

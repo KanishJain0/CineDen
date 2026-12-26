@@ -58,7 +58,7 @@ func processImagePath(pid uint32) string {
 	}
 	defer syscall.CloseHandle(handle)
 
-	buffer := make([]uint16, 1024)
+	var buffer [1024]uint16
 	size := uint32(len(buffer))
 	ok, _, _ := procQueryFullProcessImage.Call(
 		uintptr(handle),
@@ -66,9 +66,8 @@ func processImagePath(pid uint32) string {
 		uintptr(unsafe.Pointer(&buffer[0])),
 		uintptr(unsafe.Pointer(&size)),
 	)
-	path := ""
-	if ok != 0 && size > 0 && int(size) <= len(buffer) {
-		path = syscall.UTF16ToString(buffer[:size])
+	if ok == 0 || int(size) > len(buffer) {
+		return ""
 	}
-	return path
+	return syscall.UTF16ToString(buffer[:size])
 }

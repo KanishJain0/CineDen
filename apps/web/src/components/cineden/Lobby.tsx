@@ -9,6 +9,9 @@ import { formatSize } from '@/lib/format'
 import type { ChatMessage, Member } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
 
+/** §21.2.3/§28.108: where the one-click install stands. */
+export type UpdateState = 'idle' | 'installing' | 'failed' | 'blocked'
+
 type Props = {
   code: string
   me: string
@@ -20,8 +23,7 @@ type Props = {
   file: SessionFile | null
   /** §21.2: the newer companion release the host's app found, if any. */
   update?: string | null
-  /** §21.2.3/§28.108: where the one-click install stands. */
-  updateState?: 'idle' | 'installing' | 'failed' | 'blocked'
+  updateState?: UpdateState
   onInstallUpdate?: () => void
   /** §28.50: the waiting room's chat, which the movie does not inherit. */
   msgs: ChatMessage[]
