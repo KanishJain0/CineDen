@@ -6082,8 +6082,12 @@ name; the release build is `cineden-companion.exe`). Balloon icon: the blue `i` 
 from `NIIF_INFO`. The balloon was still up when the companion was stopped, and it was gone
 right after the stop. The console lines were the same as before.
 
-**Not proved:** the tooltip (`CineDen companion 0.0.0-a0 - update v0.0.0-b0 available`) was not
-seen; it needs a mouse hover over the icon, and this check had no hover control. The removal
-before the update-install exit (`removeTrayIcon`) was not watched. There is no click action to
-check.
+- *Tooltip.* Seen later with the pointer resting on the companion icon in the overflow area
+(the pointer moved there with a desktop scroll call, which also sends one wheel tick; the
+flyout stayed open). The tooltip showed `CineDen companion 0.0.0-a0 - update v0.0.0-b0
+available` over two lines. It was read both from a screenshot and as a tooltip window
+(`PopupHost`) text.
+
+**Not proved:** the removal before the update-install exit (`removeTrayIcon`) was not watched.
+There is no click action to check.
 
