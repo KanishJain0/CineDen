@@ -162,6 +162,9 @@ export function useRoom({ code, me, role, file }: Options) {
           flush()
           accepted.current.delete(event.id)
           if (event.role === 'host' && role !== 'host') {
+            // A room that already ended keeps the reason it ended with; a host
+            // closing its socket after an `ended` frame says nothing new.
+            if (phaseRef.current === 'ended') return
             setDepartedHost(event.name)
             if (hostGone.current === null) {
               hostGone.current = window.setTimeout(() => {
@@ -195,12 +198,18 @@ export function useRoom({ code, me, role, file }: Options) {
           setResumeAt(Math.max(0, event.position))
           setPhaseNow('started')
           return
-        case 'ended':
+        case 'ended': {
           if (role === 'host') return
+          // This reason wins over a host-gone timer still waiting from a drop.
+          if (hostGone.current !== null) {
+            window.clearTimeout(hostGone.current)
+            hostGone.current = null
+          }
           setEndReason(event.reason)
           setDepartedHost(event.host)
           setPhaseNow('ended')
           return
+        }
         case 'notice':
           push({ id: `${event.id}-notice-${Date.now()}`, from: '', at: 0, text: event.text, notice: true })
           return
@@ -294,9 +303,13 @@ export function useRoom({ code, me, role, file }: Options) {
       window.removeEventListener('pageshow', onPageShow)
       offLink()
       off()
-      post({ t: 'bye', id, name: me, role })
-      room.close()
-      bus.current = null
+      // `end` closes the socket itself; a bye after the room already ended is
+      // not sent, and the room is not closed twice.
+      if (bus.current === room) {
+        post({ t: 'bye', id, name: me, role })
+        room.close()
+        bus.current = null
+      }
     }
   }, [code, me, role, id, flush, setPhaseNow])
 
@@ -310,7 +323,17 @@ export function useRoom({ code, me, role, file }: Options) {
 
   const end = useCallback(
     (reason: Exclude<EndReason, 'left'>) => {
-      bus.current?.post({ t: 'ended', id, reason, host: me })
+      const room = bus.current
+      if (room) {
+        room.post({ t: 'ended', id, reason, host: me })
+        // §28.108: the room service ends a room by the host leaving. Closing
+        // this tab's socket right after `ended` tells it the host is gone, so
+        // a viewer whose seat lands after the frame, or one who reconnects, is
+        // still told the room closed instead of sitting in a lobby with no
+        // host.
+        room.close()
+        bus.current = null
+      }
       setEndReason(reason)
       setPhaseNow('ended')
     },

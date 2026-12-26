@@ -170,7 +170,7 @@ replacing the copy there, and starts that copy again with the arguments after `-
 | `GET /health` | `{ok, version, protocol, platform}` | No token required; no file information. Adds `update` (the newer release tag) only when the launch check found one (§28.107). |
 | `GET /s/<token>/stat` | `{name, size, mime}` | 403 on wrong token. |
 | `GET /s/<token>/file` | The bytes; `Range` honoured | 206 with `Content-Range`; 416 when unsatisfiable. |
-| `POST /s/<token>/update` | `{tag}` → `{ok:true}` | One-click install (§21.2.3, §28.108). 403 on a wrong token or origin; 409 when no update was offered, the tag differs, or an install already runs; 502 when the download or its SHA-256 fails. On success it starts the installer and exits. |
+| `POST /s/<token>/update` | `{tag}` → `{ok:true}` | One-click install (§21.2.3, §28.108). 403 on a wrong token or origin; 409 when no update was offered, the tag differs, an install already runs, or another copy of the installed companion is still running (`{code:"companion-running"}`); 502 when the download or its SHA-256 fails. On success it starts the installer and exits. |
 
 Required headers on data responses:
 
@@ -958,6 +958,7 @@ a label and not an error: nothing is wrong, the session is the one that costs.
 | `update-available` | "Update available: companion {tag}." then the button "Update now" and the link "Get it" to the releases page (§21.2.5). Host only. |
 | `update-installing` | "Installing companion {tag}. The room closes while it restarts." |
 | `update-failed` | "The update did not install." then "Update now" and "Get it" again. |
+| `update-blocked` | "Another copy of the companion is still running. Close it first." then "Update now" and "Get it" again. |
 | `update-ended` (host) | "Companion update installing. Open the new link in the companion window to make a room." |
 | `update-ended` (viewer) | "{host} closed the room to install a companion update." |
 
@@ -5919,11 +5920,37 @@ it, so the first release carrying §28.108 is the first real target); the Window
 publisher" prompt for the unsigned binary (B5, J5) — no test build was signed and the test runs
 were not driven through an interactive shell; that the relaunched process survives a real
 closed console window (the test kept the parent console open); no elevation prompt occurred,
-and the code never asks for one. Two limits seen or found in review: a viewer whose socket
-seats only after the host's `ended` frame went out does not get the closing line (the host's
-page keeps its seat on the Ended screen until Back to start, the same as after
-`movie-ended`; it happened once when the host clicked about a second after the viewer's
-navigation, and the seated viewer got the line); and if a second copy of the installed
-companion is still running, Windows keeps the file locked, the installer prints the error
-after 15 s and the page has already shown the installing line.
+and the code never asks for one. Both limits the review found were fixed the same day (below).
+
+**Review follow-up (2026-12-26): the two limits fixed.**
+
+- *Late or reconnecting viewer.* `useRoom.end` now closes the host's room socket right after
+  it posts `ended`. The room service ends a room by the host leaving, so a viewer whose seat
+  lands after the frame, or that reopens the old invite link, finds no host and is told the
+  room ended instead of sitting in a live lobby. On the viewer side a host `bye` no longer
+  replaces the reason of a room that already ended, `ended` clears a pending host-gone timer,
+  and the socket cleanup runs once. The host's Ended screen still shows.
+- *Another installed copy running.* `companion/install_windows.go` (`otherInstances`) counts
+  the running processes, other than this one, whose image path equals
+  `%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe` (Toolhelp32 snapshot and
+  `QueryFullProcessImageNameW`, stdlib `syscall` only; a non-Windows stub returns 0).
+  `handleUpdate` checks the install folder and that count before it downloads: a missing
+  `LOCALAPPDATA` gives 500, another copy gives 409 `{"ok":false,"code":"companion-running"}`,
+  and the companion keeps serving. The lobby shows `update-blocked` (§20.5) with the two
+  actions; clicking Update now again after the other copy closes works.
+- Amended: §6.3 (`companion-running`), §20.5 (`update-blocked`).
+- Checks after the fix: `gofmt` clean, `go vet ./...`, `go test ./...` (includes
+  `TestOtherInstances`, which runs a copy of the test binary as the target exe), `go build`
+  exit 0; `npm run typecheck` exit 0; the web build exit 0. End-to-end rerun: 25/25 checks
+  (a second installed copy got 409 `companion-running`, the first companion stayed up, the
+  installed file did not change, and the retry after closing it went through; checksum,
+  replace and relaunch as before). Browser rerun with a host window, a seated viewer window
+  and a second installed copy: 17/17 checks (the blocked line, the retry, the install, the
+  host and seated-viewer closing lines, a viewer opening the old invite link sees `That room
+  has ended.`, and a tab opening the old room directly ends with `That room has ended.`
+  instead of waiting in the lobby). Temp files and processes were removed.
+- Still open, accepted: a second copy that starts *between* the check and the replace can
+  still lock the file; the installer then retries for 15 s and prints its error in the
+  console only. A viewer that seats late sees the generic `That room has ended.` and not the
+  update wording, because the room service keeps no ended state.
 

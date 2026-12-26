@@ -56,8 +56,9 @@ function Session({ code }: { code: string }) {
   const [update, setUpdate] = useState<string | null>(null)
   // §21.2.3/§28.108: the lobby's "Update now" asks the companion to download,
   // verify and start the installer. On success the companion exits and the
-  // room closes, so 'installing' stays until this page unmounts.
-  const [updateState, setUpdateState] = useState<'idle' | 'installing' | 'failed'>('idle')
+  // room closes, so 'installing' stays until this page unmounts. 'blocked' is
+  // the companion saying another copy of the installed app is still running.
+  const [updateState, setUpdateState] = useState<'idle' | 'installing' | 'failed' | 'blocked'>('idle')
   const installUpdate = useCallback(async () => {
     const { pair } = pairing()
     if (!pair || !update) return
@@ -69,7 +70,7 @@ function Session({ code }: { code: string }) {
         body: JSON.stringify({ tag: update }),
         cache: 'no-store',
       })
-      const body = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; code?: string } | null
       if (response.ok && body?.ok) {
         // The companion exits to replace itself, so the room has nothing left
         // to serve from; close it for everyone instead of leaving a dead lobby.
@@ -77,6 +78,8 @@ function Session({ code }: { code: string }) {
         return
       }
       trace(`update: not installed: ${body?.error ?? `HTTP ${response.status}`}`)
+      setUpdateState(body?.code === 'companion-running' ? 'blocked' : 'failed')
+      return
     } catch (error) {
       trace(`update: not installed: ${String(error)}`)
     }

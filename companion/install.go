@@ -265,8 +265,13 @@ type updateRequest struct {
 	Tag string `json:"tag"`
 }
 
+// updateCodeRunning tells the lobby that the install was refused because
+// another copy of the installed companion is still running (§28.108).
+const updateCodeRunning = "companion-running"
+
 type updateAnswer struct {
 	OK    bool   `json:"ok"`
+	Code  string `json:"code,omitempty"`
 	Error string `json:"error,omitempty"`
 }
 
@@ -316,6 +321,23 @@ func (c *companion) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !c.update.beginInstall(info.tag) {
 		writeUpdateError(w, http.StatusConflict, "an update is already installing")
+		return
+	}
+
+	// Refuse before ending the room if the install cannot replace the file:
+	// Windows will not replace an executable that another process still runs.
+	installDir, err := installDirFrom(os.Getenv("LOCALAPPDATA"))
+	if err != nil {
+		c.update.endInstall()
+		writeUpdateError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if otherInstances(filepath.Join(installDir, installedExeName)) > 0 {
+		c.update.endInstall()
+		writeUpdateJSON(w, http.StatusConflict, updateAnswer{
+			Code:  updateCodeRunning,
+			Error: "another copy of the companion is still running",
+		})
 		return
 	}
 

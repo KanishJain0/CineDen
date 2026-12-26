@@ -21,7 +21,7 @@ type Props = {
   /** §21.2: the newer companion release the host's app found, if any. */
   update?: string | null
   /** §21.2.3/§28.108: where the one-click install stands. */
-  updateState?: 'idle' | 'installing' | 'failed'
+  updateState?: 'idle' | 'installing' | 'failed' | 'blocked'
   onInstallUpdate?: () => void
   /** §28.50: the waiting room's chat, which the movie does not inherit. */
   msgs: ChatMessage[]
@@ -166,7 +166,11 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, update,
                 `Installing companion ${update}. The room closes while it restarts.`
               ) : (
                 <>
-                  {updateState === 'failed' ? 'The update did not install.' : `Update available: companion ${update}.`}{' '}
+                  {updateState === 'blocked'
+                    ? 'Another copy of the companion is still running. Close it first.'
+                    : updateState === 'failed'
+                      ? 'The update did not install.'
+                      : `Update available: companion ${update}.`}{' '}
                   <button
                     type="button"
                     className="underline underline-offset-2 hover:text-foreground"
