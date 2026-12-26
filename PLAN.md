@@ -6066,7 +6066,24 @@ v0.0.0-b0`, and was stopped after 5 s.
   `0.0.0-a0` build: it printed the update line and `tray      : notification shown for
   v0.0.0-b0`, and was stopped after 5 s.
 
-**Not proved:** the tray icon and balloon were not checked by eye: the shell accepted the
-`Shell_NotifyIconW` call, and Windows notification settings can still hide the balloon. There
-is no click action to check. The icon's removal after a forced stop was not checked by eye.
+**Checked by eye (local clock 2026-12-26, 5:44–5:46 PM).** Test build `0.0.0-a0` against the
+fake release server (tag `v0.0.0-b0`), desktop screenshots read by eye.
+
+- *Tray icon.* The icon is in the tray overflow area (the `^` panel on the taskbar), not on the
+taskbar itself. It is the generic Windows application icon (`LoadIconW(0, 32512)`).
+- *Removal.* After the companion was stopped (a forced stop, `Stop-Process -Force`), the
+overflow panel had one icon fewer: the companion's icon was gone. It did not stay as a ghost.
+- *Balloon.* With Windows "Do not disturb" On, the balloon did not show at all (the Notification
+Center said so); it was not in the notification list either. With "Do not disturb" Off (turned
+off for the check and turned back On after), the balloon showed above the tray. Title:
+`CineDen update available`. Body: `v0.0.0-b0 is available. Choose Update now in the lobby, or
+get it from the releases page.` App name above the title: `tray-a0.exe` (the test build's file
+name; the release build is `cineden-companion.exe`). Balloon icon: the blue `i` info badge
+from `NIIF_INFO`. The balloon was still up when the companion was stopped, and it was gone
+right after the stop. The console lines were the same as before.
+
+**Not proved:** the tooltip (`CineDen companion 0.0.0-a0 - update v0.0.0-b0 available`) was not
+seen; it needs a mouse hover over the icon, and this check had no hover control. The removal
+before the update-install exit (`removeTrayIcon`) was not watched. There is no click action to
+check.
 
