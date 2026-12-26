@@ -144,8 +144,8 @@ It does exactly four things:
 4. Check for its own updates.
 
 It does not decode, transform, transcode, cache, index, or display media. It has no window of its
-own: it prints to the console it was started in, and its only surfaces are that output, a later
-tray/status item and an error dialog.
+own: it prints to the console it was started in, and its only surfaces are that output, a tray
+notification when the launch check finds a newer release (§21.2.2, §28.109) and an error dialog.
 
 ### 6.2 Lifecycle
 
@@ -993,9 +993,14 @@ in a footer.
 6. The version check happens on launch only, never during a session, and can be disabled in the
    app's config.
 
-**Built (2026-12-24, §28.107):** the launch check, the console notice and the lobby line. The
-companion has no tray yet (§6.1), so the notice is a line in its console window. The switch is
-the `-no-update-check` flag.
+**Built (2026-12-24, §28.107):** the launch check, the console notice and the lobby line. At
+that time the companion had no tray (§6.1), so the notice was a line in its console window.
+The switch is the `-no-update-check` flag.
+
+**Built (2026-12-27, §28.109):** the tray notification of §21.2.2. When the launch check finds a
+newer release, the companion adds a tray icon with a tooltip and shows a notification balloon. The
+console line and the lobby line stay as they were. The tray icon has no menu and no click action,
+and it is kept while the companion runs.
 
 **Built (2026-12-26, §28.108):** the one-click install (§21.2.3). The lobby's "Update now" sends
 `POST /s/<token>/update` to the companion. The companion downloads the release binary and
@@ -1131,8 +1136,8 @@ installer, update check, keyboard shortcuts, wake lock, error states, accessibil
 before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), keyboard shortcuts (§17.5),
 the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104),
 the accessibility pass (§17.6, §28.105), §14.2's mixing (voice volume, ducking, master mute,
-per-person mute; §28.106), the update check (§21.2, §28.107) and the installer with the one-click
-install step (§21.2.3, §28.108).
+per-person mute; §28.106), the update check (§21.2, §28.107), its tray notification (§21.2.2,
+§28.109) and the installer with the one-click install step (§21.2.3, §28.108).
 *Left:* every one of these seen on a real connection, and one install from a published release:
 `v0.0.0-m0` carries no install step, so the first release with §28.108 is the first real target.
 
@@ -5984,4 +5989,57 @@ and the code never asks for one. Both limits the review found were fixed the sam
   `PROCESS_QUERY_LIMITED_INFORMATION`, and a path reached through 8.3 short names or a
   substituted drive would not match the installed path string; in both cases the check reads
   0 and the installer retry is what happens.
+
+## §28.109 — §21.2.2 tray notification for a newer release (2026-12-27)
+
+**Request:** add the tray notification for a newer companion release (PLAN §21.2.2, §6.1):
+keep the console line and the lobby line, update the plan, and run the checks.
+
+**What was built.**
+
+- `companion/tray_windows.go` (new): `notifyUpdate(tag)` creates one hidden window (system class
+  `STATIC`), pumps its messages in a goroutine, adds a tray icon (`Shell_NotifyIconW` NIM_ADD with
+  `NIF_ICON | NIF_TIP`, `LoadIconW` with the application icon) and then shows the notification
+  balloon (NIM_MODIFY with `NIF_INFO`, `NIIF_INFO`, 15 s timeout). The window is created and its
+  message pump runs on one goroutine locked to its OS thread with `runtime.LockOSThread` (a
+  Win32 window belongs to the thread that created it); the goroutine never unlocks, so that
+  thread serves the window until the companion exits. Go's `syscall` package only, so
+  no new dependency (D12). The icon stays while the companion runs; it has no menu and no click
+  action. A refused call prints one `tray      : ...` line and changes nothing else, so the
+  console line and the lobby line still tell the same thing.
+- `companion/tray.go` (new): `updateTrayText(tag)` — tooltip `CineDen companion <version> -
+  update <tag> available`, title `CineDen update available`, body `<tag> is available. Choose
+  Update now in the lobby, or get it from the releases page.` These are companion and tray
+  wording, not site copy (§20.5 is unchanged).
+- `companion/tray_other.go` (new): non-Windows stub.
+- `companion/update.go`: `checkUpdate` calls `notifyUpdate(info.tag)` after the two existing
+  console lines, and only when a newer release is found. `-no-update-check`, an up-to-date answer
+  and a failed check show no tray icon. The console line (§28.107) and the lobby line (§28.108)
+  are kept as they were.
+- `companion/tray_test.go`, `companion/tray_windows_test.go` (new): the wording and lengths fit
+  the tray fields (128, 64, 256 UTF-16 units with a null terminator); `putUTF16` truncates and
+  stays null-terminated.
+- PLAN §6.1 (surfaces), §21.2 (built note), §23 (M3 list).
+
+**Checks.**
+
+- `gofmt -l .` clean; `go vet ./...`, `go test -count=1 ./...`, `go build`,
+  `GOOS=linux go vet ./...` exit 0; `npm run typecheck` exit 0; the web build exit 0
+  (`index-CMIUmZD-.js`, `viewer-BLoKS8BL.js`), no web file changed.
+- Fake `releases/latest` on `127.0.0.1:18080` (tag `v0.0.0-b0`), companion builds with
+  `-ldflags "-X main.appVersion=... -X main.releasesLatestURL=http://127.0.0.1:18080/latest"`:
+  `0.0.0-a0` printed `update    : v0.0.0-b0 is available — choose Update now in the site's
+  lobby`, the releases page link, and `tray      : notification shown for v0.0.0-b0`; `0.0.0-b0`
+  printed `update    : up to date (0.0.0-b0)` and no tray line. Each run was stopped after 5 s.
+  Temp files and processes were removed.
+
+**Second pass (2026-12-27): thread lock.** The hidden window and its message pump now run on one
+OS thread. `go test -count=1 ./...` re-run: pass (exit 0); `gofmt` clean, `go vet ./...`,
+`go build`, `GOOS=linux go vet ./...` exit 0. The fake release check was repeated with the
+`0.0.0-a0` build: it printed the update line and `tray      : notification shown for
+v0.0.0-b0`, and was stopped after 5 s.
+
+**Not proved:** the tray icon and balloon were not checked by eye: the shell accepted both
+`Shell_NotifyIconW` calls, and Windows notification settings can still hide the balloon. There
+is no click action to check. The icon's removal after a forced stop was not checked by eye.
 
