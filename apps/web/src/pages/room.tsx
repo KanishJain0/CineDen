@@ -4,7 +4,7 @@ import type { CompanionHealth, CompanionStat } from '@cineden/protocol'
 import { Button } from '@/components/ui/button'
 import { CenteredPage } from '@/components/cineden/Shell'
 import { NameDialog } from '@/components/cineden/NameDialog'
-import { Lobby } from '@/components/cineden/Lobby'
+import { Lobby, type UpdateState } from '@/components/cineden/Lobby'
 import { Watching } from '@/components/cineden/Watching'
 import { Ended } from '@/components/cineden/Ended'
 import { forgetSeat, rememberSeat, session, useRestoredSeat, useSession } from '@/lib/session'
@@ -58,7 +58,7 @@ function Session({ code }: { code: string }) {
   // verify and start the installer. On success the companion exits and the
   // room closes, so 'installing' stays until this page unmounts. 'blocked' is
   // the companion saying another copy of the installed app is still running.
-  const [updateState, setUpdateState] = useState<'idle' | 'installing' | 'failed' | 'blocked'>('idle')
+  const [updateState, setUpdateState] = useState<UpdateState>('idle')
   const installUpdate = useCallback(async () => {
     const { pair } = pairing()
     if (!pair || !update) return

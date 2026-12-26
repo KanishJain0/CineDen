@@ -249,6 +249,8 @@ export function useRoom({ code, me, role, file }: Options) {
     }
 
     const timer = window.setInterval(() => {
+      // §28.108: once `end` has closed this tab's room, the heartbeat stops.
+      if (bus.current !== room) return
       announce()
       // §28.72: repeated, because a seat that joined after the last change has
       // seen no presence for this tab yet.

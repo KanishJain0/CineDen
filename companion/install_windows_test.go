@@ -61,4 +61,17 @@ func TestOtherInstances(t *testing.T) {
 	if got := otherInstances(filepath.Join(filepath.Dir(target), "CINEDEN-COMPANION.EXE")); got != 1 {
 		t.Errorf("upper-case path: otherInstances = %d; want 1", got)
 	}
+
+	// Once the helper is gone, the count is zero again.
+	if err := helper.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = helper.Wait()
+	deadline = time.Now().Add(5 * time.Second)
+	for otherInstances(target) > 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := otherInstances(target); got != 0 {
+		t.Errorf("after the helper exits: otherInstances = %d; want 0", got)
+	}
 }
