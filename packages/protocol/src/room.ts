@@ -28,7 +28,7 @@ export type RoomFile = { name: string; size: number; mime: string }
 
 export type ChatMessage = { id: string; from: string; at: number; text: string; notice?: boolean }
 
-export type EndReason = 'host-left' | 'movie-ended' | 'left'
+export type EndReason = 'host-left' | 'movie-ended' | 'left' | 'update'
 
 /** Everything a page says to the other pages in its room. */
 export type RoomEvent =

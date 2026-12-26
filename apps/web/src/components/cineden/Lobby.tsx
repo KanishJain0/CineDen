@@ -20,6 +20,9 @@ type Props = {
   file: SessionFile | null
   /** §21.2: the newer companion release the host's app found, if any. */
   update?: string | null
+  /** §21.2.3/§28.108: where the one-click install stands. */
+  updateState?: 'idle' | 'installing' | 'failed'
+  onInstallUpdate?: () => void
   /** §28.50: the waiting room's chat, which the movie does not inherit. */
   msgs: ChatMessage[]
   typing: { name: string; until: number } | null
@@ -29,7 +32,7 @@ type Props = {
   onLeave: () => void
 }
 
-export function Lobby({ code, me, meId, isHost, hostName, members, file, update, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
+export function Lobby({ code, me, meId, isHost, hostName, members, file, update, updateState = 'idle', onInstallUpdate, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
   const [draft, setDraft] = useState('')
   /**
    * §28.61: the list scrolls itself. `scrollIntoView` on a node inside it moves
@@ -159,15 +162,29 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, update,
           <p>Shared from {hostName || 'the host'}'s computer · never uploaded</p>
           {update && (
             <p className="text-primary">
-              Update available: companion {update}.{' '}
-              <a
-                className="underline underline-offset-2 hover:text-foreground"
-                href="https://github.com/KanishJain0/CineDen/releases"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Get it
-              </a>
+              {updateState === 'installing' ? (
+                `Installing companion ${update}. The room closes while it restarts.`
+              ) : (
+                <>
+                  {updateState === 'failed' ? 'The update did not install.' : `Update available: companion ${update}.`}{' '}
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-foreground"
+                    onClick={onInstallUpdate}
+                  >
+                    Update now
+                  </button>{' '}
+                  or{' '}
+                  <a
+                    className="underline underline-offset-2 hover:text-foreground"
+                    href="https://github.com/KanishJain0/CineDen/releases"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Get it
+                  </a>
+                </>
+              )}
             </p>
           )}
         </section>

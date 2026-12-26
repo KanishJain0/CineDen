@@ -3,9 +3,9 @@ import { Button } from '@/components/ui/button'
 import { CenteredPage } from './Shell'
 import type { EndReason } from '@/room/bus'
 
-type Props = { reason: EndReason; host: string; onDone: () => void }
+type Props = { reason: EndReason; host: string; self?: boolean; onDone: () => void }
 
-export function Ended({ reason, host, onDone }: Props) {
+export function Ended({ reason, host, self = false, onDone }: Props) {
   const line =
     reason === 'movie-ended'
       ? "That's the end."
@@ -13,7 +13,11 @@ export function Ended({ reason, host, onDone }: Props) {
         ? host
           ? `${host} closed the room.`
           : 'That room has ended.'
-        : 'Room closed.'
+        : reason === 'update'
+          ? self
+            ? 'Companion update installing. Open the new link in the companion window to make a room.'
+            : `${host || 'The host'} closed the room to install a companion update.`
+          : 'Room closed.'
 
   return (
     <CenteredPage>

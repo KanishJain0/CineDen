@@ -3,7 +3,9 @@
 // It does exactly what §6.3 lists and nothing more: report its health, report the
 // chosen file's metadata, and serve byte-exact ranges of that one file to the
 // site. It binds loopback only, takes the path from its own state and never from
-// the request, and prints no per-request log (PLAN §6.4, RULES D1–D3).
+// the request, and prints no per-request log (PLAN §6.4, RULES D1–D3). Started
+// with -install it serves nothing: it installs itself into the per-user folder
+// (§21.2.3, §28.108).
 //
 // The file is chosen by path: an argument, a file dropped onto the executable, or
 // a file dragged into this window, which Windows pastes in as text. There is no
@@ -66,13 +68,20 @@ func main() {
 	var sites originList
 	flag.Var(&sites, "site", "site origin to print a pairing link for (repeatable, e.g. https://cineden.preview.example)")
 	noUpdateCheck := flag.Bool("no-update-check", false, "skip the launch check for a newer companion release")
+	install := flag.Bool("install", false, "copy this build to the per-user folder and exit; relaunch the args after --")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: cineden-companion [-site URL] [file]\n\n"+
+		fmt.Fprintf(os.Stderr, "usage: cineden-companion [-site URL] [file]\n"+
+			"       cineden-companion -install [-- args…]\n\n"+
 			"With no file, drag the movie into this window (or type its path) and press Enter.\n"+
 			"Flags go before the path.\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+
+	// §21.2.3: the downloaded release runs in install mode, not as a server.
+	if *install {
+		os.Exit(runInstall(flag.Args()))
+	}
 
 	if flag.NArg() > 1 {
 		flag.Usage()
@@ -132,7 +141,7 @@ func main() {
 	mux.HandleFunc("/health", c.handleHealth)
 	mux.HandleFunc("/s/", c.handleSecure)
 
-	fmt.Printf("CineDen companion %s (M0 spike build)\n", appVersion)
+	fmt.Printf("CineDen companion %s\n", appVersion)
 	fmt.Printf("listening : http://127.0.0.1:%d (loopback only)\n", port)
 	fmt.Printf("file      : %s (%s, %s)\n", c.name, humanBytes(c.size), c.mime)
 	fmt.Printf("origins   : %s (any other origin, including null, is refused)\n", strings.Join(origins, ", "))
@@ -315,8 +324,8 @@ func (c *companion) cors(w http.ResponseWriter, r *http.Request) bool {
 	header := w.Header()
 	header.Set("Access-Control-Allow-Origin", origin)
 	header.Set("Vary", "Origin")
-	header.Set("Access-Control-Allow-Headers", "range")
-	header.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	header.Set("Access-Control-Allow-Headers", "range, content-type")
+	header.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	header.Set("Access-Control-Expose-Headers", "content-range, content-length, accept-ranges")
 	return true
 }
@@ -330,8 +339,8 @@ func (c *companion) preflight(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Set("Access-Control-Allow-Origin", origin)
 	header.Set("Vary", "Origin")
-	header.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-	header.Set("Access-Control-Allow-Headers", "range")
+	header.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	header.Set("Access-Control-Allow-Headers", "range, content-type")
 	header.Set("Access-Control-Max-Age", "600")
 	if r.Header.Get("Access-Control-Request-Private-Network") == "true" {
 		header.Set("Access-Control-Allow-Private-Network", "true")
@@ -349,7 +358,7 @@ func (c *companion) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if update := c.update.get(); update != "" {
+	if update := c.update.get().tag; update != "" {
 		fmt.Fprintf(w, `{"ok":true,"version":%q,"protocol":%d,"platform":%q,"update":%q}`, appVersion, protocol, runtime.GOOS+"/"+runtime.GOARCH, update)
 		return
 	}
@@ -364,7 +373,7 @@ func (c *companion) handleSecure(w http.ResponseWriter, r *http.Request) {
 	if !c.cors(w, r) {
 		return
 	}
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
@@ -377,6 +386,15 @@ func (c *companion) handleSecure(w http.ResponseWriter, r *http.Request) {
 	}
 	if !hmac.Equal([]byte(parts[0]), []byte(c.token)) {
 		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+
+	if parts[1] == "update" {
+		c.handleUpdate(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 

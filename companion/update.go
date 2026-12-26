@@ -1,7 +1,6 @@
 // PLAN §21.2's launch check: one unauthenticated GET to the newest release,
-// compared with this build's version. Nothing is downloaded or run: the install
-// step waits for the installer (§21.2.3), so this file only decides whether to
-// say "Update available" and where to point a person who wants it.
+// compared with this build's version. This file decides whether to say
+// "Update available"; the one-click install lives in install.go.
 package main
 
 import (
@@ -17,34 +16,71 @@ import (
 	"time"
 )
 
+// releasesLatestURL is a var, not a const, so a test build can point the
+// launch check at a local release server with -ldflags (PLAN §28.108).
+var releasesLatestURL = "https://api.github.com/repos/KanishJain0/CineDen/releases/latest"
+
 const (
-	releasesLatestURL = "https://api.github.com/repos/KanishJain0/CineDen/releases/latest"
-	releasesPageURL   = "https://github.com/KanishJain0/CineDen/releases"
-	sumsAssetName     = "SHA256SUMS.txt"
-	updateTimeout     = 5 * time.Second
+	releasesPageURL = "https://github.com/KanishJain0/CineDen/releases"
+	sumsAssetName   = "SHA256SUMS.txt"
+	updateTimeout   = 5 * time.Second
 )
 
-// updateState holds the tag /health reports. The check runs once, on launch, in
-// its own goroutine, so the server answers before the network does.
-type updateState struct {
-	mu  sync.Mutex
-	tag string
+// updateInfo is what the install step needs from the newer release: its tag,
+// this machine's asset name, and where the release holds the binary and its
+// checksum list (§21.2a).
+type updateInfo struct {
+	tag       string
+	assetName string
+	assetURL  string
+	sumsURL   string
 }
 
-func (u *updateState) set(tag string) {
+// updateState holds what the launch check found. The check runs once, on
+// launch, in its own goroutine, so the server answers before the network does.
+// installing stops a second click from starting a second install.
+type updateState struct {
+	mu         sync.Mutex
+	info       updateInfo
+	installing bool
+}
+
+func (u *updateState) set(info updateInfo) {
 	u.mu.Lock()
-	u.tag = tag
+	u.info = info
 	u.mu.Unlock()
 }
 
-func (u *updateState) get() string {
+func (u *updateState) get() updateInfo {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.tag
+	return u.info
+}
+
+// beginInstall claims the one install the app runs. It refuses when no update
+// was found, when the tag is not the one offered, or when an install is
+// already under way.
+func (u *updateState) beginInstall(tag string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.info.tag == "" || u.info.tag != tag || u.installing {
+		return false
+	}
+	u.installing = true
+	return true
+}
+
+// endInstall lets a failed install be tried again. A successful one ends the
+// process, so nothing calls this.
+func (u *updateState) endInstall() {
+	u.mu.Lock()
+	u.installing = false
+	u.mu.Unlock()
 }
 
 type releaseAsset struct {
-	Name string `json:"name"`
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
 type release struct {
@@ -154,55 +190,61 @@ func companionAssetName(goos, goarch string) string {
 	return name
 }
 
-// latestNewer returns the newer release's tag and an empty note, or an empty tag
-// and the line to print. A release that is newer but missing the binary or
-// SHA256SUMS.txt counts as no update (§21.2a); nothing is executed.
-func latestNewer(ctx context.Context, client *http.Client, url, current, goos, goarch string) (string, string) {
+// latestNewer returns the newer release and an empty note, or an empty update
+// and the line to print. A release that is newer but missing the binary,
+// SHA256SUMS.txt or a download link for either counts as no update (§21.2a);
+// nothing is executed here.
+func latestNewer(ctx context.Context, client *http.Client, url, current, goos, goarch string) (updateInfo, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", "check failed: " + err.Error()
+		return updateInfo{}, "check failed: " + err.Error()
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "check failed: " + err.Error()
+		return updateInfo{}, "check failed: " + err.Error()
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Sprintf("no update shown: releases/latest answered HTTP %d", resp.StatusCode)
+		return updateInfo{}, fmt.Sprintf("no update shown: releases/latest answered HTTP %d", resp.StatusCode)
 	}
 
 	var latest release
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&latest); err != nil {
-		return "", "no update shown: unreadable release answer"
+		return updateInfo{}, "no update shown: unreadable release answer"
 	}
 
 	mine, ok := parseSemver(current)
 	if !ok {
-		return "", fmt.Sprintf("no update shown: this build's version %q is unreadable", current)
+		return updateInfo{}, fmt.Sprintf("no update shown: this build's version %q is unreadable", current)
 	}
 	theirs, ok := parseSemver(latest.TagName)
 	if !ok {
-		return "", fmt.Sprintf("no update shown: release tag %q is unreadable", latest.TagName)
+		return updateInfo{}, fmt.Sprintf("no update shown: release tag %q is unreadable", latest.TagName)
 	}
 	if !theirs.newerThan(mine) {
-		return "", fmt.Sprintf("up to date (%s)", current)
+		return updateInfo{}, fmt.Sprintf("up to date (%s)", current)
 	}
 
 	want := companionAssetName(goos, goarch)
-	var haveBinary, haveSums bool
-	for _, asset := range latest.Assets {
-		switch asset.Name {
+	var binary, sums *releaseAsset
+	for i := range latest.Assets {
+		switch latest.Assets[i].Name {
 		case want:
-			haveBinary = true
+			binary = &latest.Assets[i]
 		case sumsAssetName:
-			haveSums = true
+			sums = &latest.Assets[i]
 		}
 	}
-	if !haveBinary || !haveSums {
-		return "", fmt.Sprintf("no update shown: %s is missing %s or %s", latest.TagName, want, sumsAssetName)
+	if binary == nil || sums == nil || binary.BrowserDownloadURL == "" || sums.BrowserDownloadURL == "" {
+		return updateInfo{}, fmt.Sprintf("no update shown: %s is missing %s or %s", latest.TagName, want, sumsAssetName)
 	}
-	return latest.TagName, ""
+	return updateInfo{
+		tag:       latest.TagName,
+		assetName: want,
+		assetURL:  binary.BrowserDownloadURL,
+		sumsURL:   sums.BrowserDownloadURL,
+	}, ""
 }
 
 // checkUpdate runs the launch check once and prints its one line. It never stops
@@ -210,12 +252,12 @@ func latestNewer(ctx context.Context, client *http.Client, url, current, goos, g
 func (c *companion) checkUpdate() {
 	ctx, cancel := context.WithTimeout(context.Background(), updateTimeout)
 	defer cancel()
-	tag, note := latestNewer(ctx, http.DefaultClient, releasesLatestURL, appVersion, runtime.GOOS, runtime.GOARCH)
-	if tag == "" {
+	info, note := latestNewer(ctx, http.DefaultClient, releasesLatestURL, appVersion, runtime.GOOS, runtime.GOARCH)
+	if info.tag == "" {
 		fmt.Printf("update    : %s\n", note)
 		return
 	}
-	c.update.set(tag)
-	fmt.Printf("update    : %s is available — the install step is off until the installer exists\n", tag)
+	c.update.set(info)
+	fmt.Printf("update    : %s is available — choose Update now in the site's lobby\n", info.tag)
 	fmt.Printf("          : %s\n", releasesPageURL)
 }

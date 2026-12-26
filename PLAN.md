@@ -158,6 +158,11 @@ tray/status item and an error dialog.
 5. The site calls `/health` to confirm, then holds the port and token in memory only.
 6. On room end or app exit, the token is destroyed and the port closed.
 
+**Install mode (2026-12-26, §21.2.3, §28.108).** Started with `-install [-- args…]`, the app
+serves no file. It copies itself into `%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe`,
+replacing the copy there, and starts that copy again with the arguments after `--`. A user's own
+`%LOCALAPPDATA%` needs no administrator rights, so the install never elevates (§21.2.4).
+
 ### 6.3 HTTP surface
 
 | Endpoint | Purpose | Notes |
@@ -165,12 +170,13 @@ tray/status item and an error dialog.
 | `GET /health` | `{ok, version, protocol, platform}` | No token required; no file information. Adds `update` (the newer release tag) only when the launch check found one (§28.107). |
 | `GET /s/<token>/stat` | `{name, size, mime}` | 403 on wrong token. |
 | `GET /s/<token>/file` | The bytes; `Range` honoured | 206 with `Content-Range`; 416 when unsatisfiable. |
+| `POST /s/<token>/update` | `{tag}` → `{ok:true}` | One-click install (§21.2.3, §28.108). 403 on a wrong token or origin; 409 when no update was offered, the tag differs, or an install already runs; 502 when the download or its SHA-256 fails. On success it starts the installer and exits. |
 
 Required headers on data responses:
 
 ```
 Access-Control-Allow-Origin: https://<site-origin>
-Access-Control-Allow-Headers: range
+Access-Control-Allow-Headers: range, content-type
 Access-Control-Expose-Headers: content-range, content-length, accept-ranges
 Accept-Ranges: bytes
 ```
@@ -195,7 +201,8 @@ Access-Control-Allow-Private-Network: true
 ### 6.5 Size and shape
 
 Single static binary, ~10–15 MB, no runtime dependencies, no installer required for the app
-itself (an optional installer exists for the update flow, §21). Must run without admin rights.
+itself. The release binary doubles as the optional installer for the update flow: with `-install`
+it replaces the per-user copy (§21.2.3, §28.108). Must run without admin rights.
 
 ---
 
@@ -821,7 +828,9 @@ detected duration and bitrate once known. Warns if the file is over 4 GB or has 
 before the room opens.
 
 **Lobby.** Room code as the hero element, copy-link and QR, member list with roles and voice
-status, file summary, and "Start" disabled until at least one viewer is ready.
+status, file summary, and "Start" disabled until at least one viewer is ready. When the host's
+companion found a newer release, the file strip also shows the update line: "Update available:
+companion {tag}. Update now or Get it" (§20.5, §28.108).
 
 **Watching.** §17.3.
 
@@ -942,6 +951,16 @@ a label and not an error: nothing is wrong, the session is the one that costs.
 | `no-sw` | "This browser blocks a feature the player needs. Use Chrome, Edge or Firefox." |
 | `safari` | "Safari isn't supported yet." then, smaller: "Open CineDen on a Windows PC in Chrome, Edge or Firefox." |
 
+### 20.5 Companion update
+
+| Code | Copy |
+|---|---|
+| `update-available` | "Update available: companion {tag}." then the button "Update now" and the link "Get it" to the releases page (§21.2.5). Host only. |
+| `update-installing` | "Installing companion {tag}. The room closes while it restarts." |
+| `update-failed` | "The update did not install." then "Update now" and "Get it" again. |
+| `update-ended` (host) | "Companion update installing. Open the new link in the companion window to make a room." |
+| `update-ended` (viewer) | "{host} closed the room to install a companion update." |
+
 `safari` is not an error a screen recovers from, so it is shown in place of the whole app, before the
 router mounts (§28.23). It is said for Safari itself, on the desktop and on an iPhone alike.
 
@@ -974,8 +993,16 @@ in a footer.
    app's config.
 
 **Built (2026-12-24, §28.107):** the launch check, the console notice and the lobby line. The
-companion has no tray yet (§6.1), so the notice is a line in its console window. The one-click
-install (§21.2.3) is off until the installer exists. The switch is the `-no-update-check` flag.
+companion has no tray yet (§6.1), so the notice is a line in its console window. The switch is
+the `-no-update-check` flag.
+
+**Built (2026-12-26, §28.108):** the one-click install (§21.2.3). The lobby's "Update now" sends
+`POST /s/<token>/update` to the companion. The companion downloads the release binary and
+`SHA256SUMS.txt` to a temp folder, compares the binary's SHA-256 with its published line, starts
+the downloaded file with `-install` and exits. The installer copies itself into
+`%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe`, replaces the old copy, and starts it
+again with the old arguments. No step asks for administrator rights. The binary is unsigned
+(B5, J5), so Windows may show its "unknown publisher" prompt.
 
 ### 21.2a What the release it reads looks like
 
@@ -991,6 +1018,9 @@ the app reports as `appVersion` — with its own, never the release title. The d
 the asset whose name matches this machine, and it is hashed and compared against its line in
 `SHA256SUMS.txt` before it is run. A release missing either asset, or whose asset does not match
 its published digest, counts as no update and is logged; nothing is executed.
+
+The Windows asset is also the installer: the update flow downloads it and runs it with
+`-install` (§6.2, §21.2.3), so the release still carries two assets.
 
 **The first release, `v0.0.0-m0`** (published 28 November 2026, tag `v0.0.0-m0`): the M0 spike
 build. `cineden-companion-windows-amd64.exe`, 8,864,256 bytes, SHA-256
@@ -1100,9 +1130,10 @@ installer, update check, keyboard shortcuts, wake lock, error states, accessibil
 before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), keyboard shortcuts (§17.5),
 the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104),
 the accessibility pass (§17.6, §28.105), §14.2's mixing (voice volume, ducking, master mute,
-per-person mute; §28.106) and the update check (§21.2, §28.107).
-*Left:* the installer (and with it the one-click install step, §21.2.3), and every one of these
-seen on a real connection.
+per-person mute; §28.106), the update check (§21.2, §28.107) and the installer with the one-click
+install step (§21.2.3, §28.108).
+*Left:* every one of these seen on a real connection, and one install from a published release:
+`v0.0.0-m0` carries no install step, so the first release with §28.108 is the first real target.
 
 ---
 
@@ -5765,5 +5796,134 @@ headless it failed with `TypeError: Failed to fetch` and the page said the
 companion was not running. The check reran with
 `--disable-features=LocalNetworkAccessChecks`, then `/health` answered and the
 line appeared. This is the browser's local network access rule, not a change
-in this app; a person on the preview must allow the page to reach the
-companion if Chrome asks.
+in this app; a person on the preview must allow the page to reach the companion if Chrome asks.
+
+## §28.108 — §21.2.3 one-click install: the companion installs a verified release (2026-12-26)
+
+**Request:** start work on the companion installer and the one-click install step (§21.2.3, M3):
+download, verify the SHA-256, run, exit, per-user with no admin rights; update the plan and run
+the checks.
+
+**Shape.** §21.2a fixes every release to two assets: `cineden-companion-windows-amd64.exe` and
+`SHA256SUMS.txt`, and names the machine binary as the file §21.2.3 downloads. So the release
+binary is also the installer: started with `-install`, it replaces the installed copy and
+exits. No third asset and no new dependency (RULES D12).
+
+**What was built.**
+
+- `companion/install.go` (new):
+  - `POST /s/<token>/update` (`handleUpdate`): the same 128-bit token check as the other
+    `/s/` routes and the same origin allowlist. It accepts only the tag `/health` offered,
+    runs one install at a time, and answers `{"ok":false,"error":…}` on refusal (409) or a
+    failed download or checksum (502).
+  - `fetchSums` reads `SHA256SUMS.txt` (at most 1 MiB); `parseSums` accepts `<hex>  <name>`
+    lines (and a `*` binary-mode marker), ignores malformed lines, and maps a name listed
+    twice to an empty sum so a lookup fails. `downloadAsset` streams the binary into
+    `%TEMP%\cineden-update-<random>\` with a 128 MiB cap and hashes it on the way.
+    `downloadVerified` compares that SHA-256 with the asset's line; any failure deletes the
+    temp folder and changes nothing.
+  - On a match the companion answers `{"ok":true}`, flushes, waits 400 ms, starts the
+    downloaded file as `-install -- <its own arguments>` in the same console, and exits 0.
+  - `-install` (`runInstall`): copies itself to `%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe`
+    (per-user, no elevation), renames it over the old copy (retrying for up to 15 s while the
+    old process closes), prints `installed : …`, and, when the updater passed arguments,
+    starts the new copy with them and prints `restarted : …`. A manual `-install` with no
+    arguments installs and exits without starting the app.
+- `companion/main.go`: `-install` flag; `/s/<token>/update` routed inside `handleSecure`;
+  preflight and CORS now allow `POST` and `content-type` (§6.3). `/health` unchanged.
+- `companion/update.go`: `releasesLatestURL` is a `var` (like `appVersion`) so a test build can
+  point the launch check at a local release server with `-ldflags`. `latestNewer` now returns
+  an `updateInfo {tag, assetName, assetURL, sumsURL}` and counts a release with no
+  `browser_download_url` on either asset as missing it. The console line now reads
+  `update    : <tag> is available — choose Update now in the site's lobby`.
+- `apps/web/src/components/cineden/Lobby.tsx`: the update line becomes
+  `Update available: companion {tag}. Update now or Get it`, with `Update now` a button and
+  `Get it` the releases link. While installing it reads `Installing companion {tag}. The room
+  closes while it restarts.`; a failed install reads `The update did not install.` plus the
+  two actions again (§20.5).
+- `apps/web/src/pages/room.tsx`: `installUpdate` POSTs `{tag}` to `${companionBase(pair)}/update`.
+  On `{ok:true}` the host ends the room with the new reason `update` (`room.end('update')`): the
+  companion is about to exit, so the room has no file to serve. On any failure the lobby shows
+  the failed line and a trace line; the companion stays up.
+- `packages/protocol/src/room.ts`: `EndReason` gains `'update'`. `apps/web/src/components/cineden/Ended.tsx`:
+  the host sees `Companion update installing. Open the new link in the companion window to make a
+  room.`; a viewer sees `{host} closed the room to install a companion update.`.
+
+**Decisions recorded.** Install folder is `%LOCALAPPDATA%\Programs\CineDen`; no Start-menu
+shortcut and no registry entry (A5). The downloaded copy stays in `%TEMP%\cineden-update-*`
+because Windows cannot delete a running file; Windows temp cleanup removes it. A wrong tag, a
+second click while installing, a failed download and a wrong checksum all leave the old
+companion running and serving. The whole flow relies on the user's own loopback and outbound
+GitHub download only (C7 unchanged).
+
+**Amended:** §6.2 (install mode), §6.3 (`POST /s/<token>/update`, CORS methods and headers),
+§6.5 (the binary doubles as the installer), §17.4 (lobby update line), §20.5 (new copy table),
+§21.2 (built note), §21.2a (binary is the installer), §23 (M3 list).
+
+**Checks (2026-12-26, all exit 0).**
+
+- `gofmt -l .` clean; `go vet ./...`; `go test ./...` passed (existing parse/semver tests plus
+  `installDirFrom`, `parseSums`, `downloadVerified` match/mismatch/missing-line/404,
+  `downloadAsset` limit, `installBinary` replace and self no-op, `handleUpdate` refusals and
+  token/origin/preflight). `go build` exit 0.
+- `npm run typecheck` exit 0; `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev
+  npm run build --workspace @cineden/web` exit 0.
+- End-to-end on this machine with a fake release server on `127.0.0.1:18080`, an installed old
+  build (`0.0.0-a0`) in a temp `%LOCALAPPDATA%`, and a release build (`0.0.0-b0`): 21/21 checks
+  passed. Wrong `SHA256SUMS.txt` gave 502 with `the download did not match its published
+  SHA-256`, the companion stayed up, the installed copy did not change and the temp folder was
+  gone; a wrong tag gave 409; the matching release gave `{"ok":true}`, the old companion exited
+  0, the installed copy's SHA-256 equalled the release binary, the installer printed
+  `installed : … (0.0.0-b0)` and `restarted : …`, the relaunched copy reported `0.0.0-b0` on a
+  new port, the old port was closed, and the new copy served the same movie again
+  (`stat` = `avengers-1080p-h264-8min.mp4`).
+- Browser check on the dev site with headless Chrome (`scripts/evidence/cdp.mjs`), the old
+  companion in a temp `%LOCALAPPDATA%` and the same fake release server: the lobby showed
+  `Update available: companion v0.0.0-b0. Update now or Get it`; `Update now` changed it to
+  `Installing companion v0.0.0-b0. The room closes while it restarts.`; the binary was
+  replaced; the relaunched companion reported `0.0.0-b0`; the page then showed `Companion update
+  installing. Open the new link in the companion window to make a room.`. All checks passed.
+- All test files and the temp folder were removed afterwards; no companion process was left.
+
+**Review (2026-12-26).** A second read of the installer, the update handler and the lobby
+flow found and fixed these:
+
+- `companion/main.go` printed `CineDen companion <version> (M0 spike build)` for every build,
+  so the relaunched copy of an installed release would have called itself an M0 spike. The
+  label is gone: the line is `CineDen companion <version>`.
+- `companion/install.go` built the JSON answer with Go's `%q`, which is not JSON for every
+  byte. `writeUpdateJSON` now marshals an `updateAnswer` struct (`{ok, error}`). A failure to
+  write the downloaded file used to put the temp path into the HTTP answer; it now says
+  `cannot write the download to the temp folder` and the detail stays in the console (C9).
+- Simplified: `handleSecure`'s method check no longer repeats the OPTIONS case handled above
+  it; `parseSums` checks the digest with `hex.DecodeString` instead of a hand-written hex
+  loop; `downloadVerified` no longer removes a file `downloadAsset` has already removed;
+  `room.tsx`'s `installUpdate` lists `room.end` in its dependencies, not the whole room
+  object.
+- Read again and left as they are: the checksum (compared with `hmac.Equal` as lower-case
+  hex after the download; a mismatch or an empty file removes the temp folder, answers 502
+  and runs nothing); the replace (copy to `cineden-companion.exe.new`, rename retried for
+  15 s; the old copy stays until the rename succeeds); the relaunch (the old arguments after
+  `--`, the new copy serves the same movie); the lobby flow (`Update now` → POST → the host's
+  page ends the room with reason `update` → host and viewer lines §20.5).
+
+**Checks after the review.** `gofmt` clean, `go vet ./...`, `go test ./...`, `go build` exit 0;
+`npm run typecheck` exit 0; the web build exit 0. End-to-end rerun with the new binaries:
+20/20 checks (adds the banner without the spike label and the exact `{"ok":true}` answer).
+Browser rerun with a host window and a viewer window both seated in the lobby: 13/13 checks;
+the viewer page showed `Alex closed the room to install a companion update.` after the
+install, and the viewer lobby has no update line. Temp files and processes were removed.
+
+**Not proved:** an install from a real published release with this code (`v0.0.0-m0` predates
+it, so the first release carrying §28.108 is the first real target); the Windows "unknown
+publisher" prompt for the unsigned binary (B5, J5) — no test build was signed and the test runs
+were not driven through an interactive shell; that the relaunched process survives a real
+closed console window (the test kept the parent console open); no elevation prompt occurred,
+and the code never asks for one. Two limits seen or found in review: a viewer whose socket
+seats only after the host's `ended` frame went out does not get the closing line (the host's
+page keeps its seat on the Ended screen until Back to start, the same as after
+`movie-ended`; it happened once when the host clicked about a second after the viewer's
+navigation, and the seated viewer got the line); and if a second copy of the installed
+companion is still running, Windows keeps the file locked, the installer prints the error
+after 15 s and the page has already shown the installing line.
+
