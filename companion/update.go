@@ -247,8 +247,9 @@ func latestNewer(ctx context.Context, client *http.Client, url, current, goos, g
 	}, ""
 }
 
-// checkUpdate runs the launch check once and prints its one line. It never stops
-// the app: a failed check is logged and the companion serves the file as usual.
+// checkUpdate runs the launch check once and prints its lines. If a newer release
+// exists it also raises the tray notification (§21.2.2). It never stops the
+// app: a failed check is logged and the companion serves the file as usual.
 func (c *companion) checkUpdate() {
 	ctx, cancel := context.WithTimeout(context.Background(), updateTimeout)
 	defer cancel()
@@ -260,4 +261,5 @@ func (c *companion) checkUpdate() {
 	c.update.set(info)
 	fmt.Printf("update    : %s is available — choose Update now in the site's lobby\n", info.tag)
 	fmt.Printf("          : %s\n", releasesPageURL)
+	notifyUpdate(info.tag)
 }
