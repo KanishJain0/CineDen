@@ -2,26 +2,30 @@
 
 // PLAN §21.2.2 / §6.1: a tray notification when the launch check finds a newer
 // release. The companion has no window of its own; this uses one hidden window
-// that owns a tray icon and its notification balloon, kept until the app
-// exits. Go's standard syscall package only (RULES D12).
+// that owns a tray icon and its notification balloon, kept until the app exits.
+// Go's standard syscall package only (RULES D12).
 package main
 
 import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
 
 const (
 	nimAdd    = 0x0
-	nimModify = 0x1
+	nimDelete = 0x2
 
 	nifIcon = 0x2
 	nifTip  = 0x4
 	nifInfo = 0x10
 
+	niifInfo = 0x1
+
+	trayIconID      = 1
 	iconApplication = 32512
 	balloonTimeout  = 15000 // ms; the union field is uTimeout before NIM_SETVERSION
 )
@@ -40,10 +44,16 @@ var (
 	trayOnce      sync.Once
 	trayHWND      uintptr
 	trayWindowErr error
+
+	// trayShown is the window that owns the tray icon, 0 until the shell
+	// accepts it; removeTrayIcon reads it from another goroutine.
+	trayShown atomic.Uintptr
 )
 
 // notifyIconData is NOTIFYICONDATAW (Vista and later). Go's own field
-// alignment matches the C struct on 32-bit and 64-bit Windows.
+// alignment matches the C struct on 32-bit and 64-bit Windows. Fields that
+// this file leaves at zero (CallbackMsg, State, StateMask, Guid, BalloonIcon)
+// are part of that layout.
 type notifyIconData struct {
 	Size           uint32
 	Window         uintptr
@@ -78,24 +88,16 @@ type winMsg struct {
 // to its OS thread. The thread stays locked until the app exits.
 func trayWindow() (uintptr, error) {
 	trayOnce.Do(func() {
-		ready := make(chan struct {
-			hwnd uintptr
-			err  error
-		}, 1)
+		ready := make(chan struct{})
 		go func() {
 			runtime.LockOSThread()
-			hwnd, err := createTrayWindow()
-			ready <- struct {
-				hwnd uintptr
-				err  error
-			}{hwnd, err}
-			if err != nil {
-				return
+			trayHWND, trayWindowErr = createTrayWindow()
+			close(ready)
+			if trayWindowErr == nil {
+				trayPump()
 			}
-			trayPump()
 		}()
-		r := <-ready
-		trayHWND, trayWindowErr = r.hwnd, r.err
+		<-ready
 	})
 	return trayHWND, trayWindowErr
 }
@@ -116,6 +118,7 @@ func createTrayWindow() (uintptr, error) {
 	return hwnd, nil
 }
 
+// trayPump dispatches the hidden window's messages until WM_QUIT or an error.
 func trayPump() {
 	var msg winMsg
 	for {
@@ -128,17 +131,26 @@ func trayPump() {
 	}
 }
 
-// putUTF16 copies s into a fixed-size UTF-16 buffer, always null-terminated.
+// putUTF16 copies s into a fixed-size UTF-16 buffer, always null-terminated. A
+// cut at the end of the buffer never splits a surrogate pair.
 func putUTF16(dst []uint16, s string) {
 	if len(dst) == 0 {
 		return
 	}
-	u, _ := syscall.UTF16FromString(s)
-	if len(u) > len(dst) {
-		u = u[:len(dst)]
+	u, err := syscall.UTF16FromString(s)
+	if err != nil || len(u) == 0 {
+		dst[0] = 0
+		return
 	}
-	copy(dst, u)
-	dst[len(dst)-1] = 0
+	n := len(u) - 1 // without its terminating null
+	if n > len(dst)-1 {
+		n = len(dst) - 1
+		if n > 0 && u[n-1] >= 0xd800 && u[n-1] <= 0xdbff {
+			n--
+		}
+	}
+	copy(dst[:n], u[:n])
+	dst[n] = 0
 }
 
 // notifyUpdate shows the tray icon with its tooltip and the notification
@@ -155,25 +167,36 @@ func notifyUpdate(tag string) {
 	var data notifyIconData
 	data.Size = uint32(unsafe.Sizeof(data))
 	data.Window = hwnd
-	data.ID = 1
+	data.ID = trayIconID
 	data.Icon, _, _ = procLoadIconW.Call(0, iconApplication)
+	// One NIM_ADD with NIF_INFO both adds the icon and shows the balloon; the
+	// shell documentation allows NIM_ADD for the balloon.
+	data.Flags = nifIcon | nifTip | nifInfo
 	data.TimeoutVersion = balloonTimeout
-	data.InfoFlags = 0x1 // NIIF_INFO
+	data.InfoFlags = niifInfo
 	putUTF16(data.Tip[:], tip)
 	putUTF16(data.InfoTitle[:], title)
 	putUTF16(data.Info[:], info)
 
-	data.Flags = nifIcon | nifTip
-	added, _, addErr := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&data)))
-	if added == 0 {
-		fmt.Printf("tray      : no notification shown: tray icon refused (%v)\n", addErr)
-		return
-	}
-	data.Flags = nifInfo
-	shown, _, showErr := procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&data)))
+	shown, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&data)))
 	if shown == 0 {
-		fmt.Printf("tray      : tray icon shown, notification refused (%v)\n", showErr)
+		fmt.Printf("tray      : no notification shown: the shell refused the tray icon\n")
 		return
 	}
+	trayShown.Store(hwnd)
 	fmt.Printf("tray      : notification shown for %s\n", tag)
+}
+
+// removeTrayIcon removes the icon before a deliberate exit (the update install),
+// so the shell does not keep a ghost icon. It does nothing if no icon was shown.
+func removeTrayIcon() {
+	hwnd := trayShown.Load()
+	if hwnd == 0 {
+		return
+	}
+	var data notifyIconData
+	data.Size = uint32(unsafe.Sizeof(data))
+	data.Window = hwnd
+	data.ID = trayIconID
+	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&data)))
 }

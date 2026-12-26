@@ -5998,14 +5998,15 @@ keep the console line and the lobby line, update the plan, and run the checks.
 **What was built.**
 
 - `companion/tray_windows.go` (new): `notifyUpdate(tag)` creates one hidden window (system class
-  `STATIC`), pumps its messages in a goroutine, adds a tray icon (`Shell_NotifyIconW` NIM_ADD with
-  `NIF_ICON | NIF_TIP`, `LoadIconW` with the application icon) and then shows the notification
-  balloon (NIM_MODIFY with `NIF_INFO`, `NIIF_INFO`, 15 s timeout). The window is created and its
+  `STATIC`), pumps its messages, and adds the tray icon and its balloon in one `Shell_NotifyIconW`
+  NIM_ADD call (`NIF_ICON | NIF_TIP | NIF_INFO`, `LoadIconW` with the application icon, `NIIF_INFO`,
+  15 s timeout; the shell documentation allows NIM_ADD for the balloon). `removeTrayIcon` sends
+  NIM_DELETE before the deliberate exit of the update install. The window is created and its
   message pump runs on one goroutine locked to its OS thread with `runtime.LockOSThread` (a
   Win32 window belongs to the thread that created it); the goroutine never unlocks, so that
   thread serves the window until the companion exits. Go's `syscall` package only, so
   no new dependency (D12). The icon stays while the companion runs; it has no menu and no click
-  action. A refused call prints one `tray      : ...` line and changes nothing else, so the
+  action. A refusal prints one `tray      : ...` line and changes nothing else, so the
   console line and the lobby line still tell the same thing.
 - `companion/tray.go` (new): `updateTrayText(tag)` — tooltip `CineDen companion <version> -
   update <tag> available`, title `CineDen update available`, body `<tag> is available. Choose
@@ -6039,7 +6040,33 @@ OS thread. `go test -count=1 ./...` re-run: pass (exit 0); `gofmt` clean, `go ve
 `0.0.0-a0` build: it printed the update line and `tray      : notification shown for
 v0.0.0-b0`, and was stopped after 5 s.
 
-**Not proved:** the tray icon and balloon were not checked by eye: the shell accepted both
-`Shell_NotifyIconW` calls, and Windows notification settings can still hide the balloon. There
+**Fresh-eyes review (2026-12-27).** Read `a4e3fb7` again.
+
+- *Hidden window and pump.* Checked and kept: creation runs on the locked goroutine before the
+  pump, the caller waits for it, and `close(ready)` gives the handshake without a second copy of
+  the result struct. The pump ends on WM_QUIT (0) or an error (negative); `STATIC` is a system
+  class, so dispatch reaches its own window procedure without a Go callback. The window is
+  never destroyed, on purpose: the icon must live as long as the companion.
+- *Icon lifetime.* Found one gap: the companion exited through `os.Exit(0)` after starting the
+  update installer without deleting the icon, which can leave a ghost icon in the tray. Fixed:
+  `removeTrayIcon` sends NIM_DELETE just before that exit (it does nothing when no icon was
+  shown; the owning window is held in an atomic so the update goroutine reads it safely). A
+  forced stop (Task Manager, kill) still skips this; Windows clears the icon on its own
+  eventually. The icon is not re-added if Explorer restarts; that would need a custom window
+  procedure to catch the `TaskbarCreated` message, and is left out.
+- *Text handling.* Found one gap: `putUTF16` could cut a surrogate pair in half when the tag
+  pushed a string past a tray field. Fixed: the cut backs off one unit when the last copied
+  unit is a high surrogate; a string with a NUL or an empty buffer writes an empty text. Tests
+  added for the surrogate cut, an empty string and a string with a NUL.
+- *Simplified.* NIM_ADD and NIM_MODIFY became one NIM_ADD with `NIF_INFO` (documented by the
+  shell); the two error lines became one; the magic `0x1` and the icon id are named constants
+  (`niifInfo`, `trayIconID`).
+- Checks after this read: `gofmt` clean, `go vet ./...`, `go test -count=1 ./...`,
+  `go build`, `GOOS=linux go vet ./...` exit 0. The fake release check was repeated with the
+  `0.0.0-a0` build: it printed the update line and `tray      : notification shown for
+  v0.0.0-b0`, and was stopped after 5 s.
+
+**Not proved:** the tray icon and balloon were not checked by eye: the shell accepted the
+`Shell_NotifyIconW` call, and Windows notification settings can still hide the balloon. There
 is no click action to check. The icon's removal after a forced stop was not checked by eye.
 

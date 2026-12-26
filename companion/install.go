@@ -370,6 +370,7 @@ func (c *companion) handleUpdate(w http.ResponseWriter, r *http.Request) {
 			fmt.Printf("update    : cannot start the installer: %v\n", err)
 			return
 		}
+		removeTrayIcon()
 		os.Exit(0)
 	}()
 }

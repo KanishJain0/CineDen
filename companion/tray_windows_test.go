@@ -24,6 +24,31 @@ func TestPutUTF16(t *testing.T) {
 	}
 }
 
+func TestPutUTF16KeepsSurrogatePairs(t *testing.T) {
+	// "ab😀" is 2 + 2 UTF-16 units; a 4-unit buffer holds 3 units and must cut
+	// before the pair, not between its halves.
+	var buf [4]uint16
+	putUTF16(buf[:], "ab\U0001F600")
+	if got := utf16Text(buf[:]); got != "ab" {
+		t.Errorf("cut = %q; want %q", got, "ab")
+	}
+	if buf[3] != 0 {
+		t.Errorf("buffer is not null-terminated")
+	}
+}
+
+func TestPutUTF16EmptyAndNUL(t *testing.T) {
+	var buf [8]uint16
+	putUTF16(buf[:], "")
+	if buf[0] != 0 {
+		t.Errorf("empty string: buf[0] = %#x; want 0", buf[0])
+	}
+	putUTF16(buf[:], "a\x00b")
+	if buf[0] != 0 {
+		t.Errorf("string with NUL: buf[0] = %#x; want 0", buf[0])
+	}
+}
+
 func utf16Text(u []uint16) string {
 	var b strings.Builder
 	for _, c := range u {
