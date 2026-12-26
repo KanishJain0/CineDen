@@ -11,6 +11,7 @@ import { forgetSeat, rememberSeat, session, useRestoredSeat, useSession } from '
 import { useRoom } from '@/room/useRoom'
 import { pairing } from '@/lib/pairing'
 import { companionBase } from '@/engine/pair'
+import { trace } from '@/lib/trace'
 
 export function Room() {
   const { code } = useParams({ from: '/room/$code' })
@@ -53,6 +54,34 @@ function Session({ code }: { code: string }) {
   // §21.2/§28.107: the host's companion says whether a newer release exists;
   // the lobby shows one line. Viewers do not run the companion, so it stays null.
   const [update, setUpdate] = useState<string | null>(null)
+  // §21.2.3/§28.108: the lobby's "Update now" asks the companion to download,
+  // verify and start the installer. On success the companion exits and the
+  // room closes, so 'installing' stays until this page unmounts.
+  const [updateState, setUpdateState] = useState<'idle' | 'installing' | 'failed'>('idle')
+  const installUpdate = useCallback(async () => {
+    const { pair } = pairing()
+    if (!pair || !update) return
+    setUpdateState('installing')
+    try {
+      const response = await fetch(`${companionBase(pair)}/update`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tag: update }),
+        cache: 'no-store',
+      })
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null
+      if (response.ok && body?.ok) {
+        // The companion exits to replace itself, so the room has nothing left
+        // to serve from; close it for everyone instead of leaving a dead lobby.
+        room.end('update')
+        return
+      }
+      trace(`update: not installed: ${body?.error ?? `HTTP ${response.status}`}`)
+    } catch (error) {
+      trace(`update: not installed: ${String(error)}`)
+    }
+    setUpdateState('failed')
+  }, [update, room.end])
 
   useEffect(() => {
     if (!isHost) return
@@ -117,7 +146,7 @@ function Session({ code }: { code: string }) {
   }, [code, navigate])
 
   if (room.phase === 'ended' || gone) {
-    return <Ended reason={gone ? 'host-left' : room.endReason} host={room.hostName} onDone={leave} />
+    return <Ended reason={gone ? 'host-left' : room.endReason} host={room.hostName} self={isHost} onDone={leave} />
   }
 
   // The service is not answering at all. That is not a closed room, and saying
@@ -189,6 +218,8 @@ function Session({ code }: { code: string }) {
       members={room.members}
       file={isHost ? file : room.hostFile}
       update={update}
+      updateState={updateState}
+      onInstallUpdate={() => void installUpdate()}
       msgs={room.msgs}
       typing={room.typing}
       sendChat={room.sendChat}

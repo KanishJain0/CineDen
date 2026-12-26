@@ -75,22 +75,23 @@ func TestCompanionAssetName(t *testing.T) {
 }
 
 func TestLatestNewer(t *testing.T) {
-	const withAssets = `{"tag_name":"v0.0.0-m0","assets":[{"name":"cineden-companion-windows-amd64.exe"},{"name":"SHA256SUMS.txt"}]}`
+	const withAssets = `{"tag_name":"v0.0.0-m0","assets":[{"name":"cineden-companion-windows-amd64.exe","browser_download_url":"https://example.test/exe"},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/sums"}]}`
 	cases := []struct {
-		name    string
-		status  int
-		body    string
-		current string
-		wantTag string
-		wantLog string
+		name     string
+		status   int
+		body     string
+		current  string
+		wantInfo updateInfo
+		wantLog  string
 	}{
-		{"newer with both assets", 200, withAssets, "0.0.0-a0", "v0.0.0-m0", ""},
-		{"same version", 200, withAssets, "0.0.0-m0", "", "up to date (0.0.0-m0)"},
-		{"older release", 200, `{"tag_name":"v0.0.0-m0","assets":[]}`, "0.1.0", "", "up to date (0.1.0)"},
-		{"missing sums", 200, `{"tag_name":"v0.1.0","assets":[{"name":"cineden-companion-windows-amd64.exe"}]}`, "0.0.0-m0", "", "no update shown: v0.1.0 is missing cineden-companion-windows-amd64.exe or SHA256SUMS.txt"},
-		{"missing binary", 200, `{"tag_name":"v0.1.0","assets":[{"name":"SHA256SUMS.txt"}]}`, "0.0.0-m0", "", "no update shown: v0.1.0 is missing cineden-companion-windows-amd64.exe or SHA256SUMS.txt"},
-		{"not found", 404, `{}`, "0.0.0-m0", "", "no update shown: releases/latest answered HTTP 404"},
-		{"unreadable tag", 200, `{"tag_name":"nightly","assets":[{"name":"cineden-companion-windows-amd64.exe"},{"name":"SHA256SUMS.txt"}]}`, "0.0.0-m0", "", `no update shown: release tag "nightly" is unreadable`},
+		{"newer with both assets", 200, withAssets, "0.0.0-a0", updateInfo{"v0.0.0-m0", "cineden-companion-windows-amd64.exe", "https://example.test/exe", "https://example.test/sums"}, ""},
+		{"same version", 200, withAssets, "0.0.0-m0", updateInfo{}, "up to date (0.0.0-m0)"},
+		{"older release", 200, `{"tag_name":"v0.0.0-m0","assets":[]}`, "0.1.0", updateInfo{}, "up to date (0.1.0)"},
+		{"missing sums", 200, `{"tag_name":"v0.1.0","assets":[{"name":"cineden-companion-windows-amd64.exe","browser_download_url":"https://example.test/exe"}]}`, "0.0.0-m0", updateInfo{}, "no update shown: v0.1.0 is missing cineden-companion-windows-amd64.exe or SHA256SUMS.txt"},
+		{"missing binary", 200, `{"tag_name":"v0.1.0","assets":[{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/sums"}]}`, "0.0.0-m0", updateInfo{}, "no update shown: v0.1.0 is missing cineden-companion-windows-amd64.exe or SHA256SUMS.txt"},
+		{"missing download link", 200, `{"tag_name":"v0.1.0","assets":[{"name":"cineden-companion-windows-amd64.exe"},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/sums"}]}`, "0.0.0-m0", updateInfo{}, "no update shown: v0.1.0 is missing cineden-companion-windows-amd64.exe or SHA256SUMS.txt"},
+		{"not found", 404, `{}`, "0.0.0-m0", updateInfo{}, "no update shown: releases/latest answered HTTP 404"},
+		{"unreadable tag", 200, `{"tag_name":"nightly","assets":[{"name":"cineden-companion-windows-amd64.exe","browser_download_url":"https://example.test/exe"},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.test/sums"}]}`, "0.0.0-m0", updateInfo{}, `no update shown: release tag "nightly" is unreadable`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -100,9 +101,9 @@ func TestLatestNewer(t *testing.T) {
 			}))
 			defer server.Close()
 
-			tag, note := latestNewer(context.Background(), server.Client(), server.URL, c.current, "windows", "amd64")
-			if tag != c.wantTag || note != c.wantLog {
-				t.Errorf("latestNewer() = %q, %q; want %q, %q", tag, note, c.wantTag, c.wantLog)
+			info, note := latestNewer(context.Background(), server.Client(), server.URL, c.current, "windows", "amd64")
+			if info != c.wantInfo || note != c.wantLog {
+				t.Errorf("latestNewer() = %+v, %q; want %+v, %q", info, note, c.wantInfo, c.wantLog)
 			}
 		})
 	}
@@ -113,9 +114,9 @@ func TestLatestNewerNetworkFailure(t *testing.T) {
 	url := server.URL
 	server.Close()
 
-	tag, note := latestNewer(context.Background(), http.DefaultClient, url, "0.0.0-m0", "windows", "amd64")
-	if tag != "" {
-		t.Errorf("tag = %q; want empty", tag)
+	info, note := latestNewer(context.Background(), http.DefaultClient, url, "0.0.0-m0", "windows", "amd64")
+	if info.tag != "" {
+		t.Errorf("tag = %q; want empty", info.tag)
 	}
 	if note == "" || note[:12] != "check failed" {
 		t.Errorf("note = %q; want a check-failed line", note)
@@ -124,11 +125,24 @@ func TestLatestNewerNetworkFailure(t *testing.T) {
 
 func TestUpdateState(t *testing.T) {
 	var state updateState
-	if got := state.get(); got != "" {
-		t.Errorf("empty state = %q", got)
+	if got := state.get(); got.tag != "" {
+		t.Errorf("empty state = %+v", got)
 	}
-	state.set("v0.1.0")
-	if got := state.get(); got != "v0.1.0" {
-		t.Errorf("state = %q", got)
+	state.set(updateInfo{tag: "v0.1.0"})
+	if got := state.get(); got.tag != "v0.1.0" {
+		t.Errorf("state = %+v", got)
+	}
+	if state.beginInstall("v0.2.0") {
+		t.Error("beginInstall accepted a tag that was not offered")
+	}
+	if !state.beginInstall("v0.1.0") {
+		t.Fatal("first beginInstall refused")
+	}
+	if state.beginInstall("v0.1.0") {
+		t.Error("second beginInstall accepted while one was running")
+	}
+	state.endInstall()
+	if !state.beginInstall("v0.1.0") {
+		t.Error("beginInstall refused after endInstall")
 	}
 }
