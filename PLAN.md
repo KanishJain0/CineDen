@@ -1147,8 +1147,9 @@ per-person mute; §28.106), the update check (§21.2, §28.107), its tray notifi
 §28.109) and the installer with the one-click install step (§21.2.3, §28.108).
 *Left:* every one of these seen on a real connection. One install from a published release is now
 done on this machine: a `0.0.0-a0` test build installed `v0.0.0-m1` with one `Update now` click
-on the preview origin (§28.114). The Windows publisher prompt is still unproven (no prompt was
-seen in that run).
+on the preview origin (§28.114) and again on the production origin with a viewer joined (§28.115).
+No Windows publisher prompt appeared in either run; how Windows behaves for a machine that does
+show one is still unproven.
 
 ---
 
@@ -6127,7 +6128,7 @@ succeeded at 11:25:16 UTC. `sites_inspect` shows the preview published, `deploye
 **Not verified:** the "Update now" button in a browser on the live preview. It needs a room and
 a companion that offers a newer release (no such release exists yet, §21.2a), so only the served
 HTML and chunk were read. Now released: §28.111 published `v0.0.0-m1`; the button was later
-clicked against it on the preview origin (§28.114).
+clicked against it on the preview origin (§28.114) and on the production origin (§28.115).
 
 
 ## §28.111 — First release with §28.108's code: companion build v0.0.0-m1 (2026-12-28)
@@ -6199,9 +6200,11 @@ in §28.110 (`index-CMIUmZD-.js`), not rebuilt. `sites inspect` shows production
   `viewer-BLoKS8BL.js` 34,064 bytes, `index-X7mZjmrd.css` 56,907 bytes.
 - `GET /assets/index-BITbl7wq.js` (the old M0 chunk) answers 404.
 
-**Not checked:** the app's flows on the production origin in a browser (room create/join,
-companion pairing with the production origin allowlisted, the lobby's "Update now" against a real
-companion). Only the served HTML and assets were read.
+**Not checked (at publish time):** the app's flows on the production origin in a browser (room
+create/join, companion pairing with the production origin allowlisted, the lobby's "Update now"
+against a real companion). Only the served HTML and assets were read. Later checked on the
+production origin in a browser: §28.115 (room create, viewer join, companion pairing, "Update
+now").
 
 
 ## §28.113 — Test steps for "Update now" against the real v0.0.0-m1 release; what is still unverified (2026-12-28)
@@ -6376,4 +6379,52 @@ update.`) — no viewer joined; creating a new room from the new `open` link in 
 new copy's serving was checked with HTTP requests only; the tray-icon removal before the
 update-install exit; the flow on the production origin; serving after the console window that
 started the old copy is closed (the console was still open, at a pause prompt, during the
-whole run).
+whole run). The viewer line and the production origin were checked in §28.115.
+
+
+## §28.115 — "Update now" on the production origin with a viewer joined: passed (2026-12-28)
+
+**Request:** run the "Update now" check again from a `0.0.0-a0` test build, this time against the
+production origin, with a viewer joined in a second browser window. Log whether the viewer line
+shows and whether the production origin works.
+
+**What was done.** Same as §28.114, with `-site https://cineden-m0-spike-nle2u2.freebuff.site`
+(production) in place of the preview origin. Fresh `0.0.0-a0` build from the current source
+(`c67066b`), installed with `-install`, started with the movie file from a cmd window writing to a
+log. Host: Chrome with its own temporary profile, the printed `open` link, `Create room` → room
+`3ZYFKP` (host name `test`). Viewer: a second Chrome window with a different temporary profile,
+the join link `https://cineden-m0-spike-nle2u2.freebuff.site/join/3ZYFKP`, name answered
+`test 2Sam`, `Continue`; the viewer landed in the lobby and the host chat showed
+`test 2Sam joined.`
+
+**Seen, in order.**
+- The production origin worked from the landing page through the lobby: the companion paired
+  with it (`origins   : https://cineden-m0-spike-nle2u2.freebuff.site`), `/new` showed
+  `Connected · serving`, room `3ZYFKP` opened, the viewer joined, and the host lobby showed
+  `Update available: companion v0.0.0-m1. Update now or Get it`. The viewer lobby did not show
+  the update line.
+- After the host clicked `Update now`: host lobby changed to `Installing companion v0.0.0-m1.
+  The room closes while it restarts.`
+- Viewer window changed to the ended screen with `test closed the room to install a companion
+  update.` — the viewer line shows, with the host's name.
+- Host window changed to `Companion update installing. Open the new link in the companion window
+  to make a room.`
+- Console: `update    : downloaded cineden-companion-windows-amd64.exe, SHA-256 matches
+  SHA256SUMS.txt; installing v0.0.0-m1`, `installed : …cineden-companion.exe (0.0.0-m1)`,
+  `restarted : …cineden-companion.exe`, then the new copy `CineDen companion 0.0.0-m1`, port
+  59825, production origin, new pair links, and `update    : up to date (0.0.0-m1)`.
+- No Windows "unknown publisher" or SmartScreen prompt appeared.
+- Installed copy 10,993,152 bytes, SHA-256
+  `7031316fc92cf11eb87d7c3b5ade9c2aef8ef6edd41dc139c9c5f0e4ec33587d` = the `v0.0.0-m1` asset.
+  `%TEMP%\cineden-update-3546517319\cineden-companion-windows-amd64.exe` stayed.
+- New copy `/health`: `{"ok":true,"version":"0.0.0-m1","protocol":1,"platform":"windows/amd64"}`;
+  `/s/<token>/stat` gives the same movie and size; the first range hashes to witness
+  `1d4067…0431`; old port 51951 answers nothing.
+- Cleanup: stopped the companion, the cmd window and both Chrome windows; deleted
+  `%LOCALAPPDATA%\Programs\CineDen`, `%TEMP%\cineden-update-*`, `%TEMP%\cineden-test-a0.exe` and
+  the temporary Chrome profiles.
+
+**Not seen in this run.** Creating a room from the new `open` link in the browser (the new copy's
+serving was checked with HTTP requests only); the tray-icon removal before the update-install
+exit; serving after the console window that started the old copy is closed (the console was still
+open, at a pause prompt, during the run).
