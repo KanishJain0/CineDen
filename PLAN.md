@@ -1147,7 +1147,7 @@ per-person mute; §28.106), the update check (§21.2, §28.107), its tray notifi
 §28.109) and the installer with the one-click install step (§21.2.3, §28.108).
 *Left:* every one of these seen on a real connection, and one install from a published release:
 `v0.0.0-m1` carries §28.108's one-click install and is published (§28.111), but no install has
-been run from it yet.
+been run from it yet (test steps: §28.113).
 
 ---
 
@@ -6168,7 +6168,8 @@ assets before the tag was made.
 
 **Not proved:** "Update now" clicked in a browser against the real release (downloads this asset,
 replaces the installed copy, restarts), and the Windows "unknown publisher" prompt from this
-release. Those need a person on the installed build.
+release. Those need a person on the installed build. Test steps and the still-unverified list:
+§28.113.
 
 
 ## §28.112 — Production site published with the same bundle as preview (2026-12-28)
@@ -6200,3 +6201,125 @@ in §28.110 (`index-CMIUmZD-.js`), not rebuilt. `sites inspect` shows production
 **Not checked:** the app's flows on the production origin in a browser (room create/join,
 companion pairing with the production origin allowlisted, the lobby's "Update now" against a real
 companion). Only the served HTML and assets were read.
+
+
+## §28.113 — Test steps for "Update now" against the real v0.0.0-m1 release; what is still unverified (2026-12-28)
+
+**Request:** give the exact steps to test the one-click "Update now" from an older test build
+against the real `v0.0.0-m1` release on the preview site, and note in PLAN.md what is still
+unverified.
+
+**What is still unverified.** These were written from the code and the earlier fake-release
+runs (§28.108, `companion/install.go`, `companion/update.go`, `room.tsx`, `Lobby.tsx`,
+`Ended.tsx`). None of them was run for this entry.
+
+- "Update now" clicked in a browser against the real `v0.0.0-m1` release: the download of the
+  published asset and `SHA256SUMS.txt` from GitHub, the SHA-256 match, the replace of the
+  installed copy, and the restart of the new copy. Every §28.108 browser run used a fake release
+  server on `127.0.0.1:18080` and a local build. The only real-release runs (§28.111) were the
+  console check and the tray line.
+- Whether Windows shows an "unknown publisher" or SmartScreen prompt for the unsigned release
+  binary when the companion starts it.
+- That the relaunched companion keeps serving after the console window that started the old
+  build is closed. The installer hands its own console to the new copy, but this was not watched.
+- The lobby "Update now" flow on the live preview origin and on the live production origin (both
+  serve `index-CMIUmZD-.js`, §28.110, §28.112).
+- The tray icon removal before the update-install exit (`removeTrayIcon`; §28.109 not proved).
+- `v0.0.0-m0` cannot test this: it has no update check and no update route.
+
+**Steps (cmd.exe, this machine).** The install folder
+`C:\Users\kanis\AppData\Local\Programs\CineDen` does not exist yet and no companion is
+running (checked 2026-12-28).
+
+1. Build an old-version test build from the current source (it carries the update check and the
+   installer; only the version string is old):
+
+   ```
+   cd C:\Users\kanis\Desktop\CineDen\companion
+   go build -buildvcs=false -ldflags "-X main.appVersion=0.0.0-a0" -o "%TEMP%\cineden-test-a0.exe" .
+   ```
+
+2. Install that old test build as the per-user copy, then let it exit (no arguments, so it does
+   not start):
+
+   ```
+   "%TEMP%\cineden-test-a0.exe" -install
+   ```
+
+   Expected line: `installed : C:\Users\kanis\AppData\Local\Programs\CineDen\cineden-companion.exe (0.0.0-a0)`.
+
+3. Start the installed old copy against the preview origin, with a movie file:
+
+   ```
+   "%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe" -site https://cineden-m0-spike-nle2u2-preview.freebuff.site "C:\Users\kanis\Desktop\CineDen\Test Files\avengers-1080p-h264-8min.mp4"
+   ```
+
+   (The 3.11 GB `The.Avengers...mkv` works too; the 8-minute file is enough.)
+
+   Expected console lines: `CineDen companion 0.0.0-a0`, the listening port, the file, the
+   origins, the ranges, the `open      : https://cineden-m0-spike-nle2u2-preview.freebuff.site/#pair=…`
+   link, the two spike links and the viewer link. Then, within about 5 seconds (the check runs
+   once on launch):
+
+   ```
+   update    : v0.0.0-m1 is available — choose Update now in the site's lobby
+             : https://github.com/KanishJain0/CineDen/releases
+   tray      : notification shown for v0.0.0-m1
+   ```
+
+   If it prints `up to date (0.0.0-a0)` or `check failed: …` instead, stop here: the release
+   did not answer as §21.2a expects, and there is nothing to click.
+
+4. Open the printed `open      :` link in Chrome. If Chrome asks to allow local network
+   access, allow it. Enter a name and create a room; the host lands in the lobby. Use the
+   preview origin in step 3 (`-site`), not production: only origins given to `-site` are allowed
+   by the companion.
+
+   Expected lobby line (bottom of the lobby): `Update available: companion v0.0.0-m1. Update now
+   or Get it`, with `Update now` a button and `Get it` a link to the releases page.
+
+   Optional: open the invite link in a second Chrome window and join as a viewer. A viewer never
+   shows the update line.
+
+5. Click `Update now`. Expected, in this order:
+
+   - Lobby line: `Installing companion v0.0.0-m1. The room closes while it restarts.`
+   - Console: `update    : cineden-companion-windows-amd64.exe, SHA-256 matches SHA256SUMS.txt; installing v0.0.0-m1`.
+   - Console: the downloaded copy installs itself —
+     `installed : C:\Users\kanis\AppData\Local\Programs\CineDen\cineden-companion.exe (0.0.0-m1)`
+     and `restarted : C:\Users\kanis\AppData\Local\Programs\CineDen\cineden-companion.exe`.
+     Windows may ask about the unsigned file here; no prompt was seen yet.
+   - The same console then shows the new copy: `CineDen companion 0.0.0-m1`, a new port and new
+     pairing links, and `update    : up to date (0.0.0-m1)`.
+   - Host page: `Companion update installing. Open the new link in the companion window to make
+     a room.` A seated viewer sees `<host name> closed the room to install a companion update.`
+
+6. Check the installed copy is the release binary. In a new cmd window:
+
+   ```
+   certutil -hashfile "%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe" SHA256
+   dir "%TEMP%\cineden-update-*"
+   ```
+
+   Expected hash: `7031316fc92cf11eb87d7c3b5ade9c2aef8ef6edd41dc139c9c5f0e4ec33587d`, the
+   `v0.0.0-m1` asset (§28.111). The `cineden-update-*` temp folder stays, because Windows cannot
+   delete the running file; remove it by hand later. Open the new `open      :` link and create a
+   room again to check the new copy serves the same movie.
+
+7. Clean up after the check: close the companion window, delete
+   `%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe` and its folder (this was only a test
+   install), and delete `%TEMP%\cineden-update-*` and `%TEMP%\cineden-test-a0.exe`.
+
+**If a step differs.**
+
+- Lobby shows `Another copy of the companion is still running. Close it first.`: a second copy
+  of the installed exe is running. Close it and click `Update now` again. The console also prints
+  the 409 reason (`another copy of the companion is still running`).
+- Lobby shows `The update did not install.`: the console has `update    : install stopped: <reason>`
+  (for example a download error or a checksum mismatch). The old companion keeps serving; nothing
+  changed on disk.
+- The console check line belongs to the installed copy's own launch. The `0.0.0-m0` file in
+  `Desktop\companion app\` cannot be used for this test.
+
+When the test passes, mark §23 M3's "one install from a published release" as done and update
+§28.111's not-proved list with what was seen. If it fails, log the console and lobby lines here.
