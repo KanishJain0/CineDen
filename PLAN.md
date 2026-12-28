@@ -1212,6 +1212,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
 | Public GitHub repo `cineden` | exists, pushed, two releases | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `44b5fd2`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`. Tag `v0.0.0-m1` sits on `b1170b4` and carries release **Companion build 0.0.0-m1 — one-click update** with `cineden-companion-windows-amd64.exe` (10,993,152 bytes, SHA-256 `7031316f…3587d`) and `SHA256SUMS.txt` (§28.111); `releases/latest` resolves to it, which is what §21.2 uses |
 | Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees. Republished again on 2026-12-04 (§28.39) from a bundle carrying §28.37's `/turn/start` and the panel's new wording, so the phone that joins for the §22.2 pass loads the same code the PC runs. Republished again on 2026-12-09 (§28.71.2) with the headphones warning and the device switching, for the owner's phone. Republished again on 2026-12-28 (§28.110) from the `index-CMIUmZD-.js` bundle that carries §28.108's "Update now" lobby flow, so the live preview shows the one-click install UI |
+| Production site | **published** | `https://cineden-m0-spike-nle2u2.freebuff.site` — deployed 2026-12-28 11:56 UTC (§28.112) from the same `sites.manifest.json` and the same `apps/web/dist` bundle the preview serves (`index-CMIUmZD-.js`, SHA-256 `73a2782a…ded6d`). `sites inspect` shows `published: true`; the preview under "Deployed site" stays up too |
 | Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN`. Redeployed on 2026-12-04 (version `881e4093`) with §28.36/§28.37's relay: `TURN_UNLOCK` is a Worker secret, `TURN_KEY` is not deployed, and `/turn`, `/turn/start` and `/unlock` answer on that origin exactly as they do locally (§28.38) |
 | wrangler | present | 4.169.0 as a root dev dependency, with `@cloudflare/workers-types` for the worker's typecheck. Runs the room service locally (`npm run room`, workerd on `127.0.0.1:8787`). Never shipped and never in the site's bundle |
 | Cloudflare account | free plan, **in use** | SQLite-backed Durable Objects are free-tier eligible (~100k requests and ~13k GB-s per day), which covers §15.3's capacity at this scale. The account holds one Worker and its `Room` namespace (`cineden-room`, §28.19), created after `wrangler login` on 2026-11-28 and nothing else. That login is still the only setup step that needs a person; it is done, and deployments from here run unattended under the stored auth |
@@ -6168,3 +6169,34 @@ assets before the tag was made.
 **Not proved:** "Update now" clicked in a browser against the real release (downloads this asset,
 replaces the installed copy, restarts), and the Windows "unknown publisher" prompt from this
 release. Those need a person on the installed build.
+
+
+## §28.112 — Production site published with the same bundle as preview (2026-12-28)
+
+**Request:** publish the production site with the current web build, the same bundle the preview
+serves, check that the live HTML names the current bundle, and log it.
+
+**What was done.** The site "CineDen M0 spike" (id `d84b8b58-7d3f-40b2-bb30-30e3e0401545`)
+had a production environment that was never deployed (env id
+`48e40d0d-755d-4f93-b1e6-d0ece8c23025`, `deployed_at: null`, `published: false`). `sites deploy`
+to **production** from `sites.manifest.json` (receipt `publish-production-20261228-001`, operation
+`767d45dd-3e7d-4f04-a2a6-d8e086e21c1e`) succeeded at 11:56:22 UTC with result URL
+`https://cineden-m0-spike-nle2u2.freebuff.site`. Same local `apps/web/dist` as the preview deploy
+in §28.110 (`index-CMIUmZD-.js`), not rebuilt. `sites inspect` shows production `published: true`,
+`deployed_at` 2026-12-28T11:56:22.310Z. Preview is unchanged and still published.
+
+**Verified.**
+- `GET https://cineden-m0-spike-nle2u2.freebuff.site/` answers 200 (751 bytes); its HTML names
+  `/assets/index-CMIUmZD-.js`, `/assets/loopback-CYGtJCZW.js`, `/assets/viewer-BLoKS8BL.js` and
+  `/assets/index-X7mZjmrd.css`.
+- `GET /assets/index-CMIUmZD-.js` answers 200 at 367,418 bytes, SHA-256
+  `73a2782ac4e309a3a10ad6a6f1f703dd455e0fdcd81fc1a923deb0908added6d` (SHA-1
+  `1b9cc2cae98ab68b510a3272c94decb61be5c328`). That is the same hash as the preview chunk and the
+  local `apps/web/dist/assets/index-CMIUmZD-.js`. The chunk contains "Update now" once.
+- The other three referenced assets answer 200: `loopback-CYGtJCZW.js` 228,255 bytes,
+  `viewer-BLoKS8BL.js` 34,064 bytes, `index-X7mZjmrd.css` 56,907 bytes.
+- `GET /assets/index-BITbl7wq.js` (the old M0 chunk) answers 404.
+
+**Not checked:** the app's flows on the production origin in a browser (room create/join,
+companion pairing with the production origin allowlisted, the lobby's "Update now" against a real
+companion). Only the served HTML and assets were read.
