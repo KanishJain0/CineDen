@@ -1145,9 +1145,10 @@ the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wak
 the accessibility pass (§17.6, §28.105), §14.2's mixing (voice volume, ducking, master mute,
 per-person mute; §28.106), the update check (§21.2, §28.107), its tray notification (§21.2.2,
 §28.109) and the installer with the one-click install step (§21.2.3, §28.108).
-*Left:* every one of these seen on a real connection, and one install from a published release:
-`v0.0.0-m1` carries §28.108's one-click install and is published (§28.111), but no install has
-been run from it yet (test steps: §28.113).
+*Left:* every one of these seen on a real connection. One install from a published release is now
+done on this machine: a `0.0.0-a0` test build installed `v0.0.0-m1` with one `Update now` click
+on the preview origin (§28.114). The Windows publisher prompt is still unproven (no prompt was
+seen in that run).
 
 ---
 
@@ -6125,8 +6126,8 @@ succeeded at 11:25:16 UTC. `sites_inspect` shows the preview published, `deploye
 
 **Not verified:** the "Update now" button in a browser on the live preview. It needs a room and
 a companion that offers a newer release (no such release exists yet, §21.2a), so only the served
-HTML and chunk were read. Now released: §28.111 published `v0.0.0-m1`; the button has still not
-been clicked against it.
+HTML and chunk were read. Now released: §28.111 published `v0.0.0-m1`; the button was later
+clicked against it on the preview origin (§28.114).
 
 
 ## §28.111 — First release with §28.108's code: companion build v0.0.0-m1 (2026-12-28)
@@ -6166,10 +6167,10 @@ assets before the tag was made.
   `update    : v0.0.0-m1 is available — choose Update now in the site's lobby`, its releases-page
   link, and `tray      : notification shown for v0.0.0-m1`.
 
-**Not proved:** "Update now" clicked in a browser against the real release (downloads this asset,
-replaces the installed copy, restarts), and the Windows "unknown publisher" prompt from this
-release. Those need a person on the installed build. Test steps and the still-unverified list:
-§28.113.
+**Not proved at release time:** "Update now" clicked in a browser against the real release
+(downloads this asset, replaces the installed copy, restarts), and the Windows "unknown
+publisher" prompt from this release. Test steps and the still-unverified list: §28.113. Later
+done against this release on the preview origin: §28.114 (no publisher prompt appeared).
 
 
 ## §28.112 — Production site published with the same bundle as preview (2026-12-28)
@@ -6323,3 +6324,56 @@ running (checked 2026-12-28).
 
 When the test passes, mark §23 M3's "one install from a published release" as done and update
 §28.111's not-proved list with what was seen. If it fails, log the console and lobby lines here.
+Run on 2026-12-28: it passed (§28.114).
+
+
+## §28.114 — "Update now" clicked against the real v0.0.0-m1 release: passed (2026-12-28)
+
+**Request:** perform the one-click update check from §28.113 on this machine, against the real
+`v0.0.0-m1` release on the preview origin.
+
+**What was done.** The §28.113 steps were run as written: built a `0.0.0-a0` test build from the
+current source (`41ed8f4`) with `go build -buildvcs=false -ldflags "-X main.appVersion=0.0.0-a0"`,
+installed it with `-install`, started the installed copy with
+`-site https://cineden-m0-spike-nle2u2-preview.freebuff.site` and
+`Test Files\avengers-1080p-h264-8min.mp4` from a cmd window whose output went to a log file, then
+opened the printed `open` link in Chrome (temporary profile, fresh window). The name dialog was
+answered `test`, `Create room` was clicked, and the host landed in room `AB4ASQ`.
+
+**Seen, in order.**
+- Start of the old copy: `CineDen companion 0.0.0-a0`, port 61651, the preview origin, and the
+  launch check printed `update    : v0.0.0-m1 is available — choose Update now in the site's lobby`,
+  the releases link and `tray      : notification shown for v0.0.0-m1`.
+- Lobby bottom: `Update available: companion v0.0.0-m1. Update now or Get it`, with `Get it`
+  pointing at `https://github.com/KanishJain0/CineDen/releases`.
+- After the click on `Update now`: lobby changed to `Installing companion v0.0.0-m1. The room
+  closes while it restarts.`
+- Console: `update    : downloaded cineden-companion-windows-amd64.exe, SHA-256 matches
+  SHA256SUMS.txt; installing v0.0.0-m1`, then
+  `installed : C:\Users\kanis\AppData\Local\Programs\CineDen\cineden-companion.exe (0.0.0-m1)`, then
+  `restarted : C:\Users\kanis\AppData\Local\Programs\CineDen\cineden-companion.exe`.
+- The same console then showed the new copy: `CineDen companion 0.0.0-m1`, port 57650, the same
+  file and origin, new pairing links, and `update    : up to date (0.0.0-m1)`.
+- No Windows "unknown publisher" or SmartScreen prompt appeared at any point.
+- Host page: `Companion update installing. Open the new link in the companion window to make a
+  room.`
+- Installed copy after the update: 10,993,152 bytes, `certutil -hashfile … SHA256` =
+  `7031316fc92cf11eb87d7c3b5ade9c2aef8ef6edd41dc139c9c5f0e4ec33587d`, the `v0.0.0-m1` asset.
+- `%TEMP%\cineden-update-497356302\cineden-companion-windows-amd64.exe` (10,993,152 bytes) stayed
+  after the install, as §28.113 predicted.
+- New copy answers: `/health` gives `{"ok":true,"version":"0.0.0-m1","protocol":1,
+  "platform":"windows/amd64"}`; `/s/<token>/stat` returns the same movie and size; the first
+  range `0-1048575` hashes to the witness `1d4067…0431`. Old port 61651 answers nothing.
+- Cleanup: the companion, the cmd window, Chrome and the temp Chrome profile were stopped or
+  deleted; `%LOCALAPPDATA%\Programs\CineDen`, `%TEMP%\cineden-update-*` and
+  `%TEMP%\cineden-test-a0.exe` are gone.
+
+**Note.** An accessibility (UIA) invoke on `Update now` while the button sat below the fold did
+nothing; after scrolling it into view, a normal mouse click worked and the flow ran.
+
+**Not seen in this run.** The viewer line (`<host name> closed the room to install a companion
+update.`) — no viewer joined; creating a new room from the new `open` link in the browser — the
+new copy's serving was checked with HTTP requests only; the tray-icon removal before the
+update-install exit; the flow on the production origin; serving after the console window that
+started the old copy is closed (the console was still open, at a pause prompt, during the
+whole run).
