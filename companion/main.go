@@ -34,7 +34,7 @@ import (
 
 // appVersion is a var, not a const, so a test build can set a different
 // version with -ldflags without editing source (PLAN §21.2, §28.107).
-var appVersion = "0.0.0-m0"
+var appVersion = "0.0.0-m1"
 
 const (
 	protocol     = 1
