@@ -88,6 +88,10 @@ func main() {
 		os.Exit(2)
 	}
 
+	// §28.117: a copy relaunched by the installer has no console; give it its
+	// own window so its lines and new pairing links stay visible.
+	ownConsoleIfDetached()
+
 	path := chosenPath(flag.Arg(0))
 	if path == "" {
 		fail("no file chosen: drag a movie into this window, or pass its path as an argument")

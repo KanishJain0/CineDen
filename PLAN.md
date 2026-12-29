@@ -160,8 +160,11 @@ notification when the launch check finds a newer release (§21.2.2, §28.109) an
 
 **Install mode (2026-12-26, §21.2.3, §28.108).** Started with `-install [-- args…]`, the app
 serves no file. It copies itself into `%LOCALAPPDATA%\Programs\CineDen\cineden-companion.exe`,
-replacing the copy there, and starts that copy again with the arguments after `--`. A user's own
-`%LOCALAPPDATA%` needs no administrator rights, so the install never elevates (§21.2.4).
+replacing the copy there, and starts that copy again with the arguments after `--`. That
+relaunched copy starts detached from the console window that ran the installer, so closing the
+old window does not stop it, and it opens its own console window for its lines and pairing links
+(§28.117). A user's own `%LOCALAPPDATA%` needs no administrator rights, so the install never
+elevates (§21.2.4).
 
 ### 6.3 HTTP surface
 
@@ -1149,8 +1152,10 @@ per-person mute; §28.106), the update check (§21.2, §28.107), its tray notifi
 done on this machine: a `0.0.0-a0` test build installed `v0.0.0-m1` with one `Update now` click
 on the preview origin (§28.114) and again on the production origin with a viewer joined (§28.115).
 No Windows publisher prompt appeared in either run; how Windows behaves for a machine that does
-show one is still unproven. The tray icon is gone after the update (§28.116). One gap is open: the
-relaunched companion stops when the console window that started the old copy is closed (§28.116).
+show one is still unproven. The tray icon is gone after the update (§28.116). The relaunched
+companion keeps serving after the console window that started the old copy is closed: it opens its
+own console window (§28.117). That check ran against a local release server, because the published
+`v0.0.0-m1` asset does not carry the fix; the fix reaches users with the next release build.
 
 ---
 
@@ -6479,8 +6484,80 @@ flyout was opened again and listed 8 icons: the CineDen button was gone.
 
 **Result.** Tray-icon removal: passed. Serving after the console window is closed: failed. This
 is an open gap in §21.2.3's "restarts" behavior for a user who closes the companion console
-window after the update; no source change was made in this run.
+window after the update; no source change was made in this run. The gap was fixed and checked in
+§28.117.
 
 **Cleanup:** Chrome, its temporary profile, `%LOCALAPPDATA%\Programs\CineDen`,
 `%TEMP%\cineden-update-*`, `%TEMP%\cineden-test-a0.exe` and the `.cmd` file were stopped or
 deleted.
+
+
+## §28.117 — Fix the console-close gap: the relaunched companion keeps serving (2026-12-29)
+
+**Request:** fix the console-close gap found in §28.116: make the relaunched companion keep
+serving after the console window closes, test it, and log the result.
+
+**Change.** On Windows, the `-install` copy now starts the relaunched companion with
+`DETACHED_PROCESS` (`companion/detach_windows.go`), so the new copy is not attached to the
+console window that ran the old companion. A detached copy has no console, and the first check
+showed it wrote no lines at all, so the companion now calls `ownConsoleIfDetached()` at start
+(`companion/main.go`): when it has no console window, it allocates one and points its standard
+streams at it. The new copy therefore shows its own console window with the new pairing links,
+and closing the old window does not end it. Non-Windows builds use no-op stand-ins
+(`companion/detach_other.go`).
+
+**Why a local release server.** The update installer is the downloaded release asset. The
+published `v0.0.0-m1` asset was built before this fix, so an `Update now` against it still
+relaunches attached (seen in the first retest: the new copy died with the console window, as in
+§28.116). The fix takes effect when a release that contains it is installed. For this run a
+local HTTP server on `127.0.0.1:8765` served a release named `v0.0.0-m3` whose asset was a fresh
+build of the current source, its `SHA256SUMS.txt` (`96a1e090…6bfc3`), and a `latest` JSON; a
+`0.0.0-a0` test build of the same source was pointed at it with `-ldflags -X
+main.releasesLatestURL=http://127.0.0.1:8765/latest`.
+
+**What was done.** Built `0.0.0-a0` from the current source, installed it, started the installed
+copy with `-site https://cineden-m0-spike-nle2u2-preview.freebuff.site` and the movie file from
+a visible Windows Terminal window running a `.cmd` file. Host: Chrome in the temporary profile,
+the printed `open` link, `Start a movie night` → name `Host` → `Create room` → room `W8T3DK`.
+The lobby showed `Update available: companion v0.0.0-m3. Update now or Get it`; `Update now`
+was clicked with a foreground mouse click.
+
+**Seen, in order.**
+- Old console: `CineDen companion 0.0.0-a0`, port 56190, `update    : v0.0.0-m3 is available`,
+  `tray      : notification shown for v0.0.0-m3`, then `update    : downloaded
+  cineden-companion-windows-amd64.exe, SHA-256 matches SHA256SUMS.txt; installing v0.0.0-m3`,
+  `installed : …cineden-companion.exe (0.0.0-m3)`, `restarted : …`.
+- A new Windows Terminal window opened for the new copy, titled with the installed path, and
+  showed `CineDen companion 0.0.0-m3`, `listening : http://127.0.0.1:58421`, the preview origin,
+  the movie, the new `open` link (`pair=58421.c604e408…fcb07`) and `update    : up to date
+  (0.0.0-m3)`. The old window still shows the install lines and then the idle `cmd` prompt.
+- Host page: `Companion update installing. Open the new link in the companion window to make a
+  room.`
+- Installed copy file hash `96a1e090…6bfc3` equals the served `v0.0.0-m3` asset.
+- New copy before the close: `/health` → `{"ok":true,"version":"0.0.0-m3","protocol":1,
+  "platform":"windows/amd64"}` on port 58421; `/s/<token>/stat` gives the same movie and size
+  133051277; range `0-1048575` hashes to the witness `1d4067…0431`. Old port 56190 refuses
+  (curl exit 7). `tasklist` shows one `cineden-companion.exe` (pid 28004).
+- Old console window closed with its title-bar `Close` button (the `cmd` window of pid 1660).
+  The companion window stayed open (`WindowsTerminal.exe` window list: only the installed path
+  window remains).
+- After the close: `cineden-companion.exe` pid 28004 is still in `tasklist`; `/health`,
+  `/s/<token>/stat` and range `0-1048575` hash `1d4067…0431` still answer on port 58421; old
+  port 56190 still refuses. **The relaunched companion keeps serving after the original console
+  window is closed.**
+
+**Result.** Passed, against the local release server build that contains the fix. The published
+`v0.0.0-m1` release still has the old behavior; the next release built from this source carries
+the fix. A detached build without `ownConsoleIfDetached()` was also tried: the process survived
+the console close and answered `/health`, but printed no console lines, which is why the own
+console window was added.
+
+**Not seen in this run.** Early check with the real `v0.0.0-m1` release (showed that release
+still relaunches attached); the tray-icon removal (unchanged code, checked in §28.116); a test on
+the production origin; creating a room from the new `open` link after the close (checked the new
+copy's serving with HTTP requests only).
+
+**Cleanup:** stopped the companion and the test Chrome (profile `cineden-chrome-host`), stopped
+the local release server, deleted `%LOCALAPPDATA%\Programs\CineDen`, `%TEMP%\cineden-rel`,
+`%TEMP%\cineden-update-*`, `%TEMP%\cineden-test-a0.exe`, the `.cmd` file, the PowerShell helper
+and the temporary Chrome profile; verified none remain.

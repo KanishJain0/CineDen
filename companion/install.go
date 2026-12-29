@@ -211,6 +211,9 @@ func runInstall(args []string) int {
 	}
 	cmd := exec.Command(target, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// §28.117: do not tie the new copy to the console window that started the
+	// old one, so closing that window does not stop it.
+	detachFromConsole(cmd)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "install   : installed, but the new copy did not start: %v\n", err)
 		return 1
