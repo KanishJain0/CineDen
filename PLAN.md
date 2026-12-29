@@ -1149,7 +1149,8 @@ per-person mute; §28.106), the update check (§21.2, §28.107), its tray notifi
 done on this machine: a `0.0.0-a0` test build installed `v0.0.0-m1` with one `Update now` click
 on the preview origin (§28.114) and again on the production origin with a viewer joined (§28.115).
 No Windows publisher prompt appeared in either run; how Windows behaves for a machine that does
-show one is still unproven.
+show one is still unproven. The tray icon is gone after the update (§28.116). One gap is open: the
+relaunched companion stops when the console window that started the old copy is closed (§28.116).
 
 ---
 
@@ -6327,7 +6328,7 @@ running (checked 2026-12-28).
 
 When the test passes, mark §23 M3's "one install from a published release" as done and update
 §28.111's not-proved list with what was seen. If it fails, log the console and lobby lines here.
-Run on 2026-12-28: it passed (§28.114).
+Run on 2026-12-28: it passed (§28.114). The remaining list items were run in §28.116.
 
 
 ## §28.114 — "Update now" clicked against the real v0.0.0-m1 release: passed (2026-12-28)
@@ -6379,7 +6380,8 @@ update.`) — no viewer joined; creating a new room from the new `open` link in 
 new copy's serving was checked with HTTP requests only; the tray-icon removal before the
 update-install exit; the flow on the production origin; serving after the console window that
 started the old copy is closed (the console was still open, at a pause prompt, during the
-whole run). The viewer line and the production origin were checked in §28.115.
+whole run). The viewer line and the production origin were checked in §28.115; the tray-icon
+removal and the closed-console case in §28.116.
 
 
 ## §28.115 — "Update now" on the production origin with a viewer joined: passed (2026-12-28)
@@ -6427,4 +6429,58 @@ the join link `https://cineden-m0-spike-nle2u2.freebuff.site/join/3ZYFKP`, name 
 **Not seen in this run.** Creating a room from the new `open` link in the browser (the new copy's
 serving was checked with HTTP requests only); the tray-icon removal before the update-install
 exit; serving after the console window that started the old copy is closed (the console was still
-open, at a pause prompt, during the run).
+open, at a pause prompt, during the run). The tray-icon removal and the closed-console case were
+checked in §28.116.
+
+
+## §28.116 — Remaining §28.113 checks: tray icon gone after update; companion stops when the console window closes (2026-12-28)
+
+**Request:** run the remaining unverified update check from the §28.113 list: start a `0.0.0-a0`
+test build from a console window, click `Update now`, then close the original console window and
+check that the relaunched companion keeps serving. Also check whether the tray icon is gone after
+the update. Log the result.
+
+**What was done.** Fresh `0.0.0-a0` build from the current source (`2794d9e`), installed with
+`-install`. The installed copy was started with
+`-site https://cineden-m0-spike-nle2u2-preview.freebuff.site` and the movie file from a visible
+Windows Terminal window running a `.cmd` file (no output redirect this time). Host: Chrome in a
+fresh temporary profile with the printed `open` link, `Create room` → room `PHH9E9` (host
+`Host`); the Chrome "Access other apps and services on this device" prompt was answered `Allow`.
+Before the click, the taskbar hidden-icons flyout was opened and its accessibility tree listed 9
+icons, the first `CineDen companion 0.0.0-a0 - update v0.0.0-m1 available`. After the update, the
+flyout was opened again and listed 8 icons: the CineDen button was gone.
+
+**Seen, in order.**
+- Console of the old copy: `CineDen companion 0.0.0-a0`, port 59162, preview origin,
+  `update    : v0.0.0-m1 is available — choose Update now in the site's lobby` and
+  `tray      : notification shown for v0.0.0-m1`.
+- Lobby: `Update available: companion v0.0.0-m1. Update now or Get it`.
+- After the click: lobby `Installing companion v0.0.0-m1. The room closes while it restarts.`;
+  console `update    : downloaded cineden-companion-windows-amd64.exe, SHA-256 matches
+  SHA256SUMS.txt; installing v0.0.0-m1`, `installed : … (0.0.0-m1)`, `restarted : …`, then the
+  new copy `CineDen companion 0.0.0-m1`, port 53756, preview origin, new pair link
+  (`pair=53756.99386de0458517f8553ec558b2da7544`), `update    : up to date (0.0.0-m1)`.
+- Host page: `Companion update installing. Open the new link in the companion window to make a
+  room.`
+- Installed copy SHA-256 `7031316f…3587d` = the `v0.0.0-m1` asset. No Windows "unknown publisher"
+  or SmartScreen prompt appeared.
+- **Tray icon after the update: gone.** The hidden-icons flyout listed 9 buttons before the
+  update (including `CineDen companion 0.0.0-a0 - update v0.0.0-m1 available`) and 8 after it;
+  the CineDen button was the one removed. The new `0.0.0-m1` copy is up to date, so it adds no
+  icon of its own.
+- **Before closing the console window:** the new copy answered
+  `{"ok":true,"version":"0.0.0-m1","protocol":1,"platform":"windows/amd64"}` on port 53756,
+  and the first range hashed to the witness `1d4067…0431`.
+- **After closing the console window:** no `cineden-companion.exe` process is in `tasklist`, and
+  port 53756 refuses connections (`curl` exit 7). **The relaunched companion does NOT keep serving
+  when the console window that started the old copy is closed.** Windows ends processes attached
+  to a console when that console window closes; the installer hands that console to the new copy,
+  so the new copy is attached to the same window.
+
+**Result.** Tray-icon removal: passed. Serving after the console window is closed: failed. This
+is an open gap in §21.2.3's "restarts" behavior for a user who closes the companion console
+window after the update; no source change was made in this run.
+
+**Cleanup:** Chrome, its temporary profile, `%LOCALAPPDATA%\Programs\CineDen`,
+`%TEMP%\cineden-update-*`, `%TEMP%\cineden-test-a0.exe` and the `.cmd` file were stopped or
+deleted.
