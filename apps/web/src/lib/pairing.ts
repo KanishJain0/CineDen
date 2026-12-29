@@ -35,9 +35,25 @@ export function pairing(): { pair: Pair | null; error: string | null } {
 /**
  * The launch fragment, for a page that has to write the pairing into its own
  * URL: `/new` keeps the pair in memory, but the address bar no longer has it.
+ * §21.3: a host's room fragment also carries `host=1`, which is not part of
+ * the pairing and must not travel to the next room URL.
  */
 export function launchFragment() {
   return fragment
+    .split('&')
+    .filter((part) => part && part !== 'host=1')
+    .join('&')
+}
+
+/**
+ * §21.3: the landing URL used when a newer build is applied after a room ends.
+ * The full page load forgets the in-memory pairing, so the pairing fragment
+ * goes back into the URL; without it the host page would say the companion
+ * is not running.
+ */
+export function freshLanding() {
+  const hash = launchFragment()
+  return hash ? `/#${hash}` : '/'
 }
 
 /**

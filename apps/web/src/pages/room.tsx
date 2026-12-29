@@ -9,9 +9,10 @@ import { Watching } from '@/components/cineden/Watching'
 import { Ended } from '@/components/cineden/Ended'
 import { forgetSeat, rememberSeat, session, useRestoredSeat, useSession } from '@/lib/session'
 import { useRoom } from '@/room/useRoom'
-import { pairing } from '@/lib/pairing'
-import { companionBase } from '@/engine/pair'
+import { freshLanding, pairing } from '@/lib/pairing'
+import { companionBase, isAppOutdated } from '@/engine/pair'
 import { trace } from '@/lib/trace'
+import { useNewVersion } from '@/lib/newVersion'
 
 export function Room() {
   const { code } = useParams({ from: '/room/$code' })
@@ -51,9 +52,13 @@ function Session({ code }: { code: string }) {
   }, [code, name, isHost])
   const [watching, setWatching] = useState(false)
   const [gone, setGone] = useState(false)
+  /** §21.3: a newer site build is waiting; it applies when the room ends, never during playback. */
+  const newVersion = useNewVersion()
   // §21.2/§28.107: the host's companion says whether a newer release exists;
   // the lobby shows one line. Viewers do not run the companion, so it stays null.
   const [update, setUpdate] = useState<string | null>(null)
+  /** §21.4: the host's companion is below MIN_APP_PROTOCOL, so the room cannot go on. */
+  const [outdated, setOutdated] = useState(false)
   // §21.2.3/§28.108: the lobby's "Update now" asks the companion to download,
   // verify and start the installer. On success the companion exits and the
   // room closes, so 'installing' stays until this page unmounts. 'blocked' is
@@ -94,7 +99,9 @@ function Session({ code }: { code: string }) {
     void fetch(`http://127.0.0.1:${pair.port}/health`, { cache: 'no-store' })
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
       .then((health: CompanionHealth) => {
-        if (live && health.update) setUpdate(health.update)
+        if (!live) return
+        if (isAppOutdated(health.protocol)) setOutdated(true)
+        else if (health.update) setUpdate(health.update)
       })
       .catch(() => undefined)
     return () => {
@@ -145,11 +152,18 @@ function Session({ code }: { code: string }) {
     // Leaving is not reloading: the seat is forgotten, so the next room asks.
     forgetSeat(code)
     session.reset()
+    // §21.3: a newer build applies after the room ends, so leaving loads the
+    // page fresh once one is ready. The room itself never reloads mid-movie.
+    // The pairing fragment rides along so the host can start another room.
+    if (newVersion) {
+      window.location.assign(freshLanding())
+      return
+    }
     void navigate({ to: '/' })
-  }, [code, navigate])
+  }, [code, navigate, newVersion])
 
   if (room.phase === 'ended' || gone) {
-    return <Ended reason={gone ? 'host-left' : room.endReason} host={room.hostName} self={isHost} onDone={leave} />
+    return <Ended reason={gone ? 'host-left' : room.endReason} host={room.hostName} self={isHost} newVersion={newVersion} onDone={leave} />
   }
 
   // The service is not answering at all. That is not a closed room, and saying
@@ -184,6 +198,30 @@ function Session({ code }: { code: string }) {
     )
   }
 
+  // §21.4: an old companion cannot carry this room; say so with an update link.
+  if (isHost && outdated) {
+    return (
+      <CenteredPage>
+        <div className="mx-auto max-w-lg py-10">
+          <p className="text-lg">
+            Your companion app is out of date. Update it to continue.{' '}
+            <a
+              className="underline underline-offset-2 hover:text-foreground"
+              href="https://github.com/KanishJain0/CineDen/releases"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Get it
+            </a>
+          </p>
+          <Button variant="hero" size="xl" className="mt-8" onClick={leave}>
+            Back to start
+          </Button>
+        </div>
+      </CenteredPage>
+    )
+  }
+
   if (watching) {
     return (
       <Watching
@@ -205,6 +243,7 @@ function Session({ code }: { code: string }) {
         sendChat={room.sendChat}
         sendTyping={room.sendTyping}
         sendReaction={room.sendReaction}
+        newVersion={newVersion}
         onEnd={leave}
         onMovieEnded={() => room.end('movie-ended')}
       />
@@ -222,6 +261,7 @@ function Session({ code }: { code: string }) {
       file={isHost ? file : room.hostFile}
       update={update}
       updateState={updateState}
+      newVersion={newVersion}
       onInstallUpdate={() => void installUpdate()}
       msgs={room.msgs}
       typing={room.typing}

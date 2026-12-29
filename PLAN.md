@@ -645,13 +645,20 @@ answers, so a viewer joining during the pre-flight knows the movie it waits for 
 hands the file over. A refusal does not: `relay-short` keeps them held, so no viewer prefetches a
 movie that will not start (§28.25).
 
-**Not built, and not verified.** §13.2's viewer-side half: only the host measures, and a viewer is
-protected by §12.5's pause instead of its own pre-flight. §13.3's camera reservation is 0 because
-§14.3 is unbuilt, so §13.7's split has no camera term. `rate` and `ended` re-checks (§12.6) are
-still M3. The loopback figures (§28.24) are a floor observed with one tab hidden, not a benchmark.
-§13.6's refusal and §13.5's `slow` panel are both exercised end to end (§28.25, §28.28). Nothing
-here has measured a real connection whose capacity a film strains, which is what §22.2's pass is
-for.
+**Built (2026-12-29, §28.121): §13.2's viewer-side half.** The host's probe frames (id 0 on
+`bulk`) are now bracketed by `probe` start/end frames on `ctrl`, carrying the movie's bitrate. Each
+viewer times and counts the probe bytes it actually receives, judges its own download path with
+`judge(..., viewers: 1)` (the same §13.5/§13.6 rule), and shows the same refusal or slow-link
+panel as the host; a viewer has Back to start but no Start anyway, because that choice is the
+host's. When the host chooses Start anyway its play event clears the viewer's slow panel. The
+host's low-water wait in the probe is now bounded (100 ms), so a missing `bufferedamountlow`
+event can no longer hang the pre-flight.
+
+**Not verified.** §13.3's camera reservation is 0 in the pre-flight: the host's `judge` call
+passes no `camera`, so §13.7's split has no camera term. `rate` and `ended` re-checks (§12.6) are still M3. The loopback figures (§28.24)
+are a floor observed with one tab hidden, not a benchmark. §13.6's refusal and §13.5's `slow`
+panel are both exercised end to end on both ends (§28.25, §28.28, §28.121). Nothing here has
+measured a real connection whose capacity a film strains, which is what §22.2's pass is for.
 
 ---
 
@@ -1060,6 +1067,15 @@ SHA-256 `9058766cfd8813fb5d20e76940984e724b7685337ff8d8c092d3ef5fe99a9fb4`, and
 Never interrupt a session. If the site has a newer build, show a discreet "New version ready"
 notice that applies after the room ends. The page never reloads itself during playback.
 
+**Built (2026-12-29, §28.120).** While a room is open, `useNewVersion` fetches the site's
+`index.html` on mount, every 30 s and when the tab becomes visible, and compares the entry
+module URL with the one this document loaded (a new build has a new hash in its name). When they
+differ, the lobby header, the player header and the ended screen show a quiet status pill
+"New version ready". Nothing reloads during the room: the new build is applied when the room is
+left (the Back to start / Leave action loads `/` with a full page navigation while a notice is
+showing). That fresh load would forget the in-memory companion pairing, so `freshLanding()` puts
+the tab's `#pair=…` fragment back in the URL; a host can still start another room afterwards.
+
 ### 21.4 Compatibility contract
 
 - The site declares `MIN_APP_PROTOCOL` and `PROTOCOL_VERSION`.
@@ -1068,6 +1084,15 @@ notice that applies after the room ends. The page never reloads itself during pl
   that started before it.
 - Peers compare protocol versions in `hello`; a mismatch ends that pair with
   `protocol-mismatch`.
+
+**Built (2026-12-29, §28.119).** `MIN_APP_PROTOCOL` sits beside `PROTOCOL_VERSION` in
+`packages/protocol`. The host's `/new` check and a reloaded host's room page read the companion's
+`/health`; a `protocol` below the minimum shows `app-outdated` ("Your companion app is out of date.
+Update it to continue.") with the "Get it" link to the releases page, and the room cannot be
+created. Both ends send `hello` with `PROTOCOL_VERSION`; receiving a different number ends that
+pair and shows `protocol-mismatch` ("One of you needs to refresh the page.") on the side that saw
+it: the host drops that peer and sets `protocol-mismatch` when no other viewer remains (a working
+viewer keeps the session going), and the viewer closes the connection and does not reconnect.
 
 ---
 
@@ -1143,7 +1168,8 @@ built and measured with a forced-relay movie run (§28.22), so a relayed session
 itself at 6 GB instead of running up a 20 GB/month bill. §13's pre-flight is built too (§28.24): the
 host measures the channel before anything plays, reports the split in plain numbers, refuses a file
 that would spend a relayed session's allowance inside 30 minutes, and lets the host start anyway past
-a "will keep stopping" verdict. *Left:* §22.2's pass over a real network — the direct legs and a forced-relay run — because the
+a "will keep stopping" verdict. Each viewer measures its own download path from the same probe and
+shows the same refusal or slow-link panel (§13.2, §28.121). *Left:* §22.2's pass over a real network — the direct legs and a forced-relay run — because the
 pre-flight has not seen a link whose capacity is actually tested by a movie, and the relay's panel has
 not been clicked. The relay itself is now deployed and measured (§28.38), the end of its free window is
 observed (§28.39), and the companion's optional monthly counter is the only unbuilt item, still
@@ -1155,7 +1181,8 @@ before the milestone:* three-seat capacity (§15.3), per-viewer sync (§12), key
 the camera (§14.3, §28.41) and most of §20's error states. *Built after:* wake lock (§17.7, §28.104),
 the accessibility pass (§17.6, §28.105), §14.2's mixing (voice volume, ducking, master mute,
 per-person mute; §28.106), the update check (§21.2, §28.107), its tray notification (§21.2.2,
-§28.109) and the installer with the one-click install step (§21.2.3, §28.108).
+§28.109), the installer with the one-click install step (§21.2.3, §28.108), the compatibility
+contract (§21.4, §28.119) and the mid-session "New version ready" notice (§21.3, §28.120).
 *Left:* every one of these seen on a real connection. One install from a published release is now
 done on this machine: a `0.0.0-a0` test build installed `v0.0.0-m1` with one `Update now` click
 on the preview origin (§28.114) and again on the production origin with a viewer joined (§28.115).
@@ -2298,8 +2325,8 @@ and a real network.
 enough to fail the 30-minute rule needed the forced-relay harness of §28.22 wired to the pre-flight's
 projection, and that was not built. It was built the same day and the refusal is now measured (§28.25),
 which is how a defect that stopped the refusal from ever firing was found. The `slow` verdict and its
-**Start anyway** panel were reached the same day (§28.28). Still unbuilt: §13.2's viewer-side half,
-§13.3's camera reservation and §13.7's camera term (§13). Nothing here was measured on a connection whose capacity a movie
+**Start anyway** panel were reached the same day (§28.28). Still unbuilt at the time: §13.2's
+viewer-side half (built later, §28.121), §13.3's camera reservation and §13.7's camera term (§13). Nothing here was measured on a connection whose capacity a movie
 actually strains, which is what §22.2's pass is for.
 
 ---
@@ -2333,9 +2360,10 @@ with nothing new in the product: `__cinedenForceRelay` puts both pages on `iceTr
   `relay-short`; the only bytes the relay carries afterwards are the probe's own and its transport
   overhead.
 - **Nobody told the guests.** The host saw the panel; the viewers saw **Following Alex**, `0:00 / 0:00`
-  and **Paused**, with no reason. §13.2's viewer-side half is not built, so the refusal now goes into
-  the room as a system line: "Alex stopped before starting: The relay has about 1 minute of this file
-  left. Playback stops at that limit, so it won't start."
+  and **Paused**, with no reason. At the time §13.2's viewer-side half was not built, so the refusal
+  now goes into the room as a system line: "Alex stopped before starting: The relay has about 1
+  minute of this file left. Playback stops at that limit, so it won't start." (the viewer's own
+  panel came in §28.121; the chat line stays).
 
 The copy also said "about 1 minutes" for a 67-second projection; the plural now follows the number.
 
@@ -6615,3 +6643,220 @@ from §28.113 again, now against `v0.0.0-m2` on the preview or production origin
 
 **Cleanup:** deleted `%TEMP%\cineden-release-m2`, `%TEMP%\cineden-release-verify2`,
 `%TEMP%\cineden-release-created.json` and `%TEMP%\cineden-release-dir.txt`.
+
+
+## §28.119 — §21.4 compatibility contract: MIN_APP_PROTOCOL, app-outdated and protocol-mismatch (2026-12-29)
+
+**Request:** implement §21.4's compatibility contract: add `MIN_APP_PROTOCOL` and fire
+`app-outdated` for an old companion, and make peers end a pair with `protocol-mismatch` when
+their protocol versions differ.
+
+**What was done.**
+- `packages/protocol/src/constants.ts`: `MIN_APP_PROTOCOL = 1` beside `PROTOCOL_VERSION`.
+- `apps/web/src/engine/pair.ts`: `isAppOutdated(protocol)` — true when the companion's `/health`
+  protocol is a number below `MIN_APP_PROTOCOL`.
+- `apps/web/src/pages/new.tsx`: the companion check reads `/health` before `/stat`. A protocol
+  below the minimum sets `outdated`: the page shows "Your companion app is out of date. Update it
+  to continue." with the "Get it" link to the releases page, and "Create room" stays disabled.
+- `apps/web/src/pages/room.tsx`: the host's room-page `/health` check shows the same sentence,
+  the "Get it" link and "Back to start" in place of the room.
+- `apps/web/src/engine/host.ts`: a viewer `hello` with `protocol !== PROTOCOL_VERSION` makes the
+  host drop that peer and sets its status to `protocol-mismatch`; frames from a closed peer are
+  ignored.
+- `apps/web/src/engine/viewer.ts`: a host `hello` with `protocol !== PROTOCOL_VERSION` sets
+  status `protocol-mismatch`, closes that pair and stops reconnecting; later frames are ignored.
+  The host sends `stat` right behind `hello`, and before this guard that `stat` overwrote the
+  mismatch state (seen in the first run of the `host` mode below).
+- `apps/web/src/components/cineden/Watching.tsx`: host or viewer status `protocol-mismatch` shows
+  "One of you needs to refresh the page." over the stage.
+- `scripts/evidence/21.4-compat.mjs`: rerunnable checks, modes `outdated`, `viewer`, `host`,
+  `match`.
+
+**Checks.** `npm run typecheck` exit 0. Evidence on 2026-12-29 with `npm run dev` on
+`http://127.0.0.1:5173`, `npm run room` (workerd on `127.0.0.1:8787`), and a companion built from
+the current source (`0.0.0-m2`) started with `-site http://127.0.0.1:5173` and
+`Test Files/avengers-1080p-h264-8min.mp4`:
+- `outdated` (a loopback stand-in companion answering `/health` with `protocol: 0`): **6/6**.
+  `/new` showed the sentence, no "Connected · serving", a "Get it" link to
+  `https://github.com/KanishJain0/CineDen/releases`, and "Create room" disabled; a host opening
+  `/room/OLD234#pair=…&host=1` showed the same sentence and link.
+- `viewer` (the viewer page's outgoing `hello` patched to `protocol: 999`): **8/8**. The host
+  showed "One of you needs to refresh the page." and still showed it 4 s later; the unpatched
+  viewer did not show it.
+- `host` (the host page's outgoing `hello` patched to `protocol: 999`): **8/8** after the guard
+  fix. The viewer showed the sentence and still showed it 4 s later; the unpatched host did not
+  show it. First run: 6/8 — the viewer showed "Waiting for the host's connection check" because
+  the host's `stat` frame arrived after the mismatched `hello` and overwrote the state.
+- `match` (no patch, both protocol 1): **7/7**. The viewer received the movie's `/media/…`
+  source, and neither side showed the mismatch sentence.
+
+**Not checked in this run.** A real old companion binary: `outdated` used a loopback stand-in
+for `/health` and `/stat`; the two mismatch modes used a page-level patch of the outgoing `hello`
+rather than a second build with another protocol number. Neither change was tried on the deployed
+sites (only `npm run dev`). The room service's protocol fields and the site's error copy
+(`packages/protocol`, §20.1) were not changed. §21.4's one-release backward-compatibility rule
+for the room protocol is a deployment rule and has no code here.
+
+**Cleanup:** stopped the dev server, the room service and the companion (all child processes on
+ports 5173 and 8787 killed), deleted `%TEMP%\cineden-companion-test.exe`,
+`%TEMP%\cineden-compat-companion.log` and the temporary Chrome profiles.
+
+
+## §28.120 — §21.3 mid-session notice: "New version ready" without a reload during playback (2026-12-29)
+
+**Request:** implement §21.3's mid-session notice: when a newer site build exists, show a
+discreet "New version ready" notice that applies after the room ends, and never reload the page
+during playback.
+
+**What was done.**
+- `apps/web/src/lib/newVersion.ts`: `useNewVersion()` watches for a newer site build while a room
+  is open. It fetches the site's `index.html` (`cache: 'no-store'`) on mount, every 30 s and when
+  the tab becomes visible, extracts the entry module URL (`script[type="module"][src]`) and
+  compares it with the document's own entry URL. A Vite build names its entry
+  `assets/index-<hash>.js`, so a new deploy changes that URL. Fetch errors are ignored.
+- `apps/web/src/components/cineden/NewVersionNotice.tsx`: a small `role="status"` pill with the
+  text "New version ready".
+- `apps/web/src/pages/room.tsx`: the room session runs `useNewVersion()`; when a newer build is
+  ready, the leave action (Leave, Back to start) does `window.location.assign('/')` instead of a
+  client-side navigation, so the new build loads once the room ends. Nothing reloads while the
+  room is open.
+- `apps/web/src/components/cineden/Lobby.tsx`, `Watching.tsx`, `Ended.tsx`: show the notice in
+  the lobby header, in the player header, and on the ended screen.
+- `scripts/evidence/21.3-mid-session.mjs`: rerunnable checks, modes `ready` and `none`.
+
+**Checks.** `npm run typecheck` exit 0. Evidence on 2026-12-29 with `npm run dev` on
+`http://127.0.0.1:5173`, `npm run room` (workerd on `127.0.0.1:8787`), and a companion built from
+the current source started with `-site http://127.0.0.1:5173` and
+`Test Files/avengers-1080p-h264-8min.mp4`. The newer build is simulated in the page by patching
+`fetch('/')` to answer with an `index.html` whose entry is `/assets/index-NEWBUILD.js`:
+- `ready`: **20/20**. The notice showed on host and viewer in the lobby and in the player; a probe
+  global set before the room survived through 5 s of host playback (no reload during playback) and
+  the host movie was still playing; after the host clicked Leave, the host landed on `/` in a
+  fresh document (probe gone); the viewer's ended screen showed the notice, and its Back to start
+  also loaded a fresh document.
+- `none` (no patch, current build only): **19/19** after a script fix. No notice appeared in the
+  lobby or player on either side; playback did not reload; Leave and Back to start stayed
+  client-side moves (probe kept). The first run was 18/19 because the script's wait for the ended
+  screen required the notice text even in `none` mode; the condition was fixed, not the app.
+
+**Not checked in this run.** A real second deploy (the new build was a patched `/` response in
+the same dev server, not two built bundles served one after the other); the deployed sites. The
+fetched entry URL comparison for a built bundle is the same code path as the dev run, but the
+hashed `/assets/index-<hash>.js` name was not served in a browser here. The host's movie-ended
+path ends the room onto the same ended screen with the notice and Back to start, not clicked in
+this run.
+
+**Cleanup:** stopped the dev server, the room service and the companion (all child processes on
+ports 5173 and 8787 killed), deleted `%TEMP%\cineden-companion-test.exe`,
+`%TEMP%\cineden-newversion-companion.log` and the temporary Chrome profiles.
+
+
+## §28.121 — §13.2 viewer-side pre-flight: each viewer measures its download and shows the same panels (2026-12-29)
+
+**Request:** implement §13.2's viewer-side pre-flight half so a viewer also measures the connection
+and shows the same refusal or slow-link panels as the host.
+
+**What was done.**
+- `packages/protocol`: `PROBE_ID = 0` is now exported from `packages/protocol` (`constants.ts`)
+  and imported by host and viewer; `CtrlMessage` gets the additive
+  `{ t: 'probe'; phase: 'start' | 'end'; bitrate?: number }` frame. `PROTOCOL_VERSION` does not
+  move; an older viewer ignores the frame, and the probe bytes still have frame id 0.
+- `apps/web/src/engine/host.ts`: `measure(bitrate)` sends `probe` start to every open peer before
+  the random traffic and `probe` end with the movie bitrate right after the last probe byte is
+  queued; the bitrate is read before the probe (§13.4). The low-water wait inside the probe is
+  now bounded (`belowWater(..., 100)`), so a `bufferedamountlow` event that never fires cannot
+  hang the pre-flight forever — the slow-link harness deadlocked there before this bound.
+- `apps/web/src/engine/viewer.ts`: the `bulk` handler counts probe frames (id 0) instead of
+  dropping them. `probe` start/end brackets the window; at end the viewer computes
+  `mbps = bytes × 8 / elapsed` and judges with `judge(..., viewers: 1, bitrate, relay)`. The
+  verdict is stored on `ViewerStatus.preflight` and exposed as `window.__cinedenViewerPreflight`
+  for evidence. A probe that ends before the host's relay state is known is judged again when the
+  `relay` frame arrives, so §13.6's refusal can still apply. `ViewerStatus.hostPlaying` now
+  reports the host's transport state (set by play/pause/sync).
+- `apps/web/src/components/cineden/Watching.tsx`: a viewer's `relay-short` shows the refusal
+  panel; a viewer's `slow` shows the slow-link panel with the sentence and split numbers, Back to
+  start, and no **Start anyway** (the host's choice). The host's play event clears the viewer's
+  slow panel when the host chooses Start anyway. Viewer camera gating is unchanged (the viewer's
+  pre-flight measures download, not its camera uplink).
+- `scripts/evidence/13.2-viewer-preflight.mjs`: rerunnable checks, modes `slow` and `refused`.
+
+**Checks.** `npm run typecheck` exit 0. Evidence on 2026-12-29 with `npm run dev` on
+`http://127.0.0.1:5173`, `npm run room` (workerd on `127.0.0.1:8787`), and a companion built from
+the current source with `-site http://127.0.0.1:5173` and `Test Files/avengers-1080p-h264-8min.mp4`:
+- `13.2-viewer-preflight.mjs slow` (0.6 Mbit/s emulated host queue, the 16-preflight-slow
+  stand-in): **20/20**. Host verdict `slow` at 0.600 Mbps; viewer verdict `slow` at 1.305 Mbps
+  (the receiver's 3 s window includes the in-flight tail, so it reads higher than the sender's
+  figure, still under the 2.22 Mbps need). The viewer panel showed "This needs about 2.2 Mbps.
+  The connection is giving 1.3. Playback will keep stopping." and the split line, had Back to
+  start and no Start anyway, and stayed paused at 0:00. After the host clicked Start anyway, the
+  viewer panel cleared and the movie played (currentTime 1.4 s).
+- `13.2-viewer-preflight.mjs refused` (forced relay with a 20 MB allowance, the 15-preflight
+  stand-in): **18/18**. Host and viewer both judged `relay-short`; the viewer showed "The relay has
+  about 1 minute of this file left. Playback stops at that limit, so it won't start." and the
+  split line, had no Start anyway, never received the file (no source, paused) and the panel was
+  still up 5 s later. During this work the first `slow` run was 15/20 because the viewer panel was
+  cleared by `fileReady`: the host releases the bytes for a `slow` verdict, so that signal was
+  wrong. The panel now clears on the host's play event instead, and the check asserts the viewer
+  stays paused at 0:00 behind the panel rather than having no source.
+- Regressions run on the same servers: `16-preflight-slow.mjs` **24/24** (after the bounded wait;
+  before it, both it and the new slow run hung at the probe), `15-preflight.mjs` **21/21**.
+
+**Not checked in this run.** Early run with no emulation: both ends measured ~22–23 Mbps and
+judged `smooth` (host 21.72, viewer 22.45 Mbps), and the movie played — the normal path works,
+but `smooth`/`tight` viewer verdicts show no panel by design. A real slow or asymmetric network
+(one end slow, the other fast) was not available; both tests emulated the link or forced the
+relay on loopback. The deployed sites serve no `probe` frame yet (unchanged until deployed), and
+the older companion/site cross-version behaviour of the new additive frame was not run against a
+build without it.
+
+**Cleanup:** stopped the dev server, the room service and the companion (all child processes on
+ports 5173 and 8787 killed), deleted `%TEMP%\cineden-companion-test.exe`,
+`%TEMP%\cineden-viewer-preflight-companion.log`, `%TEMP%\debug-pf.mjs`, the PowerShell helper and
+the temporary Chrome profiles.
+
+
+## §28.122 — Fresh-eyes review of §21.3, §21.4, §13.2 and §28.117 (2026-12-29)
+
+**Request:** review the uncommitted §21.3, §21.4 and §13.2 changes and the §28.117 change with
+fresh eyes, fix what the review finds, check the PLAN.md entries against the code, then commit and
+push.
+
+**What the review found and fixed.**
+- **§21.3 lost the companion pairing on the fresh landing.** Leaving a room while the "New version
+  ready" notice showed did a full page load of `/`, which forgets the in-memory `#pair=…` pairing. The
+  host's next `/new` then said the companion was not running. `apps/web/src/lib/pairing.ts` now
+  filters the room-only `host=1` out of `launchFragment()` and adds `freshLanding()`, which puts
+  the pairing fragment back in the URL (`/#pair=…`); `apps/web/src/pages/room.tsx` uses it for
+  that fresh load, and `apps/web/src/pages/new.tsx` builds the room hash from the filtered
+  fragment. `scripts/evidence/21.3-mid-session.mjs` gains a check for the kept fragment.
+- **§21.4 one bad peer could block a working room.** A viewer with another protocol made the host
+  drop it and set the room-wide status `protocol-mismatch`, which put "One of you needs to refresh
+  the page." over the host even when another, matching viewer was still watching. The host now
+  sets that status only when no other viewer remains in the room; the mismatched peer is still
+  dropped, and its own page shows its own mismatch (in a real version difference both ends see the
+  other number). The §21.4 note says this.
+- **PLAN.md consistency.** §13's "Not verified" paragraph said §13.3's camera reservation is 0
+  because §14.3 is unbuilt; the camera is built (§28.41), the pre-flight simply passes no
+  `camera` to `judge`. §28.24's and §28.25's historical "viewer half not built" notes now point
+  to §28.121 where it was built. §21.3's note mentions the kept pairing, §28.121's note says
+  `PROBE_ID` is exported from `packages/protocol`.
+- **§28.117 (already committed in `957511f`)**: the detached relaunch, `ownConsoleIfDetached()`
+  and the PLAN record match the code and the observed run; nothing to change.
+
+**Not changed, noted.** In the one-sided patched test for `viewer` mode the rejected viewer's own
+`hello` check still matches the host's real `hello`, so that page retries with "host disconnected";
+a real version difference makes both ends show the mismatch and stop. The multi-viewer mismatch
+case was checked by reading and typecheck only, not run in a browser.
+
+**Checks.** `npm run typecheck` exit 0. On 2026-12-29 with `npm run dev` (`127.0.0.1:5173`),
+`npm run room` (`127.0.0.1:8787`) and a companion built from the current source (`0.0.0-m2`,
+`-no-update-check -site http://127.0.0.1:5173`): `21.3-mid-session.mjs ready` **21/21** (the new
+pairing-fragment check passed), `none` **19/19**; `21.4-compat.mjs host` **8/8**, `viewer`
+**8/8**, `outdated` **6/6**. The §13.2 evidence (`13.2-viewer-preflight.mjs` slow 20/20, refused
+18/18) was run before this review and not repeated; the review made no change to the probe
+measurement or the viewer panel.
+
+**Cleanup:** stopped the dev server, the room service and the companion (all child processes on
+ports 5173 and 8787 killed), deleted `%TEMP%\cineden-review-companion.exe`,
+`%TEMP%\cineden-review-companion.log`, `%TEMP%\cineden-review-vite.log`,
+`%TEMP%\cineden-review-room.log`, the PowerShell helper and the temporary Chrome profiles.

@@ -1,3 +1,5 @@
+import { MIN_APP_PROTOCOL } from '@cineden/protocol'
+
 /**
  * The companion app opens (or prints) `#pair=<port>.<token>&r=…&h=…&d=…`.
  * The fragment never reaches a server and is never logged (PLAN §6.4).
@@ -45,4 +47,9 @@ export function readPair(hash: string): Pair {
 
 export function companionBase(pair: Pair): string {
   return `http://127.0.0.1:${pair.port}/s/${pair.token}`
+}
+
+/** §21.4: a companion whose `/health` protocol is below the minimum is out of date. */
+export function isAppOutdated(protocol: unknown): boolean {
+  return typeof protocol === 'number' && protocol < MIN_APP_PROTOCOL
 }

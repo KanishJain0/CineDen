@@ -19,6 +19,11 @@ export type CtrlMessage =
   // channel the probe is measuring (§13.1, §28.24). Additive: PROTOCOL_VERSION
   // does not move, and a viewer that does not know `go` simply never fetches.
   | { t: 'stat'; size: number; mime: string; go?: boolean }
+  // §13.2: brackets the three seconds of random probe traffic the host pushes
+  // on `bulk` (id 0), so each viewer can measure its own download rate from the
+  // same frames and judge it by §13.5/§13.6. Additive: PROTOCOL_VERSION does
+  // not move (§9.1); an older viewer ignores it.
+  | { t: 'probe'; phase: 'start' | 'end'; bitrate?: number }
   | { t: 'rangeReq'; id: number; start: number; end: number }
   | { t: 'rangeCancel'; id: number }
   | { t: 'rangeEnd'; id: number; ok: boolean }

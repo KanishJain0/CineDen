@@ -1,11 +1,12 @@
 import { ArrowRight, Moon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CenteredPage } from './Shell'
+import { NewVersionNotice } from './NewVersionNotice'
 import type { EndReason } from '@/room/bus'
 
-type Props = { reason: EndReason; host: string; self?: boolean; onDone: () => void }
+type Props = { reason: EndReason; host: string; self?: boolean; newVersion?: boolean; onDone: () => void }
 
-export function Ended({ reason, host, self = false, onDone }: Props) {
+export function Ended({ reason, host, self = false, newVersion = false, onDone }: Props) {
   const line =
     reason === 'movie-ended'
       ? "That's the end."
@@ -27,6 +28,7 @@ export function Ended({ reason, host, self = false, onDone }: Props) {
         <h1 className="font-display text-5xl font-bold sm:text-6xl">Same time next time?</h1>
         <p className="mt-4 font-medium">{line}</p>
         <p className="mt-3 text-muted-foreground">Nothing was saved. Codes and messages are gone.</p>
+        {newVersion && <NewVersionNotice className="mt-6" />}
         <Button variant="hero" size="xl" className="mt-8" onClick={onDone}>
           Back to start <ArrowRight />
         </Button>

@@ -5,6 +5,7 @@ import { Wordmark } from './Shell'
 import { MovieNightScene } from './MovieNightScene'
 import { InviteCode } from './InviteCode'
 import { LeaveButton } from './LeaveButton'
+import { NewVersionNotice } from './NewVersionNotice'
 import { formatSize } from '@/lib/format'
 import type { ChatMessage, Member } from '@/room/bus'
 import type { SessionFile } from '@/lib/session'
@@ -24,6 +25,8 @@ type Props = {
   /** §21.2: the newer companion release the host's app found, if any. */
   update?: string | null
   updateState?: UpdateState
+  /** §21.3: a newer site build is waiting; it applies after the room ends. */
+  newVersion?: boolean
   onInstallUpdate?: () => void
   /** §28.50: the waiting room's chat, which the movie does not inherit. */
   msgs: ChatMessage[]
@@ -34,7 +37,7 @@ type Props = {
   onLeave: () => void
 }
 
-export function Lobby({ code, me, meId, isHost, hostName, members, file, update, updateState = 'idle', onInstallUpdate, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
+export function Lobby({ code, me, meId, isHost, hostName, members, file, update, updateState = 'idle', newVersion = false, onInstallUpdate, msgs, typing, sendChat, sendTyping, onStart, onLeave }: Props) {
   const [draft, setDraft] = useState('')
   /**
    * §28.61: the list scrolls itself. `scrollIntoView` on a node inside it moves
@@ -74,7 +77,10 @@ export function Lobby({ code, me, meId, isHost, hostName, members, file, update,
     <div className="min-h-screen bg-marquee">
       <header className="flex items-center justify-between border-b px-6 py-5 sm:px-10">
         <Wordmark />
-        <LeaveButton onLeave={onLeave} />
+        <div className="flex items-center gap-3">
+          {newVersion && <NewVersionNotice />}
+          <LeaveButton onLeave={onLeave} />
+        </div>
       </header>
       <main className="mx-auto max-w-6xl animate-rise px-6 pb-12 pt-7 sm:px-10">
         <div className="mb-7 flex flex-wrap items-end justify-between gap-4">

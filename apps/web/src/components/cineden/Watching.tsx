@@ -28,6 +28,7 @@ import { Slider } from '@/components/ui/slider'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Seat, Wordmark } from './Shell'
 import { LeaveButton } from './LeaveButton'
+import { NewVersionNotice } from './NewVersionNotice'
 import { CameraTile } from './CameraTile'
 import { SeatPanel, type SeatOther } from './SeatPanel'
 import { Timeline } from './Timeline'
@@ -72,6 +73,8 @@ type Props = {
   /** §28.49: reactions the room is throwing, and the way to throw one. */
   reactions: { key: string; emoji: string }[]
   sendReaction: (emoji: string) => void
+  /** §21.3: a newer site build is waiting; it applies after the room ends. */
+  newVersion?: boolean
   onEnd: () => void
   onMovieEnded: () => void
 }
@@ -158,6 +161,7 @@ export function Watching({
   sendTyping,
   reactions,
   sendReaction,
+  newVersion = false,
   onEnd,
   onMovieEnded,
 }: Props) {
@@ -567,9 +571,8 @@ export function Watching({
         setPreflight(result)
         if (result.verdict === 'relay-short') {
           setCheck('refused')
-          // §13.2's viewer half is not built, so nothing has told the guests to
-          // expect the movie. Without this line they sit in front of a paused
-          // player at 0:00 with no reason on their screens.
+          // §13.2: each viewer judges its own download path and shows the same
+          // refusal panel; the chat line says it for the room's record too.
           notify(`${me} stopped before starting: ${preflightMessage(result)}`)
           return
         }
@@ -590,6 +593,24 @@ export function Watching({
         void host.startPlayback(startAt).catch(() => undefined)
       })
   }, [isHost, hostStatus?.ready, startAt])
+
+  // §13.2: the viewer judges its own download path from the host's probe and
+  // shows the same refusal or slow-link panel as the host. When the host
+  // chooses Start anyway the host's play event clears the viewer's slow panel;
+  // the host's bytes are released before that choice, so fileReady is not used.
+  useEffect(() => {
+    if (isHost) return
+    const result = viewerStatus?.preflight
+    if (!result) return
+    setPreflight(result)
+    if (result.verdict === 'relay-short') setCheck('refused')
+    else if (result.verdict === 'slow') setCheck('slow')
+  }, [isHost, viewerStatus?.preflight])
+
+  useEffect(() => {
+    if (isHost) return
+    if (check === 'slow' && viewerStatus?.hostPlaying) setCheck('done')
+  }, [isHost, check, viewerStatus?.hostPlaying])
 
   // The room keeps the viewer's last playhead so a host that reloads can pick
   // the movie up where it was instead of starting again from zero.
@@ -868,11 +889,15 @@ export function Watching({
     reportMedia(micOpen, cameraLive)
   }, [micOpen, cameraLive, reportMedia])
   // §14.3: 720p when the measured connection has room for it, 360p otherwise.
-  const cameraQuality: CameraQuality = preflight && preflight.headroom >= 3 ? 'wide' : 'small'
+  // §13.2: the host's pre-flight measures upload, which is what camera quality
+  // needs; a viewer's pre-flight measures its download, so it leaves the viewer
+  // camera at its default as before.
+  const cameraQuality: CameraQuality = isHost && preflight && preflight.headroom >= 3 ? 'wide' : 'small'
   /**
    * §14.3's gate: a camera is 2 Mbps that the movie does not get, so it is only
-   * offered when the pre-flight measured room for more than the film. A viewer
-   * has no pre-flight of its own (§13.2 is unbuilt), so it is not gated.
+   * offered when the pre-flight measured room for more than the film. The host
+   * is gated on its pre-flight; a viewer's pre-flight measures download, not the
+   * upload a camera would spend, so the viewer's camera stays ungated.
    */
   const cameraReason = (() => {
     if (!isHost || !preflight || preflight.verdict === 'unknown') return null
@@ -991,6 +1016,9 @@ export function Watching({
     }
   }, [])
   const hostUnreachable = isHost && hostStatus && !hostStatus.ready && hostStatus.state === 'companion app not reachable'
+  /** §21.4: the pair compared `hello` protocol versions and ended with protocol-mismatch. */
+  const protocolMismatch =
+    (isHost && hostStatus?.state === 'protocol-mismatch') || (!isHost && viewerStatus?.state === 'protocol-mismatch')
   const relay = (isHost ? hostStatus?.relay : viewerStatus?.relay) ?? null
   const relayStopped = relay?.spent ? (relay.why === 'time' ? RELAY_TIME : RELAY_CAP) : null
   /**
@@ -1014,6 +1042,7 @@ export function Watching({
   const blocked =
     (viewerRecovering ? null : error) ??
     relayStopped ??
+    (protocolMismatch ? 'One of you needs to refresh the page.' : null) ??
     (hostUnreachable ? "The companion app isn't running. Open it, then try again." : null)
 
   /** §28.36: the one code box, in the offer and in the stopped panel. */
@@ -1126,6 +1155,7 @@ export function Watching({
           {code}
         </Button>
         <span className="hidden text-xs text-muted-foreground sm:inline">{hostName || me} hosting</span>
+        {newVersion && <NewVersionNotice />}
         {/* §13.7: the split in plain numbers, where the host can see it again. */}
         {preflight && preflight.verdict !== 'unknown' && (
           <span className="hidden font-mono text-[10px] text-muted-foreground lg:inline" title="Measured before playback started">
@@ -1407,7 +1437,7 @@ export function Watching({
                   <p className="text-sm">{preflightMessage(preflight)}</p>
                   <p className="mt-3 font-mono text-xs text-muted-foreground">{preflightLine(preflight)}</p>
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                    {check === 'slow' && (
+                    {check === 'slow' && isHost && (
                       <Button
                         variant="hero"
                         size="sm"

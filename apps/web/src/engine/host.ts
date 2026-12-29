@@ -9,6 +9,7 @@ import {
   BULK_HIGH_WATER,
   BULK_LOW_WATER,
   CHUNK_SIZE,
+  PROBE_ID,
   PROTOCOL_VERSION,
   VIEWER_CAPACITY,
   type CompanionStat,
@@ -111,12 +112,6 @@ const PROBE_HIGH_WATER = 256 * 1024
 const PROBE_LOW_WATER = 64 * 1024
 /** How long the host lets the probe's last bytes leave before releasing the file. */
 const PROBE_DRAIN_MS = 20_000
-/**
- * The probe's frame id. A viewer numbers its ranges from 1, so 0 is never one:
- * the far side drops bytes for an id it did not ask for, which is what makes the
- * probe free of side effects.
- */
-const PROBE_ID = 0
 /** §13.4: the bitrate is measured from the file, so its duration has to arrive. */
 const METADATA_MS = 5000
 
@@ -288,14 +283,19 @@ export function createHost(
    * noticing the subtraction already cancels. Random payload, as §13.1 says, so
    * no compression along the way can flatter the figure.
    */
-  async function measure(): Promise<{ mbps: number; channels: number }> {
+  async function measure(bitrate: number): Promise<{ mbps: number; channels: number }> {
     const targets = [...peers.values()].filter((peer) => peer.bulk.readyState === 'open')
     if (targets.length === 0) return { mbps: 0, channels: 0 }
     const chunk = new Uint8Array(CHUNK_SIZE)
     crypto.getRandomValues(chunk)
     // The probe uses its own low-water event, so the movie's threshold is put
-    // back before a single byte of the file is released.
-    for (const peer of targets) peer.bulk.bufferedAmountLowThreshold = PROBE_LOW_WATER
+    // back before a single byte of the file is released. §13.2: the start and
+    // end frames bracket the random bytes so each viewer can time and count
+    // the same traffic for its own download verdict.
+    for (const peer of targets) {
+      peer.bulk.bufferedAmountLowThreshold = PROBE_LOW_WATER
+      sendCtrl(peer, { t: 'probe', phase: 'start' })
+    }
     const started = performance.now()
     let bytes = 0
     for (;;) {
@@ -311,10 +311,16 @@ export function createHost(
         }
       }
       // Nothing could be queued: the path is the limit. Waiting for the shallow
-      // probe queue to drain is what turns it into a measured rate.
-      if (queued === 0) await belowWater(targets, PROBE_LOW_WATER)
+      // probe queue to drain is what turns it into a measured rate. Bounded,
+      // so a low-water event that never fires cannot hang the pre-flight.
+      if (queued === 0) await belowWater(targets, PROBE_LOW_WATER, 100)
     }
-    for (const peer of targets) peer.bulk.bufferedAmountLowThreshold = BULK_LOW_WATER
+    for (const peer of targets) {
+      peer.bulk.bufferedAmountLowThreshold = BULK_LOW_WATER
+      // Sent right after the last probe byte is queued, so the viewer's timings
+      // cover the same three seconds and not the waits below.
+      sendCtrl(peer, { t: 'probe', phase: 'end', bitrate })
+    }
     const seconds = (performance.now() - started) / 1000
     // Bytes still sitting in a channel's queue have not crossed the connection:
     // counting them would credit the probe with whatever the buffer happens to
@@ -596,6 +602,9 @@ export function createHost(
     }
     ctrl.onclose = () => dropPeer(id)
     ctrl.onmessage = (event: MessageEvent<string>) => {
+      // §21.4: the pair may already have ended (protocol-mismatch); frames
+      // still in flight from that close are ignored.
+      if (peer.closed) return
       let message: CtrlMessage
       try {
         message = JSON.parse(event.data) as CtrlMessage
@@ -608,6 +617,20 @@ export function createHost(
       // not the host's event loop.
       else if (message.t === 'clockReq') sendCtrl(peer, { t: 'clockRes', t1: message.t1, t2: localNow() })
       else if (message.t === 'hello') {
+        // §21.4: a viewer built for another protocol version cannot talk to
+        // this host. End that pair and say so instead of half-working.
+        if (message.protocol !== PROTOCOL_VERSION) {
+          trace(`host: protocol-mismatch viewer=${message.protocol} host=${PROTOCOL_VERSION}`)
+          // §21.4: end only this pair. A room with another working viewer
+          // keeps its state; the rejected viewer's own page shows the mismatch.
+          const others = [...peers.values()].filter((other) => other.id !== id && !other.closed).length
+          dropPeer(id)
+          if (others === 0) {
+            status.state = 'protocol-mismatch'
+            publish()
+          }
+          return
+        }
         peer.name = (message.name ?? '').slice(0, 24)
         refreshWaitingFor()
       } else if (message.t === 'buffer') {
@@ -727,7 +750,10 @@ export function createHost(
       // during it, or the metadata fetch would be charged to the measurement.
       await readMetadata()
       await waitForChannels()
-      const { mbps, channels } = await measure()
+      // §13.4: the bitrate goes with the probe's end frame so each viewer can
+      // judge its own download without having the movie's duration yet.
+      const bitrate = movieBitrate(stat?.size ?? 0, video.duration)
+      const { mbps, channels } = await measure(bitrate)
       // §28.75: the movie's first range is queued behind whatever the probe
       // left in the shared SCTP association. Let that tail leave before the
       // control message and the movie go out, so the viewer does not spend the
@@ -740,7 +766,6 @@ export function createHost(
       for (let attempt = 0; attempt < 20 && status.relay.mode === 'unknown'; attempt += 1) {
         await new Promise<void>((resolve) => window.setTimeout(resolve, 100))
       }
-      const bitrate = movieBitrate(stat?.size ?? 0, video.duration)
       // `channels` and not `peers.size`: a viewer still connecting was not
       // measured, so its share must not be counted as one the connection covers.
       const result = judge({ mbps, bitrate, viewers: channels, relay: status.relay })

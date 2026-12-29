@@ -1,7 +1,8 @@
-import { MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
+import { MAX_CONCURRENT_RANGES, MEDIA_WINDOW, PROBE_ID, PROTOCOL_VERSION, mediaUrl, type CtrlMessage } from '@cineden/protocol'
 import { peerConfiguration } from './ice'
 import { EMPTY_RELAY, type RelayState } from './relay'
 import { createClockSync, localNow } from './clock'
+import { judge, type Preflight } from './preflight'
 import { unpackFrame } from './framing'
 import { describe } from './loopback'
 import { heapBytes } from './meter'
@@ -51,6 +52,10 @@ export type ViewerStatus = {
   soundBlocked: boolean
   /** §28.103: each automatic gap correction, newest last: the kind, the drift it saw, and the lead it aimed with. */
   corrections: GapCorrection[]
+  /** §13.2: this viewer's own pre-flight verdict for its download path. */
+  preflight: Preflight | null
+  /** §12.6: the host's last transport state; true after the host starts playing. */
+  hostPlaying: boolean
 }
 
 /** §28.103: one gap correction, logged so the viewer status says what it saw and did. */
@@ -237,6 +242,8 @@ export function createViewer(
     rangesSeen: [],
     soundBlocked: false,
     corrections: [],
+    preflight: null,
+    hostPlaying: false,
   }
   /** §28.77: the same movie state the details panel shows, also readable from the phone's console. */
   function exposeMovie() {
@@ -270,12 +277,43 @@ export function createViewer(
   const noteRangeError = (text: string) => {
     status.rangeErrors = [...status.rangeErrors.slice(-4), text]
   }
+  /**
+   * §13.2: judge this viewer's own download path from the bytes the host's
+   * probe delivered and the movie's bitrate. For a viewer the movie comes down
+   * once, so one stream is the need (`viewers: 1`). §13.6 is checked first
+   * inside `judge`, so a relayed session whose allowance would run out is
+   * refused here too.
+   */
+  function judgeProbe() {
+    if (!probeResult) return
+    const result = judge({
+      mbps: probeResult.mbps,
+      bitrate: probeResult.bitrate,
+      viewers: 1,
+      relay: { mode: status.relay.mode, bytes: status.relay.bytes, limit: status.relay.limit },
+    })
+    status.preflight = result
+    ;(window as unknown as { __cinedenViewerPreflight?: Preflight }).__cinedenViewerPreflight = result
+    trace(`viewer: preflight ${result.verdict} ${result.mbps.toFixed(2)} Mbps for ${result.bitrate.toFixed(2)} Mbps`)
+    publish()
+  }
 
   let pc: RTCPeerConnection | null = null
   let ctrl: RTCDataChannel | null = null
   let nextRangeId = 1
   let started = false
   let stopped = false
+  /** §21.4: the host spoke another protocol version; this pair is over and must not reconnect. */
+  let mismatched = false
+  /**
+   * §13.2: the host's probe as this viewer saw it. Random probe frames arrive
+   * on `bulk` under PROBE_ID; the ctrl start/end frames bracket the three
+   * seconds. `probeResult` keeps this viewer's measured rate and the movie's
+   * bitrate so the verdict can be judged again when the host's relay state
+   * arrives (it can become known after the probe ends).
+   */
+  let probeWindow: { startedAt: number; bytes: number } | null = null
+  let probeResult: { mbps: number; bitrate: number } | null = null
   let retryTimer: number | null = null
   let bufferTimer: number | null = null
   /** The host's last reported transport state; `null` until it says anything. */
@@ -724,6 +762,7 @@ export function createViewer(
    */
   function applySync(message: Extract<CtrlMessage, { t: 'sync' }>) {
     hostPlaying = message.playing
+    status.hostPlaying = hostPlaying
     const offsetMs = clock.offsetMs()
     const expected = hostExpected(message.position, message.sentAt, message.playing, message.rate)
 
@@ -938,6 +977,7 @@ export function createViewer(
   /** PLAN §12.6: a host play starts and positions the viewer. */
   function applyPlay(position: number, sentAt: number) {
     hostPlaying = true
+    status.hostPlaying = true
     const expected = hostExpected(position, sentAt, true)
     const resuming = video.paused || !started
     if (!started) {
@@ -964,6 +1004,7 @@ export function createViewer(
   /** PLAN §12.6: a host pause stops the viewer. No debounce: it is an event. */
   function applyPause() {
     hostPlaying = false
+    status.hostPlaying = false
     status.pauseEvents += 1
     setRate(1)
     nudge = null
@@ -1140,18 +1181,62 @@ export function createViewer(
       channel.onclose = () => {
         trace('viewer: ctrl close')
         clock.stop()
-        status.state = 'host disconnected'
-        publish()
-        scheduleReconnect()
+        // §21.4: a protocol-mismatch close keeps its own state and is not retried.
+        if (!mismatched) {
+          status.state = 'host disconnected'
+          publish()
+          scheduleReconnect()
+        }
       }
       channel.onmessage = (event: MessageEvent<string>) => {
+        // §21.4: after protocol-mismatch the pair is over; a frame already in
+        // flight (the host sends `stat` right behind `hello`) must not put the
+        // status back to a working state.
+        if (mismatched) return
         let message: CtrlMessage
         try {
           message = JSON.parse(event.data) as CtrlMessage
         } catch {
           return
         }
-        if (message.t === 'stat') {
+        if (message.t === 'hello') {
+          // §21.4: the host was built for another protocol version. End this
+          // pair and say so; reconnecting would only fail the same way.
+          if (message.protocol !== PROTOCOL_VERSION) {
+            trace(`viewer: protocol-mismatch host=${message.protocol} viewer=${PROTOCOL_VERSION}`)
+            mismatched = true
+            if (retryTimer !== null) {
+              window.clearTimeout(retryTimer)
+              retryTimer = null
+            }
+            status.state = 'protocol-mismatch'
+            status.lastError = 'protocol-mismatch'
+            publish()
+            clock.stop()
+            ctrl?.close()
+            pc?.close()
+            return
+          }
+        } else if (message.t === 'probe') {
+          // §13.2: the host's pre-flight brackets its random probe bytes with
+          // these two frames on ctrl. The channels are separate streams, so a
+          // probe frame may already have opened the window; keep that time.
+          if (message.phase === 'start') {
+            if (!probeWindow || performance.now() - probeWindow.startedAt > 1000) {
+              probeWindow = { startedAt: performance.now(), bytes: 0 }
+            }
+          } else if (probeWindow) {
+            const elapsedMs = Math.max(1, performance.now() - probeWindow.startedAt)
+            const bytes = probeWindow.bytes
+            probeWindow = null
+            probeResult = {
+              mbps: (bytes * 8) / (elapsedMs / 1000) / 1e6,
+              bitrate: Number.isFinite(message.bitrate) ? (message.bitrate ?? 0) : 0,
+            }
+            trace(`viewer: probe ${bytes} bytes in ${Math.round(elapsedMs)} ms`)
+            judgeProbe()
+          }
+        } else if (message.t === 'stat') {
           status.size = message.size
           status.mime = message.mime
           status.fileReady = message.go === true
@@ -1194,7 +1279,10 @@ export function createViewer(
             why: message.spent ? (message.why ?? 'bytes') : null,
           }
           if (message.spent) video.pause()
-          publish()
+          // §13.2: a probe that ended before the host's relay state was known
+          // is judged again here, so §13.6's refusal can still apply.
+          if (probeResult) judgeProbe()
+          else publish()
         } else if (message.t === 'seek') {
           if (!video.src) {
             held = message
@@ -1250,6 +1338,13 @@ export function createViewer(
       bulk.binaryType = 'arraybuffer'
       bulk.onmessage = (message: MessageEvent<ArrayBuffer>) => {
         const { id, payload } = unpackFrame(message.data)
+        // §13.2: the host's probe is frame id 0. Count what arrives here for
+        // this viewer's own download rate instead of dropping it as unknown.
+        if (id === PROBE_ID) {
+          if (!probeWindow) probeWindow = { startedAt: performance.now(), bytes: 0 }
+          probeWindow.bytes += payload.byteLength
+          return
+        }
         const range = active.get(id)
         if (!range) return
         range.next += payload.byteLength
@@ -1278,7 +1373,7 @@ export function createViewer(
   }
 
   function scheduleReconnect() {
-    if (stopped || retryTimer !== null) return
+    if (stopped || mismatched || retryTimer !== null) return
     retryTimer = window.setTimeout(() => {
       retryTimer = null
       void openConnection()

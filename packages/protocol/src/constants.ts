@@ -7,8 +7,20 @@ export const APP_NAME = 'CineDen'
 /** Bumped when a message shape changes in a way that is not additive (PLAN §9.1). */
 export const PROTOCOL_VERSION = 1
 
+/**
+ * Oldest companion app protocol this site works with (PLAN §21.4). The companion
+ * reports its own protocol in `/health`; a lower number gets `app-outdated`.
+ */
+export const MIN_APP_PROTOCOL = 1
+
 /** Data channel chunk size (PLAN §10.2, RULES D9). */
 export const CHUNK_SIZE = 16 * 1024
+
+/**
+ * §13.2: the frame id of the host's pre-flight probe on `bulk`. Viewers number
+ * their movie ranges from 1, so 0 is never a range.
+ */
+export const PROBE_ID = 0
 
 /** Never send while bufferedAmount is above this (PLAN §10.2). */
 export const BULK_HIGH_WATER = 1024 * 1024

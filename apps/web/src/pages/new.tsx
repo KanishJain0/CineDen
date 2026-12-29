@@ -1,14 +1,14 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Film, RefreshCw } from 'lucide-react'
-import type { CompanionStat } from '@cineden/protocol'
+import type { CompanionHealth, CompanionStat } from '@cineden/protocol'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { CenteredPage } from '@/components/cineden/Shell'
 import { NameDialog } from '@/components/cineden/NameDialog'
 import { formatSize, makeCode, middleTruncate } from '@/lib/format'
 import { session, useSession, type SessionFile } from '@/lib/session'
-import { companionBase } from '@/engine/pair'
+import { companionBase, isAppOutdated } from '@/engine/pair'
 import { launchFragment, pairing, recheckPairing } from '@/lib/pairing'
 
 function Step({ n, title, done, locked, children }: { n: number; title: string; done: boolean; locked?: boolean; children: React.ReactNode }) {
@@ -32,7 +32,7 @@ function Step({ n, title, done, locked, children }: { n: number; title: string; 
 export function NewRoom() {
   const navigate = useNavigate()
   const { name } = useSession()
-  const [connected, setConnected] = useState<'checking' | 'ready' | 'missing'>('checking')
+  const [connected, setConnected] = useState<'checking' | 'ready' | 'missing' | 'outdated'>('checking')
   const [file, setFile] = useState<SessionFile | null>(null)
   const [help, setHelp] = useState(false)
 
@@ -45,6 +45,16 @@ export function NewRoom() {
     }
     setConnected('checking')
     try {
+      // §21.4: the companion states its protocol in /health; one below the
+      // site's minimum gets app-outdated instead of a half-working room.
+      const health = await fetch(`http://127.0.0.1:${pair.port}/health`, { cache: 'no-store' })
+      if (!health.ok) throw new Error(`HTTP ${health.status}`)
+      const info = (await health.json()) as CompanionHealth
+      if (isAppOutdated(info.protocol)) {
+        setFile(null)
+        setConnected('outdated')
+        return
+      }
       const response = await fetch(`${companionBase(pair)}/stat`, { cache: 'no-store' })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const stat = (await response.json()) as CompanionStat
@@ -67,7 +77,7 @@ export function NewRoom() {
     // pairing fragment goes with it: client navigation would otherwise drop it,
     // and a reloaded host needs it to reach the companion again.
     const pairHash = launchFragment()
-    const hash = pairHash && !pairHash.includes('host=1') ? `${pairHash}&host=1` : 'host=1'
+    const hash = pairHash ? `${pairHash}&host=1` : 'host=1'
     void navigate({ to: '/room/$code', params: { code: makeCode() }, hash })
   }
 
@@ -118,6 +128,8 @@ export function NewRoom() {
               </span>
             ) : connected === 'checking' ? (
               <span>Checking for the companion app.</span>
+            ) : connected === 'outdated' ? (
+              <span>Your companion app is out of date. Update it to continue.</span>
             ) : (
               <span>The companion app isn't running. Open it, then try again.</span>
             )}
@@ -130,6 +142,21 @@ export function NewRoom() {
               <Button variant="link" size="sm" onClick={() => setHelp(true)}>
                 Where do I get it?
               </Button>
+            </div>
+          )}
+          {connected === 'outdated' && (
+            <div className="mt-3 flex items-center gap-3">
+              <Button variant="secondary" size="sm" onClick={() => void check()}>
+                <RefreshCw /> Check again
+              </Button>
+              <a
+                className="text-sm underline underline-offset-2 hover:text-foreground"
+                href="https://github.com/KanishJain0/CineDen/releases"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Get it
+              </a>
             </div>
           )}
           {connected === 'checking' && (
