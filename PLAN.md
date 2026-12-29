@@ -1093,6 +1093,8 @@ created. Both ends send `hello` with `PROTOCOL_VERSION`; receiving a different n
 pair and shows `protocol-mismatch` ("One of you needs to refresh the page.") on the side that saw
 it: the host drops that peer and sets `protocol-mismatch` when no other viewer remains (a working
 viewer keeps the session going), and the viewer closes the connection and does not reconnect.
+The multi-viewer case was run in a browser (§28.123): the host and the matching viewer keep
+watching, and only the bad viewer is dropped.
 
 ---
 
@@ -6846,7 +6848,8 @@ push.
 **Not changed, noted.** In the one-sided patched test for `viewer` mode the rejected viewer's own
 `hello` check still matches the host's real `hello`, so that page retries with "host disconnected";
 a real version difference makes both ends show the mismatch and stop. The multi-viewer mismatch
-case was checked by reading and typecheck only, not run in a browser.
+case was checked by reading and typecheck only, not run in a browser. (Run in a browser later,
+§28.123.)
 
 **Checks.** `npm run typecheck` exit 0. On 2026-12-29 with `npm run dev` (`127.0.0.1:5173`),
 `npm run room` (`127.0.0.1:8787`) and a companion built from the current source (`0.0.0-m2`,
@@ -6860,3 +6863,33 @@ measurement or the viewer panel.
 ports 5173 and 8787 killed), deleted `%TEMP%\cineden-review-companion.exe`,
 `%TEMP%\cineden-review-companion.log`, `%TEMP%\cineden-review-vite.log`,
 `%TEMP%\cineden-review-room.log`, the PowerShell helper and the temporary Chrome profiles.
+
+## §28.123 — §21.4 multi-viewer protocol mismatch run in a browser (2026-12-29)
+
+**What was run.** A new `multi` mode in `scripts/evidence/21.4-compat.mjs`: the host and a
+matching viewer start the movie and both play; then a second viewer joins with its outgoing
+`hello` rewritten to protocol 999. The script marks each page's RTCPeerConnection that carries
+data channels (the movie pair; voice and camera seat pairs are separate) and records its state.
+
+**Observed on 2026-12-29** (`npm run dev` on `127.0.0.1:5173`, `npm run room` on
+`127.0.0.1:8787`, companion from `companion/bin/cineden-companion.exe`, `multi` mode):
+**21/21 checks passed**.
+- Host and matching viewer were playing before the bad viewer joined.
+- Host movie pairs after the join: the matching viewer's pair stayed `connected`; the bad
+  viewer's pairs were all `closed` (the host drops each one after its `hello`; the bad viewer's
+  page retried with a new pair several times, and each retry was closed too).
+- Neither the host nor the matching viewer showed "One of you needs to refresh the page."; the
+  host advanced 14.6 s and the matching viewer 15.5 s over 15.0 s wall time, both still playing.
+- The bad viewer got no movie: its video element stayed at readyState 0 with no buffered data
+  and 0 decoded frames. Its page showed "Pat joined." in the room's chat, which is room presence
+  and not the movie pair.
+
+**Note.** The bad viewer in this test is the new viewer code with only its outgoing `hello`
+changed, so it retries with "host disconnected"; a real old viewer also reads the host's `hello`
+as a mismatch and stops retrying, as §28.122 notes. The test does not measure whether the host
+sends any movie bytes to a bad viewer before the `hello` arrives (the `stat go` frame is sent on
+ctrl open, before the host sees `hello`); not observed either way.
+
+**Cleanup:** stopped the dev server, the room service and the companion (child processes on
+ports 5173 and 8787 killed), deleted `%TEMP%\cineden-companion-multi.log` and the temporary
+Chrome profiles.
