@@ -6893,3 +6893,38 @@ ctrl open, before the host sees `hello`); not observed either way.
 **Cleanup:** stopped the dev server, the room service and the companion (child processes on
 ports 5173 and 8787 killed), deleted `%TEMP%\cineden-companion-multi.log` and the temporary
 Chrome profiles.
+
+
+## §28.124 — Production and preview sites deployed from current main (2026-12-29)
+
+**Request:** deploy current `main` (`c110b8d`) to the production and preview sites, then confirm
+the deployed build has the §21.3, §21.4, §13.2 and companion compatibility changes.
+
+**What was done.** `VITE_ROOM_ORIGIN=https://cineden-room.cineden.workers.dev npm run build --workspace
+@cineden/web` exit 0: `index-CPs-qlRr.js`, `viewer-B8j9G0Tb.js`, `loopback-CmH-wKuL.js`,
+`index-X7mZjmrd.css`. The room service was not redeployed (its source last changed at `251b748`;
+`packages/protocol` at `a831ae7` only adds the site-side constant and probe types, and the live
+`/health` still answers `{"ok":true,"protocol":1}`).
+- Preview: operation `a3101606-6ddc-4057-8937-8d9d94a856ca` (receipt
+  `publish-preview-20261229-001`), succeeded; `sites inspect` shows `published: true`,
+  `deployed_at` 2026-12-29T13:29:58.171Z, URL `https://cineden-m0-spike-nle2u2-preview.freebuff.site`.
+- Production: operation `e50929d0-542b-412e-9edb-6b6baf677189` (receipt
+  `publish-production-20261229-001`), succeeded; `sites inspect` shows `published: true`,
+  `deployed_at` 2026-12-29T13:30:11.310Z, URL `https://cineden-m0-spike-nle2u2.freebuff.site`.
+
+**Verified (HTTP only, both origins).** The HTML names the four files above. Each of the four
+answers 200 and its SHA-256 equals the local `apps/web/dist` file (on preview the first plain
+request of `viewer-B8j9G0Tb.js` answered 404; the next request answered 200 with the matching
+hash). The old `index-CMIUmZD-.js` answers 404. The served `index-CPs-qlRr.js` contains "New
+version ready" (§21.3), "One of you needs to refresh the page." (§21.4 mismatch) and "Your
+companion app is out of date. Update it to continue." (§21.4 companion compatibility, the
+`MIN_APP_PROTOCOL` check); the served `viewer-B8j9G0Tb.js` contains "This needs about" and
+"The relay has about" (§13.2 viewer panels). `releases/latest` on GitHub answers `v0.0.0-m2`,
+the companion build with the §28.117 fix (§28.118).
+
+**Not checked.** The app's flows in a browser on the two live origins (room create/join, the
+companion `/health` refusal against the live site, the viewer pre-flight panels). The earlier
+browser evidence (§28.119–§28.123) ran on `npm run dev` only.
+
+**Cleanup:** stopped the dev server (child processes on port 5173 killed); the temporary curl
+files were deleted.
