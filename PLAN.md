@@ -1047,6 +1047,14 @@ what tells a reader it is a spike build.
 `0.0.0-m1` and is also the installer; unsigned (B5). It is not flagged prerelease, so
 `releases/latest` answers it.
 
+**The third release, `v0.0.0-m2`** (published 29 December 2026, tag `v0.0.0-m2`, commit
+`381f6ea`, §28.118): the first release with §28.117's console-close fix. The relaunched companion
+starts detached from the installer's console window and opens its own console window, so closing
+the old window no longer stops it. `cineden-companion-windows-amd64.exe`, 10,994,688 bytes,
+SHA-256 `9058766cfd8813fb5d20e76940984e724b7685337ff8d8c092d3ef5fe99a9fb4`, and
+`SHA256SUMS.txt` (102 bytes). The binary reports `0.0.0-m2` and is also the installer; unsigned
+(B5). It is not flagged prerelease, so `releases/latest` answers it.
+
 ### 21.3 Mid-session rule
 
 Never interrupt a session. If the site has a newer build, show a discreet "New version ready"
@@ -1154,8 +1162,10 @@ on the preview origin (§28.114) and again on the production origin with a viewe
 No Windows publisher prompt appeared in either run; how Windows behaves for a machine that does
 show one is still unproven. The tray icon is gone after the update (§28.116). The relaunched
 companion keeps serving after the console window that started the old copy is closed: it opens its
-own console window (§28.117). That check ran against a local release server, because the published
-`v0.0.0-m1` asset does not carry the fix; the fix reaches users with the next release build.
+own console window (§28.117). That check ran against a local release server, because the
+`v0.0.0-m1` asset did not carry the fix. Release `v0.0.0-m2` now carries the fix (§28.118) and is
+what `releases/latest` answers. The fix in the published asset has not yet been seen through an
+`Update now` click on a real machine.
 
 ---
 
@@ -1218,7 +1228,7 @@ apps, macOS, Safari, Linux, re-encoding, cloud storage of any kind, public broad
 | Node 24, npm 11, git | present | 24.19.0, 11.17.0, 2.56.0 on the build machine |
 | Go toolchain | present | Go 1.27.4, with `C:\Program Files\Go\bin` on the user `PATH` (one entry, no duplicates, `REG_EXPAND_SZ` intact), so `go version` and `go vet` work in a newly opened Git Bash with no manual export. Built and ran the companion app for both spikes |
 | ffmpeg | present | ffmpeg 9.1 full build via winget, used only to create test files and to run remux checks; never shipped and never called by the product. A newly opened shell has it on `PATH`; an already-running one needs the full path |
-| Public GitHub repo `cineden` | exists, pushed, two releases | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `44b5fd2`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`. Tag `v0.0.0-m1` sits on `b1170b4` and carries release **Companion build 0.0.0-m1 — one-click update** with `cineden-companion-windows-amd64.exe` (10,993,152 bytes, SHA-256 `7031316f…3587d`) and `SHA256SUMS.txt` (§28.111); `releases/latest` resolves to it, which is what §21.2 uses |
+| Public GitHub repo `cineden` | exists, pushed, three releases | `https://github.com/KanishJain0/CineDen` is public; the whole history is on `main`, from the first M0 commit onward, with `origin` tracking it — the count is deliberately not written down here, because it goes stale with every commit. Sources and these two documents only: `Test Files/`, `companion/bin/`, `node_modules/`, `apps/web/dist/` and `*.log` are ignored, so no media, binaries or machine logs are in it. Tag `v0.0.0-m0` sits on `44b5fd2`, the last M0 commit, and carries release **M0 spike — companion build 0.0.0-m0** with `cineden-companion-windows-amd64.exe` (8,864,256 bytes, SHA-256 `8c6a624e…df9a7`) and `SHA256SUMS.txt`. Tag `v0.0.0-m1` sits on `b1170b4` and carries release **Companion build 0.0.0-m1 — one-click update** with `cineden-companion-windows-amd64.exe` (10,993,152 bytes, SHA-256 `7031316f…3587d`) and `SHA256SUMS.txt` (§28.111). Tag `v0.0.0-m2` sits on `381f6ea` and carries release **Companion build 0.0.0-m2 — console-close fix** with `cineden-companion-windows-amd64.exe` (10,994,688 bytes, SHA-256 `9058766c…9fb4`) and `SHA256SUMS.txt` (§28.118); `releases/latest` resolves to it, which is what §21.2 uses |
 | Deployed site | temporary preview, published | `https://cineden-m0-spike-nle2u2-preview.freebuff.site` — this repository built and deployed to Freebuff Sites' **preview** environment to give §28.7 an HTTPS origin. It serves the app and the two spike pages, holds no data, has no custom domain and needs no login; it is a measurement harness, not a release, and nothing depends on it staying up. Republished once the M1 room service landed, built with `VITE_ROOM_ORIGIN` pointing at it (§28.19), so a room can be created on it and chat works; the movie still comes from the host's companion, which is why playback is proven on loopback. Republished again on 2026-12-01 from a bundle with §10.3/§10.4's relay cap and the three-seat voice (§28.22) — the deployed chunk carries the relay module and the page loads clean. Unpublishing it is Sites → Unpublish, one action, and its slot is the only thing that frees. Republished again on 2026-12-04 (§28.39) from a bundle carrying §28.37's `/turn/start` and the panel's new wording, so the phone that joins for the §22.2 pass loads the same code the PC runs. Republished again on 2026-12-09 (§28.71.2) with the headphones warning and the device switching, for the owner's phone. Republished again on 2026-12-28 (§28.110) from the `index-CMIUmZD-.js` bundle that carries §28.108's "Update now" lobby flow, so the live preview shows the one-click install UI |
 | Production site | **published** | `https://cineden-m0-spike-nle2u2.freebuff.site` — deployed 2026-12-28 11:56 UTC (§28.112) from the same `sites.manifest.json` and the same `apps/web/dist` bundle the preview serves (`index-CMIUmZD-.js`, SHA-256 `73a2782a…ded6d`). `sites inspect` shows `published: true`; the preview under "Deployed site" stays up too |
 | Room service (Durable Object) | **deployed** | `workers/room` implements §8 (see §28.19) and runs at `https://cineden-room.cineden.workers.dev`, published with `wrangler deploy` after the owner's one `wrangler login`. `scripts/evidence/08-room-service.mjs` passes **25/25** against both `wrangler dev` and that origin (`CINEDEN_ROOM=…`), twice each on 2026-11-28, and a movie played between two windows through it. It could not go through Sites' managed deployer, which takes one Worker plus static assets and no custom Durable Object classes, so it is its own Worker and the site points at it with `VITE_ROOM_ORIGIN`. Redeployed on 2026-12-04 (version `881e4093`) with §28.36/§28.37's relay: `TURN_UNLOCK` is a Worker secret, `TURN_KEY` is not deployed, and `/turn`, `/turn/start` and `/unlock` answer on that origin exactly as they do locally (§28.38) |
@@ -6561,3 +6571,47 @@ copy's serving with HTTP requests only).
 the local release server, deleted `%LOCALAPPDATA%\Programs\CineDen`, `%TEMP%\cineden-rel`,
 `%TEMP%\cineden-update-*`, `%TEMP%\cineden-test-a0.exe`, the `.cmd` file, the PowerShell helper
 and the temporary Chrome profile; verified none remain.
+
+
+## §28.118 — Release v0.0.0-m2: companion build with the §28.117 console-close fix (2026-12-29)
+
+**Request:** build and publish the next companion release from current `main` so the §28.117
+console-close fix reaches users, then record it in `PLAN.md` §21.2a and §27.
+
+**What was done.**
+- `companion/main.go`: the `appVersion` default changed from `0.0.0-m1` to `0.0.0-m2`, so the
+  released binary reports the same string as the tag (§21.2a). Commit `381f6ea`, pushed to `main`.
+- Before the commit: `gofmt -l .` clean, `go vet ./...`, `go test -count=1 ./...` (`ok
+  cineden/companion`), `GOOS=linux go vet ./...` exit 0.
+- The Windows asset was built from `381f6ea` with
+  `GOOS=windows GOARCH=amd64 go build -buildvcs=false` (Go 1.27.4), output
+  `cineden-companion-windows-amd64.exe` (10,994,688 bytes). `SHA256SUMS.txt` holds the
+  `sha256sum` line for it. A second build to another folder gave the same SHA-256
+  `9058766cfd8813fb5d20e76940984e724b7685337ff8d8c092d3ef5fe99a9fb4`.
+- Tag `v0.0.0-m2` (annotated, object `b05c4e9`) points at `381f6ea`; the tag is pushed.
+- GitHub release `502216409` is published at
+  `https://github.com/KanishJain0/CineDen/releases/tag/v0.0.0-m2`, name **Companion build
+  0.0.0-m2 — console-close fix**, not a prerelease, not a draft. Assets:
+  `cineden-companion-windows-amd64.exe` (10,994,688 bytes) and `SHA256SUMS.txt` (102 bytes).
+
+**Checks.**
+- Unauthenticated `GET /releases/latest` answers `tag_name: v0.0.0-m2`, `prerelease: false`,
+  `draft: false`, with both assets and their download URLs. (The first public call a few seconds
+  after upload still answered `v0.0.0-m1`; the next call answered `v0.0.0-m2`.)
+- Both assets downloaded from the public URLs: sizes match, and `sha256sum -c SHA256SUMS.txt`
+  says OK; the downloaded exe hash `9058766cfd8813fb5d20e76940984e724b7685337ff8d8c092d3ef5fe99a9fb4`
+  equals the local build.
+- Real network, real release: the released binary (`0.0.0-m2`) run for 8 s with
+  `Test Files/avengers-1080p-h264-8min.mp4` printed `CineDen companion 0.0.0-m2`, the range
+  witnesses (`1d4067…0431` for `0-1048575`) and `update    : up to date (0.0.0-m2)`. A test build
+  with `-ldflags "-X main.appVersion=0.0.0-a0"` printed
+  `update    : v0.0.0-m2 is available — choose Update now in the site's lobby`,
+  `tray      : notification shown for v0.0.0-m2`, and its releases-page link.
+
+**Not seen in this run.** An `Update now` click in a browser against the `v0.0.0-m2` release
+(the fix was tested in §28.117 against a fresh build served by a local release server, not this
+asset), and the Windows "unknown publisher" prompt for this asset. These need the browser flow
+from §28.113 again, now against `v0.0.0-m2` on the preview or production origin.
+
+**Cleanup:** deleted `%TEMP%\cineden-release-m2`, `%TEMP%\cineden-release-verify2`,
+`%TEMP%\cineden-release-created.json` and `%TEMP%\cineden-release-dir.txt`.
