@@ -657,7 +657,8 @@ event can no longer hang the pre-flight.
 **Not verified.** §13.3's camera reservation is 0 in the pre-flight: the host's `judge` call
 passes no `camera`, so §13.7's split has no camera term. `rate` and `ended` re-checks (§12.6) are still M3. The loopback figures (§28.24)
 are a floor observed with one tab hidden, not a benchmark. §13.6's refusal and §13.5's `slow`
-panel are both exercised end to end on both ends (§28.25, §28.28, §28.121). Nothing here has
+panel are both exercised end to end on both ends (§28.25, §28.28, §28.121; on the live preview
+origin, §28.126). Nothing here has
 measured a real connection whose capacity a film strains, which is what §22.2's pass is for.
 
 ---
@@ -6924,7 +6925,120 @@ the companion build with the §28.117 fix (§28.118).
 
 **Not checked.** The app's flows in a browser on the two live origins (room create/join, the
 companion `/health` refusal against the live site, the viewer pre-flight panels). The earlier
-browser evidence (§28.119–§28.123) ran on `npm run dev` only.
+browser evidence (§28.119–§28.123) ran on `npm run dev` only. (The production origin's room
+create/join, companion connect and playback were checked later, §28.125; the preview origin and
+the viewer pre-flight panels on a live origin were checked later, §28.126.)
 
 **Cleanup:** stopped the dev server (child processes on port 5173 killed); the temporary curl
 files were deleted.
+
+
+## §28.125 — Production-origin browser check: room, viewer, companion and a playing movie (2026-12-29)
+
+**Request:** run a browser check on the production site: create a room, join as a viewer,
+confirm the companion connects and a movie plays, and log the result in PLAN.md.
+
+**What was done.** Companion `companion/bin/cineden-companion.exe` started with
+`-no-update-check -site https://cineden-m0-spike-nle2u2.freebuff.site` and
+`Test Files/avengers-1080p-h264-8min.mp4`; the binary reports `CineDen companion 0.0.0-m0`
+(it was not rebuilt after the §28.118 version bump) and protocol 1. A temporary script opened two
+Chrome windows (the installed Chrome 159.0.8154.113, each with a fresh temporary profile) on the
+production origin: host `/new#pair=…`, name `Alex`, `Create room` -> room `YNNKV8`; viewer
+`/join/YNNKV8`, name `Sam`, `Continue`.
+
+**Chrome's local-network permission — new since §28.115.** In Chrome 159 the production origin
+asking `127.0.0.1` for the companion now needs Chrome's "local network access" permission. In the
+`--app` window the test harness used before (§28.119–§28.124), that permission reads `denied`
+and `fetch(http://127.0.0.1:<port>/health)` fails with `TypeError: Failed to fetch`. In a normal
+Chrome window the permission reads `prompt`, and the site's `/new` check then waits unseen for
+an answer (the page stays at "Checking for the companion app."; a plain loopback server is not
+reached either). `Browser.setPermission` over DevTools set the permission to `granted`, but the
+request still waited, so the check was run in normal windows with Chrome's own checks switched
+off by command line: `--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessPermission`.
+With those two features off, the request to the companion's `/health` answers in 25 ms. The same
+feature pair on a plain loopback server gave the same result, so this is Chrome, not the app.
+The dev origin `http://127.0.0.1:5173` is not affected (local to local).
+
+**Observed on 2026-12-29, 14/14 checks passed** (production origin, local companion, room `YNNKV8`):
+- `/new` showed `Connected · serving` with the file `avengers-1080p-h264-8min.mp4` and no
+  "out of date" copy; `Create room` opened `/room/YNNKV8`.
+- The viewer joined at `/room/YNNKV8`; the host saw `Sam settled in`.
+- After `Start movie`, the host video played from
+  `http://127.0.0.1:61940/s/…/file` and the viewer video played from
+  `https://cineden-m0-spike-nle2u2.freebuff.site/media/spike-179863085447` (the site's media
+  route for the WebRTC stream).
+- Over 6.0 s the host advanced 6.9 s and the viewer 6.0 s, both still playing; neither showed
+  "One of you needs to refresh the page.".
+- Window text: host `Direct … 0:07 / 8:00 … Playing. … In sync with Sam.`; viewer `Direct …
+  0:07 / 8:00 … Playing. … In sync with Alex.`.
+
+**Not checked.** The real-user "Allow" answer to Chrome's local network prompt: no prompt was
+clicked, so the default Chrome 159 flow on the production origin is unverified (the flow above
+ran with the LNA checks off). Whether Chrome 159 would ask the question on every visit or once
+under the Allow answer. §28.115 reported the production origin working without a prompt on
+2026-12-28, so this browser gate appeared or changed since then (same Chrome version). Also not
+checked: the preview origin (checked later, §28.126), and the companion's update check in this
+run (`-no-update-check`).
+
+**Cleanup:** stopped the companion and all Chrome windows; deleted the temporary scripts, the
+companion log and the temporary Chrome profiles.
+
+
+## §28.126 — Preview-origin browser check and the viewer pre-flight panels on a live origin (2026-12-30)
+
+**Request:** check the preview origin and the viewer pre-flight panels on a live origin, if
+possible without help; then commit the files.
+
+**What was done.** Companion `companion/bin/cineden-companion.exe` started with
+`-no-update-check -site https://cineden-m0-spike-nle2u2-preview.freebuff.site` and
+`Test Files/avengers-1080p-h264-8min.mp4` (126.9 MB, loopback port 55284); the binary reports
+`CineDen companion 0.0.0-m0` and protocol 1. Temporary scripts in `%TEMP%` opened two Chrome
+159.0.8154.113 normal windows (each with a fresh temporary profile) on the preview origin, with
+Chrome's local-network checks off by command line (the same Chrome gate as §28.125). One script
+ran the §28.125 flow on the preview origin. The other was a copy of
+`scripts/evidence/13.2-viewer-preflight.mjs` that imports the same temporary DevTools helper
+(normal window plus `--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessPermission`);
+its checks and its `slow`/`refused` stand-ins are unchanged. The repo's script and `cdp.mjs`
+were not changed.
+
+**Observed on 2026-12-30 on the preview origin, room `5JUTAF` — flow: 17/17 checks passed.**
+- `/new` reached the companion (`Connected · serving`), showed `avengers-1080p-h264-8min.mp4` and
+  no "out of date" copy; `Create room` opened `/room/5JUTAF`.
+- The viewer joined at `/room/5JUTAF`; the host saw `Sam settled in`.
+- After `Start movie`, the host video played from
+  `http://127.0.0.1:55284/s/…/file` and the viewer video played from
+  `https://cineden-m0-spike-nle2u2-preview.freebuff.site/media/spike-1798633143352`.
+- Over 6.0 s the host advanced 6.1 s and the viewer 7.1 s, both still playing; neither showed
+  "One of you needs to refresh the page.".
+- Window text: host `Direct … 0:07 / 8:00 … Playing. … In sync with Sam.`; viewer `Direct …
+  0:07 / 8:00 … Playing. … In sync with Alex.`.
+
+**Observed on 2026-12-30 on the preview origin — viewer pre-flight `slow` mode, room `59EYPD`:
+20/20 checks passed.** The host's data-channel queue was emulated at 0.6 Mbit/s (the §13.2
+stand-in).
+- Host verdict `slow` at 0.5996 Mbps; viewer verdict `slow` at 1.302 Mbps. Both judged one
+  stream at the movie bitrate 2.217 Mbps, headroom below zero.
+- The viewer showed the slow panel: `This needs about 2.2 Mbps. The connection is giving 1.3.
+  Playback will keep stopping.`, with `movie 2.2 Mbps · voice 0.06 · connection 1.3 Mbps · 0 Mbps
+  headroom`. No `Start anyway`; `Back to start` was present. The viewer video stayed paused at
+  0:00 behind the panel.
+- After the host clicked `Start anyway`, the viewer panel cleared and the viewer video played
+  from `/media/spike-1798633169436`.
+
+**Observed on 2026-12-30 on the preview origin — viewer pre-flight `refused` mode, room
+`3285N9`: 18/18 checks passed.** Both pages were forced onto the relay with a 20 MB allowance
+(the §15 stand-in); TURN came from the live room service and the room header read
+`Relayed · 20 min left`.
+- Host verdict `relay-short` (62.6 s of the file left); viewer verdict `relay-short` (72.2 s).
+- The viewer showed the refusal panel: `The relay has about 1 minute of this file left. Playback
+  stops at that limit, so it won't start.` No `Start anyway`; `Back to start` was present.
+- The viewer video had no source (`src` null) and stayed paused; 5 s later it still had no source,
+  and the refusal panel was still there.
+
+**Not checked.** The viewer pre-flight panels on the production origin (they ran on the preview
+origin only); the default Chrome 159 local-network "Allow" prompt (same as §28.125); a real slow
+connection (the slow link is emulated); the companion's update check (`-no-update-check`).
+
+**Cleanup:** stopped the companion and all test Chrome windows; deleted the temporary scripts,
+the companion log and the temporary Chrome profiles. No test listener remained on ports
+9241/9242/9245/9246.
