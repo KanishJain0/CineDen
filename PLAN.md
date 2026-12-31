@@ -1194,8 +1194,8 @@ show one is still unproven. The tray icon is gone after the update (§28.116). T
 companion keeps serving after the console window that started the old copy is closed: it opens its
 own console window (§28.117). That check ran against a local release server, because the
 `v0.0.0-m1` asset did not carry the fix. Release `v0.0.0-m2` now carries the fix (§28.118) and is
-what `releases/latest` answers. The fix in the published asset has not yet been seen through an
-`Update now` click on a real machine.
+what `releases/latest` answers. The fix in the published asset was seen through an `Update now`
+click on a real machine, on the production origin (§28.128).
 
 ---
 
@@ -6642,7 +6642,9 @@ console-close fix reaches users, then record it in `PLAN.md` §21.2a and §27.
 **Not seen in this run.** An `Update now` click in a browser against the `v0.0.0-m2` release
 (the fix was tested in §28.117 against a fresh build served by a local release server, not this
 asset), and the Windows "unknown publisher" prompt for this asset. These need the browser flow
-from §28.113 again, now against `v0.0.0-m2` on the preview or production origin.
+from §28.113 again, now against `v0.0.0-m2` on the preview or production origin. The `Update now`
+click against `v0.0.0-m2` was run on 2026-12-31 (§28.128); the Windows "unknown publisher"
+prompt for this asset is still not seen.
 
 **Cleanup:** deleted `%TEMP%\cineden-release-m2`, `%TEMP%\cineden-release-verify2`,
 `%TEMP%\cineden-release-created.json` and `%TEMP%\cineden-release-dir.txt`.
@@ -7093,3 +7095,69 @@ stand-ins of the script, not a real network.
 **Cleanup:** stopped the companion and all test Chrome windows; deleted the temporary scripts,
 the companion log and the temporary Chrome profiles. No test process remained, and no listener
 remained on ports 9245, 9246 or 58788 (only closing sockets in `TIME_WAIT`).
+
+
+## §28.128 — "Update now" clicked against the released `v0.0.0-m2` companion: passed (2026-12-31)
+
+**Request:** run the "Update now" click against the released `v0.0.0-m2` companion on this
+machine and log the result here.
+
+**What was done.** The §28.113 steps were run with production in place of preview: a
+`0.0.0-a0` test build from the current source (`aef957d`; `companion/` is identical to the
+`v0.0.0-m2` tag `381f6ea`) with `go build -buildvcs=false -ldflags "-X main.appVersion=0.0.0-a0"`,
+installed with `-install` (`installed : C:\Users\kanis\AppData\Local\Programs\CineDen\cineden-companion.exe (0.0.0-a0)`).
+The installed copy was started with `-site https://cineden-m0-spike-nle2u2.freebuff.site` and
+`Test Files/avengers-1080p-h264-8min.mp4` from a background shell with its output in a log
+file. A temporary harness in `%TEMP%` opened normal Chrome 159.0.8154.113 windows (not `--app`)
+with Chrome's local-network checks off by command line (the same Chrome gate as §28.125–§28.127)
+and drove the browser flow; the repo's scripts were not changed.
+
+**Seen, in order.**
+- Old copy: `CineDen companion 0.0.0-a0`, port 52716, the production origin, the movie, and the
+  launch check printed `update    : v0.0.0-m2 is available — choose Update now in the site's
+  lobby`, the releases link and `tray      : notification shown for v0.0.0-m2`.
+- Host: `/new#pair=…` with name `Alex`, `Create room` -> room `SBJVWB`. Viewer: `/join/SBJVWB`
+  with name `Sam`. Host lobby: `Update available: companion v0.0.0-m2. Update now or Get it`.
+  Viewer lobby: no update line. (10/10 browser checks passed.)
+- `Update now` was clicked by the script on the lobby button (not a person's mouse click). Host
+  lobby changed to `Installing companion v0.0.0-m2. The room closes while it restarts.`; the
+  viewer screen showed `Alex closed the room to install a companion update.`; the host page then
+  showed `Companion update installing. Open the new link in the companion window to make a
+  room.`
+- Old console: `update    : downloaded cineden-companion-windows-amd64.exe, SHA-256 matches
+  SHA256SUMS.txt; installing v0.0.0-m2`, `installed : …cineden-companion.exe (0.0.0-m2)`,
+  `restarted : …cineden-companion.exe`.
+- The new copy opened its own Windows Terminal window titled with the installed path. Its text,
+  read with UI Automation: `CineDen companion 0.0.0-m2`, `listening : http://127.0.0.1:54811
+  (loopback only)`, the movie, the production origin, a new `open` link
+  (`pair=54811.d53a2a036b88f9db9d6a0d833e50ce26`) and `update    : up to date (0.0.0-m2)`.
+- Installed file: 10,994,688 bytes, SHA-256
+  `9058766cfd8813fb5d20e76940984e724b7685337ff8d8c092d3ef5fe99a9fb4` = the published
+  `v0.0.0-m2` asset (§28.118).
+- New copy: `/health` -> `{"ok":true,"version":"0.0.0-m2","protocol":1,
+  "platform":"windows/amd64"}` on port 54811; `/s/<token>/stat` gives the same movie, size
+  133051277; range `0-1048575` answers 206 with 1,048,576 bytes hashing to the witness
+  `1d4067…0431`. Old port 52716 refuses connections (`curl` exit 7). One
+  `cineden-companion.exe` process (pid 11464).
+- **Console-close fix on the published asset.** The old companion's console ended when the old
+  copy exited (the background shell exited, code 0). After that the new copy still answered
+  `/health`, `/stat` and the range request, so the §28.117 fix holds in the published
+  `v0.0.0-m2` asset.
+- `%TEMP%\cineden-update-3565087188\cineden-companion-windows-amd64.exe` stayed after the install,
+  as §28.113 predicted.
+- The run was unattended: no prompt blocked it and no click was made.
+
+**Result.** Passed: the published `v0.0.0-m2` asset downloaded, matched its checksum list,
+replaced the installed copy, relaunched as `0.0.0-m2`, opened its own console window and kept
+serving after the old console was gone.
+
+**Not seen in this run.** The Windows "unknown publisher" or SmartScreen prompt for this asset
+(no prompt blocked the run here, but a machine that shows one was not tried); creating a room
+from the new `open` link in the browser (the new copy was checked with HTTP requests only); the
+tray-icon removal (code unchanged, §28.116); the preview origin (this run used production).
+
+**Cleanup:** stopped the companion and all test Chrome windows; the new copy's console window
+closed; deleted `%LOCALAPPDATA%\Programs\CineDen`, `%TEMP%\cineden-update-*` and
+`%TEMP%\cineden-upd128` (temporary harness, test build, log and Chrome profiles). No test
+process or companion console window remained, and no listener remained on ports 9245, 9246,
+54811 or 52716.
