@@ -658,7 +658,7 @@ event can no longer hang the pre-flight.
 passes no `camera`, so §13.7's split has no camera term. `rate` and `ended` re-checks (§12.6) are still M3. The loopback figures (§28.24)
 are a floor observed with one tab hidden, not a benchmark. §13.6's refusal and §13.5's `slow`
 panel are both exercised end to end on both ends (§28.25, §28.28, §28.121; on the live preview
-origin, §28.126). Nothing here has
+origin, §28.126; on the production origin, §28.127). Nothing here has
 measured a real connection whose capacity a film strains, which is what §22.2's pass is for.
 
 ---
@@ -7036,9 +7036,60 @@ stand-in).
   and the refusal panel was still there.
 
 **Not checked.** The viewer pre-flight panels on the production origin (they ran on the preview
-origin only); the default Chrome 159 local-network "Allow" prompt (same as §28.125); a real slow
-connection (the slow link is emulated); the companion's update check (`-no-update-check`).
+origin only; run on 2026-12-31, §28.127); the default Chrome 159 local-network "Allow" prompt
+(same as §28.125); a real slow connection (the slow link is emulated); the companion's update
+check (`-no-update-check`).
 
 **Cleanup:** stopped the companion and all test Chrome windows; deleted the temporary scripts,
 the companion log and the temporary Chrome profiles. No test listener remained on ports
 9241/9242/9245/9246.
+
+
+## §28.127 — Viewer pre-flight slow and refused runs on the production origin (2026-12-31)
+
+**Request:** run the viewer pre-flight slow and refused checks on the production origin, log the
+result here, and commit the change without the Freebuff footer.
+
+**What was done.** Companion `companion/bin/cineden-companion.exe` started with
+`-no-update-check -site https://cineden-m0-spike-nle2u2.freebuff.site` and
+`Test Files/avengers-1080p-h264-8min.mp4` (126.9 MB, loopback port 58788); the binary reports
+`CineDen companion 0.0.0-m0` and protocol 1. The production site answered 200 and the room
+service `/health` answered `{"ok":true,"protocol":1}`. Temporary copies of
+`scripts/evidence/cdp.mjs` and `scripts/evidence/13.2-viewer-preflight.mjs` were placed in
+`%TEMP%` and deleted afterwards. The copy of `cdp.mjs` opens a normal Chrome 159.0.8154.113 window
+instead of an `--app` window, with Chrome's local-network checks off by command line (the same
+Chrome gate as §28.125 and §28.126); the pre-flight script's checks and its `slow`/`refused`
+stand-ins are unchanged. The repo's scripts were not changed.
+
+**Observed on 2026-12-31 on the production origin — viewer pre-flight `slow` mode, room
+`X4JFNF`: 20/20 checks passed.** The host's data-channel queue was emulated at 0.6 Mbit/s (the
+§13.2 stand-in).
+- Host verdict `slow` at 0.5997 Mbps; viewer verdict `slow` at 1.299 Mbps. Both judged one
+  stream at the movie bitrate 2.217 Mbps, headroom below zero. The viewer read 1.299 Mbps against
+  the 0.6 Mbps emulated link, the same gap the preview run showed (§28.126).
+- The viewer showed the slow panel: `This needs about 2.2 Mbps. The connection is giving 1.3.
+  Playback will keep stopping.`, with `movie 2.2 Mbps · voice 0.06 · connection 1.3 Mbps · 0 Mbps
+  headroom`. No `Start anyway`; `Back to start` was present. The viewer video stayed paused at
+  0:00 (`src` `/media/spike-1798711492635`).
+- After the host clicked `Start anyway`, the viewer panel cleared and the viewer video played from
+  `/media/spike-1798711492635` (current time 0.24 s at the check).
+
+**Observed on 2026-12-31 on the production origin — viewer pre-flight `refused` mode, room
+`4N2747`: 18/18 checks passed.** Both pages were forced onto the relay with a 20 MB allowance
+(the §15 stand-in); TURN came from the live room service and the room header read
+`Relayed · 20 min left`.
+- Host verdict `relay-short` (53.2 s of the file left) at 12.7 Mbps; viewer verdict `relay-short`
+  (72.2 s of the file left) at 12.1 Mbps.
+- The viewer showed the refusal panel: `The relay has about 1 minute of this file left. Playback
+  stops at that limit, so it won't start.` No `Start anyway`; `Back to start` was present.
+- The viewer video had no source (`src` null) and stayed paused; 5 s later it still had no source,
+  and the refusal panel was still there.
+
+**Not checked.** The default Chrome 159 local-network "Allow" prompt (the runs above used Chrome's
+checks off, same as §28.125); a real slow connection (the slow link is emulated); the companion's
+update check (`-no-update-check`). The relay allowance and capacity are still the emulated
+stand-ins of the script, not a real network.
+
+**Cleanup:** stopped the companion and all test Chrome windows; deleted the temporary scripts,
+the companion log and the temporary Chrome profiles. No test process remained, and no listener
+remained on ports 9245, 9246 or 58788 (only closing sockets in `TIME_WAIT`).
